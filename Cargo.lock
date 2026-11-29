@@ -2024,6 +2024,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "macrovix-workbench"
+version = "0.1.0"
+dependencies = [
+ "macrovix-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "markup5ever"
 version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

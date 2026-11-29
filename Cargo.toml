@@ -1,6 +1,6 @@
 [workspace]
-members = ["crates/protocol", "crates/platform-core", "crates/security", "crates/database", "crates/ipc-client", "apps/studio/src-tauri"]
-default-members = ["crates/protocol", "crates/platform-core", "crates/security", "crates/database", "crates/ipc-client"]
+members = ["crates/protocol", "crates/platform-core", "crates/security", "crates/database", "crates/ipc-client", "crates/workbench", "apps/studio/src-tauri"]
+default-members = ["crates/protocol", "crates/platform-core", "crates/security", "crates/database", "crates/ipc-client", "crates/workbench"]
 resolver = "3"
 
 [workspace.package]

@@ -272,8 +272,7 @@ pub fn check_workbench_value(type_: &str, value: &serde_json::Value) -> Result<(
       out.push(`            .and_then(|parsed| ${fn}(parsed, ${min}, ${max}))`);
       out.push("            .map(drop),");
       continue;
-    }
-    if (!needsBounds(name) || kind(name) === "enum") {
+    }    if (!needsBounds(name) || kind(name) === "enum") {
       const parseKind = kind(name) === "enum" || kind(name) === "array" ? "parse" : "object";
       out.push(`        ${JSON.stringify(name)} => ${parseKind}::<${name}>(value).map(drop),`);
       continue;
