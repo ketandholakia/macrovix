@@ -1,6 +1,6 @@
 # MacroVix implementation progress
 
-**Phase 0: COMPLETE. Phase 1: implementation in progress.** The prerequisite gate passed. See [ADR-031](adr/ADR-031.md) and the [foundation plan](PHASE_01_PLAN.md).
+**Phase 0: COMPLETE. Phase 1: COMPLETE (closed 2026-11-30, [ADR-034](adr/ADR-034.md)). Phase 2: PLANNING.** The prerequisite gate passed. See [ADR-031](adr/ADR-031.md) and the [foundation plan](PHASE_01_PLAN.md).
 
 | Date | Task | Result |
 |---|---|---|
@@ -41,5 +41,9 @@
 | 2026-11-29 | Mock-connected desktop UI | Playwright smoke against the real debug window: connect, simulated provenance, disconnect/reconnect, transport-failure presentation and stale-state removal. |
 | 2026-11-29 | Authorized native handshake attempt | The pre-native gate passed (GO); the single authorized connect attempt failed — the host crashed during the attach dispatch. CorelDRAW and the laboratory GMS were unchanged. The failure path is hardened (correlated `UNKNOWN`/`-32008` errors, adapter read errors converted to safe failures); a re-authorization is required for one further attempt. |
 | 2026-11-29 | Native handshake recovery — **PASSED** | Operator authorized one further attempt. Investigation localized the failure (non-public ComVisible message-filter types; `GetIDsOfNames` array marshaling hazard) and the invoke path was rebuilt deterministically (`ComDispatch`) with incremental stage evidence and offline regressions. The authorized connection attempt then **completed**: activation `S_OK` in 7.46 ms, window ownership verified on PID 30372, `Version 23.5.0.506`, `Name CorelDRAW`, `Documents.Count = 0`, filter restored, 3/3 references released, unchanged census/GMS/artifacts, zero mutations and zero VBA invocations. Committed evidence under `docs/evidence/native-handshake-20261129-201833*`. |
+| 2026-11-29 | Supply-chain closure | The 13 temporary Tauri release-age exclusions were removed after the eligibility cutoff; the frozen install passes with all 87 lockfile entries verified and zero exclusions; `pnpm audit` reports 0 advisories; the post-cutoff full `verify.ps1` passed exit 0. |
+| 2026-11-29 | CI runner attempt | The dispatch-only workflow was dispatched (run 46275351905) for its first runner execution but stayed queued 45 minutes — no self-hosted runner matches the labels — and was cancelled; the lane keeps its documented deferred status. The pipeline was verified locally in the dev tree and two clean checkouts in the meantime. |
+| 2026-11-30 | **Phase 1 closure — COMPLETE** | Final gate reconciliation accepted ([ADR-034](adr/ADR-034.md)): all tasks reconciled against the checklist (task 04 architecture note, task 03/17/10 approved deferrals), clean checkouts of the baseline, the pre-recovery commit and the final head all passed doctor and full verification, and the qualified read-only handshake evidence is committed. **GO FOR PHASE 2 (planning).** |
+| 2026-11-30 | Phase 2 planning | Phase 2 marked **PLANNING**: dependency-ordered 12-task plan for the core IDE (workbench shell, project system, secure file services, Monaco 0.58.0 editor, session persistence, commands/search, native status surface) with acceptance criteria, security requirements, schema change (`0003_workbench`) and one proposed dependency pin. Implementation awaits plan approval. |
 
 See [current task](CURRENT_TASK.md), [checklist](PHASE_00_CHECKLIST.md), [evidence](PHASE_00_EVIDENCE.md), and [session handoff](SESSION_HANDOFF.md).

@@ -20,3 +20,7 @@ TestResults/
 
 # Local feasibility artifacts (publish redacted summaries in docs/)
 /.phase-00-local/
+
+# Desktop smoke screenshots and other verification byproducts; deliberate evidence
+# copies are placed under docs/evidence and committed explicitly.
+/smoke-artifacts/

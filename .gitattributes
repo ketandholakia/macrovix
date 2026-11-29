@@ -3,3 +3,5 @@ tests/compatibility/fixtures/MacroVixPhase00.bas text eol=lf
 # sqlx migration checksums are computed from file content; CRLF checkout would fail
 # the pinned migration checksum on any machine using autocrlf.
 *.sql text eol=lf
+# Generated Tauri permission files must compare byte-identical after regeneration.
+*.toml text eol=lf

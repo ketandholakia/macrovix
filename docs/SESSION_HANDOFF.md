@@ -1,6 +1,6 @@
 # Session handoff
 
-**Current status:** Phase 0 COMPLETE; Phase 1 is functionally complete and the qualified read-only native handshake **passed** on the hardened production build (2026-11-29, PID 30372, build 23.5.0.506): activation `S_OK`, window ownership verified, zero open drawings, filter restored, 3/3 references released, unchanged census/GMS/artifacts, zero mutations, zero VBA invocations. See the [exit review](PHASE_01_EXIT_REVIEW.md) — proposed GO for Phase 2, pending operator approval of the exit decision.
+**Current status:** Phase 0 COMPLETE; **Phase 1 COMPLETE** (closed 2026-11-30, [ADR-034](adr/ADR-034.md)) — the qualified read-only native handshake **passed** on the hardened production build (2026-11-29, PID 30372, build 23.5.0.506): activation `S_OK`, window ownership verified, zero open drawings, filter restored, 3/3 references released, unchanged census/GMS/artifacts, zero mutations, zero VBA invocations. **Phase 2 PLANNING** ([plan](PHASE_02_PLAN.md), [checklist](PHASE_02_CHECKLIST.md)): implementation awaits plan approval. The 13 temporary pnpm exclusions were removed after the cutoff (zero exclusions, 0 advisories); the CI lane stays deferred pending runner registration. Build 23.5.0.506 remains the qualified read-only integration baseline.
 
 **Historical Phase 0 context:** [Original plan](PHASE_00_PLAN.md), [current task](CURRENT_TASK.md), and [evidence](PHASE_00_EVIDENCE.md).
 

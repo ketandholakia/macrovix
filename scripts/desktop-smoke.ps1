@@ -3,7 +3,10 @@
 # screenshot as evidence and closes the window cleanly. No CorelDRAW or bridge activation.
 param(
     [string]$Executable = (Join-Path $PSScriptRoot '..\target\release\macrovix-studio.exe'),
-    [string]$EvidenceDirectory = (Join-Path $PSScriptRoot '..\docs\evidence')
+    # Deliberate evidence copies belong in docs/evidence (committed explicitly); the
+    # default keeps run artifacts in a gitignored directory so verification never
+    # creates unexpected untracked files inside tracked paths.
+    [string]$EvidenceDirectory = (Join-Path $PSScriptRoot '..\smoke-artifacts')
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing

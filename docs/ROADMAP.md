@@ -10,20 +10,20 @@ Exit gate: Evidence report and fallback decisions.
 
 Dependency: none; inspect environment first.
 
-## Phase 1 - Foundation
-Status: **PLANNING**. See the [implementation plan](PHASE_01_PLAN.md).
+## Phase 1 — Foundation
+Status: **COMPLETE** (closed 2026-11-30; see [ADR-034](adr/ADR-034.md) and the [implementation plan](PHASE_01_PLAN.md)).
 Scope: Initialize toolchains, contracts, mock bridge, authenticated IPC, settings and trust.
+Exit gate: Mock and qualified native handshake. **Satisfied**: the qualified read-only handshake passed 2026-11-29 ([ADR-033](adr/ADR-033.md)); Phase 0's 141 checks preserved.
 
-Exit gate: Mock and qualified native handshake.
-
-Dependency: Phase 0 exit gate is satisfied. Initial native development uses the qualified Extended-tier lab build. Implementation awaits plan/prerequisite review.
+Dependency: Phase 0 exit gate is satisfied. Initial native development uses the qualified Extended-tier lab build.
 
 ## Phase 2 — Core IDE
+Status: **PLANNING.** See the [implementation plan](PHASE_02_PLAN.md).
 Scope: Workbench, project files, Monaco, API browser, native macro and C# run.
 
 Exit gate: End-to-end authorized run.
 
-Dependency: Phase 1 exit gate.
+Dependency: Phase 1 exit gate is satisfied; implementation awaits plan review.
 
 ## Phase 3 — Language tools
 Scope: VBA parser/LSP, metadata, inspector, Git and tests.
