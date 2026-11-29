@@ -177,15 +177,23 @@ fn save_is_atomic_and_preserves_content_on_failure() {
         .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
         .unwrap();
     let file = path("src/main.bas");
-    service
-        .save_document(&file, b"Attribute VB_Name = \"main\"\n")
+    let revision = service
+        .save_document(
+            &file,
+            b"Attribute VB_Name = \"main\"\n",
+            service.document_revision(&file).unwrap(),
+        )
         .unwrap();
+    assert!(revision > 0);
     assert_eq!(
         std::fs::read(dir.join("src/main.bas")).unwrap(),
         b"Attribute VB_Name = \"main\"\n"
     );
     // Second save replaces the content atomically.
-    service.save_document(&file, b"updated\n").unwrap();
+    let revision = service
+        .save_document(&file, b"updated\n", revision)
+        .unwrap();
+    assert!(revision > 0);
     assert_eq!(
         std::fs::read(dir.join("src/main.bas")).unwrap(),
         b"updated\n"
@@ -202,6 +210,66 @@ fn save_is_atomic_and_preserves_content_on_failure() {
         })
         .collect();
     assert!(leftovers.is_empty());
+}
+
+#[test]
+fn save_with_stale_revision_is_conflict_and_preserves_disk_content() {
+    let (service, dir) = service("stale-revision");
+    service
+        .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+        .unwrap();
+    let file = path("src/main.bas");
+    let revision = service
+        .save_document(
+            &file,
+            b"original\n",
+            service.document_revision(&file).unwrap(),
+        )
+        .unwrap();
+
+    // Simulate an external modification (e.g. from another editor).
+    std::fs::write(dir.join("src/main.bas"), b"externally modified\n").unwrap();
+
+    // The caller still holds the old revision → Conflict, disk preserved.
+    assert_eq!(
+        service
+            .save_document(&file, b"stale write\n", revision)
+            .unwrap_err(),
+        ProjectError::Conflict
+    );
+    assert_eq!(
+        std::fs::read(dir.join("src/main.bas")).unwrap(),
+        b"externally modified\n"
+    );
+
+    // The caller must re-read and re-save with the fresh revision.
+    let fresh_revision = service.document_revision(&file).unwrap();
+    let new_revision = service
+        .save_document(&file, b"merged result\n", fresh_revision)
+        .unwrap();
+    assert!(new_revision > 0);
+    assert_eq!(
+        std::fs::read(dir.join("src/main.bas")).unwrap(),
+        b"merged result\n"
+    );
+}
+
+#[test]
+fn revision_detects_external_modification() {
+    let (service, dir) = service("revision-detect");
+    service
+        .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+        .unwrap();
+    let file = path("src/main.bas");
+    let initial = service.document_revision(&file).unwrap();
+    // Write something with a different size.
+    std::fs::write(
+        dir.join("src/main.bas"),
+        b"much longer content than before\n",
+    )
+    .unwrap();
+    let after = service.document_revision(&file).unwrap();
+    assert_ne!(initial, after, "revision must change when the file changes");
 }
 
 #[test]
@@ -235,7 +303,11 @@ fn rename_and_delete_respect_workspace_and_existing_targets() {
         .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
         .unwrap();
     service
-        .save_document(&path("src/main.bas"), b"x\n")
+        .save_document(
+            &path("src/main.bas"),
+            b"x\n",
+            service.document_revision(&path("src/main.bas")).unwrap(),
+        )
         .unwrap();
     // Rename within the workspace.
     service
@@ -245,7 +317,7 @@ fn rename_and_delete_respect_workspace_and_existing_targets() {
     assert!(dir.join("src/renamed.bas").exists());
     // Refuse to clobber an existing target.
     service
-        .save_document(&path("src/other.bas"), b"y\n")
+        .save_document(&path("src/other.bas"), b"y\n", 0)
         .unwrap();
     assert_eq!(
         service

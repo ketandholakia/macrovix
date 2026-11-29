@@ -18,6 +18,8 @@ pub enum ProjectError {
     InvalidManifest(&'static str),
     UnsupportedSchemaVersion(u64),
     InvalidWorkspace,
+    /// The document changed on disk since the caller last read it.
+    Conflict,
     Io,
 }
 
@@ -29,6 +31,7 @@ impl ProjectError {
             ProjectError::InvalidManifest(reason) => reason,
             ProjectError::UnsupportedSchemaVersion(_) => "unsupported project schema version",
             ProjectError::InvalidWorkspace => "workspace path is invalid",
+            ProjectError::Conflict => "the document changed on disk since the last read",
             ProjectError::Io => "filesystem error",
         }
     }
@@ -270,12 +273,29 @@ impl ProjectService {
         Ok((bytes.clone(), encoding_metadata(&bytes)))
     }
 
-    /// Atomic save: write to an exclusive temp file, then rename onto the target.
-    /// Preserves existing content on any failure; cleans up the temp file.
-    pub fn save_document(&self, relative: &RelativePath, bytes: &[u8]) -> Result<(), ProjectError> {
+    /// Atomic save with revision verification: the caller provides the revision it
+    /// last read (or 0 for a new document). If the file's current revision differs
+    /// from the caller's revision, a `Conflict` error is returned and the existing
+    /// file is preserved untouched. The save itself is atomic (temp + rename) with
+    /// failure cleanup. The revision is the file's length + modification-time pair
+    /// fingerprint, computed via `document_revision` after each successful read.
+    pub fn save_document(
+        &self,
+        relative: &RelativePath,
+        bytes: &[u8],
+        expected_revision: u64,
+    ) -> Result<u64, ProjectError> {
         let path = self.resolve_relative(relative)?;
         if path.is_dir() {
             return Err(ProjectError::Io);
+        }
+        let current_revision = if path.exists() {
+            self.document_revision(relative)?
+        } else {
+            0
+        };
+        if current_revision != expected_revision {
+            return Err(ProjectError::Conflict);
         }
         let parent = path.parent().ok_or(ProjectError::InvalidWorkspace)?;
         std::fs::create_dir_all(parent).map_err(|_| ProjectError::Io)?;
@@ -289,12 +309,36 @@ impl ProjectService {
         let temp_path = parent.join(temp_name);
         std::fs::write(&temp_path, bytes).map_err(|_| ProjectError::Io)?;
         match std::fs::rename(&temp_path, &path) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                let new_revision = self.document_revision(relative)?;
+                Ok(new_revision)
+            }
             Err(error) => {
                 let _ = std::fs::remove_file(&temp_path);
                 Err(error.into())
             }
         }
+    }
+
+    /// Compute a document revision fingerprint from the file's metadata
+    /// (size + modification time), providing external-modification detection
+    /// without requiring the caller to re-read the content.
+    pub fn document_revision(&self, relative: &RelativePath) -> Result<u64, ProjectError> {
+        let path = self.resolve_relative(relative)?;
+        let metadata = std::fs::metadata(&path).map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => ProjectError::NotFound,
+            _ => ProjectError::Io,
+        })?;
+        let size = metadata.len();
+        let mtime = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_nanos() as u64)
+            .unwrap_or(0);
+        Ok(size
+            .wrapping_mul(0x1_0000_0000)
+            .wrapping_add(mtime & 0xFFFF_FFFF))
     }
 
     /// Rename or move within the workspace; refuses to clobber an existing target.
