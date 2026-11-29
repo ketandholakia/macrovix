@@ -374,6 +374,16 @@ pub fn minimal_manifest_json(name: &str) -> Value {
     })
 }
 
+/// Test-only helper: block on a future in a fresh current-thread runtime.
+#[cfg(test)]
+pub fn testing_block_on<F: std::future::Future>(future: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(future)
+}
+
 impl From<std::io::Error> for ProjectError {
     fn from(_: std::io::Error) -> Self {
         ProjectError::Io
@@ -382,3 +392,6 @@ impl From<std::io::Error> for ProjectError {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod migration_tests;

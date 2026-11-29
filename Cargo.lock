@@ -2027,9 +2027,13 @@ dependencies = [
 name = "macrovix-workbench"
 version = "0.1.0"
 dependencies = [
+ "macrovix-database",
+ "macrovix-platform-core",
  "macrovix-protocol",
  "serde",
  "serde_json",
+ "sqlx",
+ "tokio",
 ]
 
 [[package]]
