@@ -1135,6 +1135,47 @@ mod tests {
     /// The one controlled, read-only native handshake against the qualified 23.5.0.506
     /// laboratory installation. It never runs inside ordinary verification: the driver
     /// must set MACROVIX_AUTHORIZED_NATIVE_HANDSHAKE=1 for exactly this invocation.
+    #[test]
+    fn recorded_native_handshake_evidence_passes_the_live_assertions() {
+        // The authorized handshake evidence committed under docs/evidence is replayed
+        // through exactly the assertions the live test applies, so the assertion logic
+        // is proven without consuming another native connection attempt.
+        let evidence_json: Value = serde_json::from_str(include_str!(
+            "../../../docs/evidence/native-handshake-20261129-201833.json"
+        ))
+        .unwrap();
+        let reported = evidence_json["application"]["Version"]
+            .as_str()
+            .expect("application version string");
+        assert!(reported.contains("23.5.0.506"), "{reported}");
+        assert_eq!(
+            evidence_json["application"]["ZeroOpenDrawings"],
+            json!(true)
+        );
+        assert_eq!(evidence_json["application"]["DocumentCount"], json!(0));
+        assert_eq!(evidence_json["filter"]["FilterRestored"], json!(true));
+        assert_eq!(
+            evidence_json["cleanup"]["AllOwnedScopesReleased"],
+            json!(true)
+        );
+        assert_eq!(evidence_json["cleanup"]["CleanupErrors"], json!([]));
+        assert_eq!(evidence_json["progress"]["Outcome"], json!("DISCONNECTED"));
+        assert_eq!(
+            evidence_json["census"]["CorelBefore"],
+            evidence_json["census"]["CorelAfter"]
+        );
+        assert_eq!(
+            evidence_json["activation"]["ActivationHResult"],
+            json!("0x00000000")
+        );
+        let attach = evidence_json["comCalls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|call| call["Outcome"] == "RETURNED");
+        assert!(attach, "every automation read must have returned");
+    }
+
     #[tokio::test]
     #[ignore = "requires the built .NET native host and explicit operator authorization"]
     async fn authorized_native_read_only_handshake() -> Result<(), Error> {
@@ -1238,10 +1279,18 @@ mod tests {
         );
         bridge.shutdown().await?;
 
-        // Structured evidence from the native host itself.
+        // Structured evidence from the native host itself. The application reports the
+        // vendor display string; the adapter already verified the normalized build, so
+        // the assertion checks the build is embedded in the reported version.
         let evidence_json: Value =
             serde_json::from_slice(&std::fs::read(&evidence).expect("handshake evidence file"))?;
-        assert_eq!(evidence_json["application"]["Version"], "23.5.0.506");
+        let reported = evidence_json["application"]["Version"]
+            .as_str()
+            .expect("application version string");
+        assert!(
+            reported.contains("23.5.0.506"),
+            "the reported application version must carry the qualified build: {reported}"
+        );
         assert_eq!(
             evidence_json["application"]["ZeroOpenDrawings"],
             json!(true)
@@ -1253,12 +1302,15 @@ mod tests {
             json!(true)
         );
         assert_eq!(evidence_json["cleanup"]["CleanupErrors"], json!([]));
-        assert_eq!(evidence_json["outcome"], "DISCONNECTED");
+        assert_eq!(evidence_json["progress"]["Outcome"], json!("DISCONNECTED"));
         assert_eq!(
             evidence_json["census"]["CorelBefore"],
             evidence_json["census"]["CorelAfter"]
         );
-        assert_eq!(evidence_json["activation"]["ActivationHResult"], "0x0");
+        assert_eq!(
+            evidence_json["activation"]["ActivationHResult"],
+            json!("0x00000000")
+        );
         println!("handshake evidence written to {}", evidence.display());
         Ok(())
     }

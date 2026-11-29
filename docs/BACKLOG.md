@@ -7,9 +7,9 @@ Status: proposed baseline v0.1; native capabilities require qualification.
 | MVX-0001 | 0 | Discover installations; prove STA attach and disposable shape; probe VBA/GMS/forms/debugger/Companion | Complete; see [ADR-031](adr/ADR-031.md) |
 | MVX-0002 | 1 | Initialize toolchains | Complete; all five smoke tests passed. See [evidence](PHASE_01_EVIDENCE.md). |
 | MVX-0003 | 1 | contracts | Per-method bridge schemas, TS/Rust/C# generation, 43 shared fixtures and the transport ingress gate pass; drift-checked. |
-| MVX-0004 | 1 | mock bridge | Implemented with deterministic scenarios including `mock.fault.badResult`; Playwright coverage of the mock-connected UI pending. |
-| MVX-0005 | 1 | authenticated IPC | Implemented; six cross-process tests pass. Replay/wrong-process/remote-client rejection still open. |
-| MVX-0006 | 1 | settings and trust | Settings validated and persisted; trust containment tested but not enforced before transport dispatch. |
+| MVX-0004 | 1 | mock bridge | Implemented with deterministic scenarios including `mock.fault.badResult` and `mock.fault.dispatchThrow`; Playwright coverage of the mock-connected UI passes. |
+| MVX-0005 | 1 | authenticated IPC | Implemented; ten cross-process tests pass including handshake-replay and second-client-busy negatives. |
+| MVX-0006 | 1 | settings and trust | Trust enforced at the Rust boundary before dispatch; scoped grants persist; diagnostics persisted and rotated. |
 | MVX-0007 | 2 | Workbench | Planned (Phase 1 foundation shell verified against the real window). |
 | MVX-0008 | 2 | project files | Planned |
 | MVX-0009 | 2 | Monaco | Planned |

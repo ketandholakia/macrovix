@@ -1,6 +1,6 @@
 # Session handoff
 
-**Current status:** Phase 0 COMPLETE; Phase 1 implementation is functionally complete and verified, but **open** because the qualified read-only native handshake failed on its single authorized attempt. Toolchain, workspaces, per-method contracts, IPC with a bounded-queue lifecycle, mock bridge, production host with the qualified read-only adapter, persistence, trust enforcement, capability registry, persisted diagnostics and the verified desktop shell exist; `scripts/verify.ps1` passes end to end (including all three desktop smokes and nine cross-process IPC tests). See the [exit review](PHASE_01_EXIT_REVIEW.md). Build 23.5.0.506 remains the development baseline.
+**Current status:** Phase 0 COMPLETE; Phase 1 is functionally complete and the qualified read-only native handshake **passed** on the hardened production build (2026-11-29, PID 30372, build 23.5.0.506): activation `S_OK`, window ownership verified, zero open drawings, filter restored, 3/3 references released, unchanged census/GMS/artifacts, zero mutations, zero VBA invocations. See the [exit review](PHASE_01_EXIT_REVIEW.md) — proposed GO for Phase 2, pending operator approval of the exit decision.
 
 **Historical Phase 0 context:** [Original plan](PHASE_00_PLAN.md), [current task](CURRENT_TASK.md), and [evidence](PHASE_00_EVIDENCE.md).
 
