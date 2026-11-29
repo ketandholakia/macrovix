@@ -1,8 +1,10 @@
-# Current task — Phase 2 implementation (T2-05 workbench shell next)
+# Current task — Phase 2 implementation (T2-05/T2-06 next; migration approval gate)
 
-**Phase 0 COMPLETE. Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)). Phase 2 IMPLEMENTATION AUTHORIZED** with review gates. Completed so far: T2-01 workbench contracts (25 typed definitions, deterministic TS/Rust/C# codegen, 58 golden fixtures passing in three languages), T2-03/T2-04 core services in `crates/workbench` (project create/open with strict validation, containment-resolving paths, atomic saves, encoding preservation — 9 unit tests), T2-02 migration content proposed (`docs/proposed-0003_workbench.sql`).
+**Phase 0 COMPLETE. Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)). Phase 2 IMPLEMENTATION AUTHORIZED** with review gates. Completed: T2-01 contracts, T2-03/T2-04 core services with revision-based conflict detection (17 tests), revised T2-02 migration with recovery-buffer integrity metadata (14 isolated-DB tests).
 
-**Active:** T2-02 migration integration is **held for the operator approval gate** (exact SQL in `docs/proposed-0003_workbench.sql`). Next implementation: T2-05 workbench shell UI on the existing desktop shell, then T2-06 Monaco integration. The Tauri capability/permission diff will be presented at the section-15 gate before activation.
+**Pending operator gate:** approval of the revised `0003_workbench.sql` (see `docs/proposed-0003_workbench.sql`). Documented limitation: bundled SQLite 3.54.1 does not enforce STRICT type rejection for integers into TEXT columns — the FK, unique, JSON-validity, length and enum CHECK constraints are the authoritative guards.
+
+**Next:** T2-05 workbench shell UI on the existing desktop shell, T2-06 Monaco integration (monaco-editor 0.58.0 approved), then the Tauri capability diff at the section-15 gate.
 
 ## Historical Phase 0 milestones
 
