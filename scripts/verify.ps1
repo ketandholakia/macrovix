@@ -1,0 +1,53 @@
+#Requires -Version 7.5
+
+$ErrorActionPreference = 'Stop'
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+Push-Location $repo
+try {
+    & (Join-Path $PSScriptRoot 'doctor.ps1')
+    $npmPrefix = (& npm prefix -g | Select-Object -Last 1)
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to locate the developer npm prefix.' }
+    $pnpm = Join-Path $npmPrefix 'pnpm.cmd'
+    $dotnet = Join-Path $env:ProgramFiles 'dotnet/dotnet.exe'
+
+    function Invoke-Check($Executable, [string[]] $Arguments) {
+        & $Executable @Arguments
+        if ($LASTEXITCODE -ne 0) { throw "$Executable $($Arguments -join ' ') exited $LASTEXITCODE." }
+    }
+
+    Invoke-Check $pnpm @('install', '--frozen-lockfile', '--ignore-scripts')
+    foreach ($check in 'lint', 'typecheck', 'test') { Invoke-Check $pnpm @($check) }
+    Invoke-Check $pnpm @('--filter', '@macrovix/studio', 'build')
+    & ./tests/contract/Test-Phase01Contracts.ps1
+    Invoke-Check $dotnet @('restore', 'native/MacroVix.sln', '--locked-mode')
+    Invoke-Check $dotnet @('build', 'native/MacroVix.sln', '--no-restore', '-warnaserror')
+    Invoke-Check $dotnet @('run', '--project', 'native/tests/MacroVix.Protocol.Tests', '--no-build')
+
+    # Desktop verification against the real production app. Cargo locates MSVC itself,
+    # so only the Rust toolchain needs to be on PATH here.
+    $env:Path = "$(Join-Path $HOME '.cargo/bin');$env:PATH"
+    Invoke-Check $pnpm @('--filter', '@macrovix/studio', 'exec', 'tauri', 'build', '--no-bundle')
+    & (Join-Path $PSScriptRoot 'desktop-smoke.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'desktop-smoke.ps1 failed.' }
+    Invoke-Check node @('apps/studio/e2e/desktop-ui.mjs')
+
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+    $location = & $vswhere -products Microsoft.VisualStudio.Product.BuildTools `
+        -version '[17.14.37906.3,17.14.37906.4)' -property installationPath
+    if ($LASTEXITCODE -ne 0 -or @($location).Count -ne 1) { throw 'Cannot select the pinned Build Tools installation.' }
+    $vcvars = Join-Path $location 'VC/Auxiliary/Build/vcvarsall.bat'
+    $process = [Diagnostics.ProcessStartInfo]::new("$env:SystemRoot\System32\cmd.exe")
+    $process.WorkingDirectory = $repo
+    $process.UseShellExecute = $false
+    $process.Environment['PATH'] = "$(Join-Path $HOME '.cargo/bin');$env:PATH"
+    $process.Arguments = '/d /c call "' + $vcvars + '" amd64 10.0.26100.0 -vcvars_ver=14.44' +
+        ' && cargo fmt --all --check && cargo clippy --locked --workspace --all-targets -- -D warnings' +
+        ' && cargo test --locked --workspace && cargo test --locked -p macrovix-ipc-client -- --ignored'
+    $child = [Diagnostics.Process]::Start($process)
+    try {
+        $child.WaitForExit()
+        if ($child.ExitCode -ne 0) { throw "Windows Rust verification exited $($child.ExitCode)." }
+    }
+    finally { $child.Dispose() }
+}
+finally { Pop-Location }

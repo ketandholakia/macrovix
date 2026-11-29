@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-connect-mock"
+description = "Enables the connect_mock command without any pre-configured scope."
+commands.allow = ["connect_mock"]
+
+[[permission]]
+identifier = "deny-connect-mock"
+description = "Denies the connect_mock command without any pre-configured scope."
+commands.deny = ["connect_mock"]

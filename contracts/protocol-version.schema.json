@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ProtocolVersion",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["major", "minor"],
+  "properties": {
+    "major": { "type": "integer", "minimum": 0, "maximum": 65535 },
+    "minor": { "type": "integer", "minimum": 0, "maximum": 65535 }
+  }
+}

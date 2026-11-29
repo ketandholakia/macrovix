@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <CorelInteropPath Condition="'$(CorelInteropPath)' == ''">$(ProgramW6432)\Corel\CorelDRAW Graphics Suite 2021\Programs64\Assemblies\Corel.Interop.VGCore.dll</CorelInteropPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ReadOnlyProbe.PolicyTests" />
+    <!-- Local, vendor-installed reference for this lab tool; do not redistribute the output. -->
+    <Reference Include="Corel.Interop.VGCore">
+      <HintPath>$(CorelInteropPath)</HintPath>
+    </Reference>
+  </ItemGroup>
+  <Target Name="RequireInstalledInterop" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(CorelInteropPath)')" Text="Set CorelInteropPath to the locally installed 2021 x64 Corel.Interop.VGCore.dll." />
+  </Target>
+</Project>

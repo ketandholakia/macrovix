@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/MacroVix.Protocol/MacroVix.Protocol.csproj" />
+    <None Include="../../../tests/contract/fixtures/protocol-version.json" Link="protocol-version.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../../tests/contract/fixtures/bridge-methods.json" Link="bridge-methods.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

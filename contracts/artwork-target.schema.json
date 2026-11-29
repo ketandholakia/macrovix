@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "session": { "$ref": "session.schema.json" },
+    "document": {
+      "$ref": "handle.schema.json",
+      "properties": { "type": { "const": "document" } }
+    },
+    "page": {
+      "$ref": "handle.schema.json",
+      "properties": { "type": { "const": "page" } }
+    },
+    "layer": {
+      "$ref": "handle.schema.json",
+      "properties": { "type": { "const": "layer" } }
+    }
+  },
+  "required": ["session", "document", "page", "layer"],
+  "additionalProperties": false
+}

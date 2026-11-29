@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "target": {
+      "$ref": "artwork-target.schema.json"
+    },
+    "geometry": {
+      "type": "object",
+      "description": "Page-relative bottom-left anchor. Positive X points right and positive Y points up. Ingress accepts mm/in/pt; normalize to millimeters before dispatch. Reject nonfinite inputs and conversion overflow or underflow before dispatch.",
+      "properties": {
+        "x": {
+          "$ref": "#/$defs/coordinate"
+        },
+        "y": {
+          "$ref": "#/$defs/coordinate"
+        },
+        "width": {
+          "$ref": "#/$defs/dimension"
+        },
+        "height": {
+          "$ref": "#/$defs/dimension"
+        },
+        "unit": {
+          "enum": [
+            "mm",
+            "in",
+            "pt"
+          ]
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height",
+        "unit"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "target",
+    "geometry"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "coordinate": {
+      "type": "number"
+    },
+    "dimension": {
+      "$ref": "#/$defs/coordinate",
+      "exclusiveMinimum": 0
+    }
+  }
+}

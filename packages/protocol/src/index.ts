@@ -1,0 +1,9 @@
+export * from "./version.generated.ts";
+export * from "./bridge.generated.ts";
+
+import type { ProtocolVersion } from "./version.generated.ts";
+
+export function negotiate(local: ProtocolVersion, peer: ProtocolVersion): ProtocolVersion | undefined {
+  if (local.major !== peer.major) return undefined;
+  return { major: local.major, minor: Math.min(local.minor, peer.minor) };
+}

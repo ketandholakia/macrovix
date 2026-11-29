@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://macrovix.local/contracts/bridge-methods.schema.json",
+  "title": "MacroVix bridge RPC methods",
+  "description": "Canonical per-method request and result contracts for protocol major 1. The pre-RPC authentication exchange is defined by ADR-032 and is not an RPC method.",
+  "x-protocol": { "major": 1, "minor": 0 },
+  "x-methods": [
+    { "name": "system.health", "mockOnly": false, "params": "EmptyParams", "result": "HealthResult" },
+    { "name": "corel.discover", "mockOnly": false, "params": "EmptyParams", "result": "DiscoverResult" },
+    { "name": "corel.connect", "mockOnly": false, "params": "ConnectParams", "result": "ConnectResult" },
+    { "name": "corel.disconnect", "mockOnly": false, "params": "EmptyParams", "result": "DisconnectResult" },
+    { "name": "corel.capabilities", "mockOnly": false, "params": "EmptyParams", "result": "CapabilitiesResult" },
+    { "name": "mock.fault.crash", "mockOnly": true, "params": "EmptyParams", "result": "EmptyResult" },
+    { "name": "mock.fault.timeout", "mockOnly": true, "params": "EmptyParams", "result": "EmptyResult" },
+    { "name": "mock.fault.denied", "mockOnly": true, "params": "EmptyParams", "result": "EmptyResult" },
+    { "name": "mock.fault.badResult", "mockOnly": true, "params": "EmptyParams", "result": "EmptyResult" }
+  ],
+  "$defs": {
+    "EmptyParams": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "EmptyResult": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "BridgeMode": {
+      "type": "string",
+      "enum": ["offline", "mock", "native"]
+    },
+    "ConnectionState": {
+      "type": "string",
+      "enum": ["disconnected", "connected"]
+    },
+    "Apartment": {
+      "type": "string",
+      "enum": ["STA", "MTA"]
+    },
+    "CapabilityStatus": {
+      "type": "string",
+      "enum": ["verified", "unsupported", "unknown"]
+    },
+    "HealthResult": {
+      "type": "object",
+      "properties": {
+        "mode": { "$ref": "#/$defs/BridgeMode" },
+        "state": { "$ref": "#/$defs/ConnectionState" },
+        "activationAvailable": { "type": "boolean" },
+        "apartment": { "$ref": "#/$defs/Apartment" },
+        "threadId": { "type": "integer", "minimum": 1, "maximum": 4294967295 }
+      },
+      "required": ["mode", "state", "activationAvailable"],
+      "additionalProperties": false
+    },
+    "DiscoverResult": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/Installation" }
+    },
+    "Installation": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 128 },
+        "mode": { "$ref": "#/$defs/BridgeMode" },
+        "build": { "type": "string", "maxLength": 64 },
+        "architecture": { "type": "string", "maxLength": 16 },
+        "status": { "type": "string", "maxLength": 32 },
+        "evidence": { "type": "string", "maxLength": 512 }
+      },
+      "required": ["id"],
+      "additionalProperties": false
+    },
+    "ConnectParams": {
+      "type": "object",
+      "properties": {
+        "installationId": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["installationId"],
+      "additionalProperties": false
+    },
+    "ConnectResult": {
+      "type": "object",
+      "properties": {
+        "mode": { "$ref": "#/$defs/BridgeMode" },
+        "session": { "$ref": "#/$defs/Session" }
+      },
+      "required": ["mode", "session"],
+      "additionalProperties": false
+    },
+    "Session": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "generation": { "type": "integer", "minimum": 1, "maximum": 4294967295 }
+      },
+      "required": ["id", "generation"],
+      "additionalProperties": false
+    },
+    "DisconnectResult": {
+      "type": "object",
+      "properties": {
+        "mode": { "$ref": "#/$defs/BridgeMode" },
+        "state": { "$ref": "#/$defs/ConnectionState" }
+      },
+      "required": ["mode", "state"],
+      "additionalProperties": false
+    },
+    "CapabilitiesResult": {
+      "type": "object",
+      "properties": {
+        "installationId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "version": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "capabilities": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Capability" }
+        }
+      },
+      "required": ["installationId", "version", "capabilities"],
+      "additionalProperties": false
+    },
+    "Capability": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "status": { "$ref": "#/$defs/CapabilityStatus" },
+        "evidence": { "type": "string", "maxLength": 512 }
+      },
+      "required": ["name", "status", "evidence"],
+      "additionalProperties": false
+    }
+  }
+}

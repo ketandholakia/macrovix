@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "projectId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "target": {
+      "$ref": "artwork-target.schema.json"
+    },
+    "entryPoint": {
+      "type": "string",
+      "minLength": 1
+    },
+    "runtime": {
+      "type": "string",
+      "minLength": 1
+    },
+    "arguments": {
+      "type": "object"
+    },
+    "timeoutMs": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "permissionProfileId": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "projectId",
+    "entryPoint",
+    "runtime",
+    "arguments",
+    "timeoutMs",
+    "permissionProfileId"
+  ],
+  "if": {
+    "properties": { "runtime": { "const": "vba" } },
+    "required": ["runtime"]
+  },
+  "then": { "required": ["target"] },
+  "additionalProperties": false
+}

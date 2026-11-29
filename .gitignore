@@ -1,0 +1,22 @@
+# Local build and test output
+node_modules/
+/target/
+/dist/
+apps/studio/dist/
+apps/studio/src-tauri/gen/
+bin/
+obj/
+TestResults/
+/playwright-report/
+/test-results/
+
+# IDE and local configuration
+.vs/
+*.user
+*.suo
+.env
+.env.*
+!.env.example
+
+# Local feasibility artifacts (publish redacted summaries in docs/)
+/.phase-00-local/

@@ -1,0 +1,15 @@
+:root { color-scheme: light dark; font: 16px "Segoe UI", sans-serif; }
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+body { margin: 0; background: Canvas; color: CanvasText; }
+.workbench { display: grid; min-height: 100vh; grid-template: auto 1fr auto / 11rem 1fr; }
+header, footer { grid-column: 1 / -1; padding: 1rem; background: ButtonFace; color: ButtonText; }
+header { font-weight: 650; }
+.mark { display: inline-block; border-radius: .3rem; padding: .12rem .45rem; margin-right: .4rem; background: #193d78; color: white; }
+nav { padding: 1rem; border-inline-end: 1px solid ButtonBorder; }
+nav button { display: block; width: 100%; margin-bottom: .5rem; text-align: start; }
+main { padding: clamp(1rem, 4vw, 3rem); max-width: 52rem; }
+button, select { padding: .45rem .65rem; font: inherit; }
+button[aria-current="page"] { font-weight: 700; }
+:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+[role="alert"] { border: 1px solid currentColor; padding: .7rem; }

@@ -1,0 +1,5 @@
+# MacroVix — Package Format
+
+Status: proposed baseline v0.1; native capabilities require qualification.
+
+ .mvxpkg is a ZIP with manifest.json, content/, checksums.json and signature.json. Manifest declares ID, SemVer, kind, engine range, dependencies and permissions. Sign canonical manifest plus file digest list; trust keys separately. Reject traversal, absolute paths, reparse points, duplicate normalized paths, oversized entries and zip bombs. Stage install, verify digest/signature, resolve dependencies, request grants, atomically activate; rollback on failure. No arbitrary install scripts. Lockfile records exact version and digest. Registry optional; offline install supported.

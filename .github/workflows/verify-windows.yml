@@ -1,0 +1,52 @@
+name: Verify Windows foundation
+
+# This lane uses a pre-provisioned, approved runner. Do not run untrusted PRs on it.
+on:
+  workflow_dispatch:
+    inputs:
+      phase0_lab:
+        description: Also run the compatibility regression on the separately provisioned lab runner
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  mock-and-offline:
+    runs-on: [self-hosted, Windows, X64, macrovix-toolchain-2026-11]
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Locked workspace and mock transport
+        shell: pwsh
+        run: ./scripts/verify.ps1
+      - name: Phase 0 schema and fixture regression
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./tests/contract/Test-Phase00Contracts.ps1
+          ./tests/compatibility/Test-Phase00VbaFixture.ps1
+
+  phase0-compatibility:
+    if: ${{ inputs.phase0_lab }}
+    runs-on: [self-hosted, Windows, X64, macrovix-toolchain-2026-11, coreldraw-23-5-sdk]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Phase 0 regression without native activation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sdk = Join-Path $env:ProgramFiles 'dotnet/dotnet.exe'
+          & $sdk build tests/compatibility/ReadOnlyProbe.PolicyTests/ReadOnlyProbe.PolicyTests.csproj -warnaserror
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & ./tests/compatibility/ReadOnlyProbe.PolicyTests/bin/Debug/net10.0-windows/ReadOnlyProbe.PolicyTests.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & ./tests/compatibility/Test-ReadOnlyProbe.ps1 -ProbePath ./tools/compatibility-runner/ReadOnlyProbe/bin/Debug/net10.0-windows/ReadOnlyProbe.exe
+          & ./tests/contract/Test-Phase00Contracts.ps1
+          & ./tests/compatibility/Test-Phase00VbaFixture.ps1

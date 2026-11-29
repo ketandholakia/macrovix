@@ -1,0 +1,16 @@
+[package]
+name = "macrovix-ipc-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+macrovix-protocol = { path = "../protocol" }
+macrovix-platform-core = { path = "../platform-core" }
+getrandom = "=0.4.3"
+hmac = "=0.13.0"
+sha2 = "=0.11.2"
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Pipes"] }

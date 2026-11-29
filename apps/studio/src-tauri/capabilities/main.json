@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "Local workbench settings and simulated bridge only.",
+  "windows": ["main"],
+  "permissions": ["allow-load-settings", "allow-save-settings", "allow-connect-mock", "allow-disconnect-mock"]
+}

@@ -1,0 +1,13 @@
+[package]
+name = "macrovix-database"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+macrovix-platform-core = { path = "../platform-core" }
+serde_json.workspace = true
+sqlx.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

@@ -1,0 +1,60 @@
+# MacroVix — Backlog
+
+Status: proposed baseline v0.1; native capabilities require qualification.
+
+| ID | Phase | Task | Status |
+|---|---|---|---|
+| MVX-0001 | 0 | Discover installations; prove STA attach and disposable shape; probe VBA/GMS/forms/debugger/Companion | Complete; see [ADR-031](adr/ADR-031.md) |
+| MVX-0002 | 1 | Initialize toolchains | Complete; all five smoke tests passed. See [evidence](PHASE_01_EVIDENCE.md). |
+| MVX-0003 | 1 | contracts | Per-method bridge schemas, TS/Rust/C# generation, 43 shared fixtures and the transport ingress gate pass; drift-checked. |
+| MVX-0004 | 1 | mock bridge | Implemented with deterministic scenarios including `mock.fault.badResult`; Playwright coverage of the mock-connected UI pending. |
+| MVX-0005 | 1 | authenticated IPC | Implemented; six cross-process tests pass. Replay/wrong-process/remote-client rejection still open. |
+| MVX-0006 | 1 | settings and trust | Settings validated and persisted; trust containment tested but not enforced before transport dispatch. |
+| MVX-0007 | 2 | Workbench | Planned (Phase 1 foundation shell verified against the real window). |
+| MVX-0008 | 2 | project files | Planned |
+| MVX-0009 | 2 | Monaco | Planned |
+| MVX-0010 | 2 | API browser | Planned |
+| MVX-0011 | 2 | native macro and C# run | Planned |
+| MVX-0012 | 3 | VBA parser/LSP | Planned |
+| MVX-0013 | 3 | metadata | Planned |
+| MVX-0014 | 3 | inspector | Planned |
+| MVX-0015 | 3 | Git and tests | Planned |
+| MVX-0016 | 4 | Form IR/runtime | Planned |
+| MVX-0017 | 4 | graph editor/interpreter | Planned |
+| MVX-0018 | 5 | Python/VB.NET/JS | Planned |
+| MVX-0019 | 5 | DAP | Planned |
+| MVX-0020 | 5 | batch | Planned |
+| MVX-0021 | 5 | verified GMS | Planned |
+| MVX-0022 | 6 | Provider adapters | Planned |
+| MVX-0023 | 6 | context | Planned |
+| MVX-0024 | 6 | tools | Planned |
+| MVX-0025 | 6 | diff approval | Planned |
+| MVX-0026 | 7 | Packages | Planned |
+| MVX-0027 | 7 | extensions | Planned |
+| MVX-0028 | 7 | CLI | Planned |
+| MVX-0029 | 7 | installer | Planned |
+| MVX-0030 | 7 | optional Hub design | Planned |
+| MVX-0031 | 8 | Security | Planned |
+| MVX-0032 | 8 | performance | Planned |
+| MVX-0033 | 8 | accessibility | Planned |
+| MVX-0034 | 8 | compatibility and signing | Planned |
+
+Tasks depend on previous phase gate. Each task requires relevant tests, documented actual outcomes and acceptance criteria from the phase prompt.
+
+## Deferred native qualification
+
+The target phases below schedule investigation and qualification; live tests still require scoped authorization. P0 is a gate for the affected release claim, P1 is high-priority enabling work, and P2 is optional integration. No original product requirement is removed.
+
+| ID | Target phase | Priority | Task and dependencies | Acceptance criteria | Release impact |
+|---|---|---|---|---|---|
+| MVX-0035 | 3 | P1 | Reconcile VBE project identity. Depends on qualified bridge, GMS metadata and an approved lab-only diagnostic. | Establish a documented identity mapping or same-file proof between VBIDE and the loaded GMS; test mismatch, protected and ambiguous cases before component access. No name-only match or trust change. | Direct VBE reads/sync disabled until qualified. |
+| MVX-0036 | 3 | P1 | General VBA callable discovery. Depends on MVX-0012/0013, qualified GMS metadata and optionally MVX-0035. | Merge source declarations and native observations with verified project/revision provenance; test collisions, stale generations, argument metadata and absent native entries. Discovery grants no execution rights. | General callable browser/binding claims gated; fixture remains isolated. |
+| MVX-0037 | 5 | P1 | GMS round-trip verification. Depends on approved scratch project and supported native workflow. | Reopen a separately saved copy; compare component kinds, attributes, encoding, references and form resource pairs; unchanged original hashes; document lossy cases. | No lossless or broad round-trip claim until verified. |
+| MVX-0038 | 5 | P2 | Automated GMS management. Depends on MVX-0035/0037 and verified native create/load/save/unload paths. | Test owned scratch operations, unsaved/protected denial, collisions, cancellation and operator recovery; no undocumented binary writes. | Manual workflow remains default; automation gated per build. |
+| MVX-0039 | 4–5 | P2 | Native UserForms interoperability. Depends on Form IR, scratch GMS and verified native route. | Validate `.frm`/`.frx` pairing, control and event fidelity, missing dependencies, lifecycle and DPI on exact targets; report unmappable behaviors. | Modern forms ship independently; no automatic compatibility claim. |
+| MVX-0040 | 5 | P2 | Advanced VBA debugging. Depends on MVX-0019 and a documented verified integration or approved tracing fixture. | Record supported break/step/watch/stack operations or prove source-mapped tracing in an approved copy with semantic/error tests; unsupported controls remain disabled. | Initial run/log/handoff scope remains available; advanced features gated. |
+| MVX-0041 | 5 | P2 | Native macro recording. Depends on a supported recorder path and approved scratch target; independent of typed action recording. | Verify recorder start/stop or operator handoff, generated VBA export, event coverage and no `GlobalMacros` writes. | No claim of capturing arbitrary CorelDRAW interactions through MacroVix recording. |
+| MVX-0042 | 7 | P1 | Companion deployment qualification. Depends on vendor contract, licensing, signing and authenticated transport. | Prove exact-build install/load/session pairing/unload/rollback; test incompatible peer and either exit order; Studio starts independently. | Embedded Companion ships only on qualified routes. |
+| MVX-0043 | 2+ | P1 | Multipage ownership qualification. Depends on qualified bridge and [separately authorized fixture protocol](PHASE_00_EXIT_REVIEW.md#separately-authorized-native-tests). | Prove unique live ownership across pages/master projections and invalidation after reorder, delete, closure and generation changes; denied/stale requests leave inventory unchanged. | Keep single-normal-page guard until independently validated. |
+| MVX-0044 | 8 or earlier compatibility cycle | P0 | Primary-tier compatibility. Depends on a separately licensed install and the [per-build protocol](PHASE_00_EXIT_REVIEW.md#repeatable-primary-tier-qualification-procedure). | Capture exact edition/build/bitness/environment and pass approved operations, teardown and negative tests per advertised build. | Blocks support claims for those builds; does not block Phase 1. |
+| MVX-0045 | 2 | P0 | Production native execution authorization. Depends on trust, verified binding/target identity and qualified transport; consume general registry results only when later available. | Bind actor/workspace/project revision/callable/target/capability/expiry to consent; test denied, stale, revoked, mismatched and uncertain operations, audit and no replay. No Phase 0 fixture exception in production code. | Blocks shipping native execution until the authorization path passes. |

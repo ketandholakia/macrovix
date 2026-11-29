@@ -1,0 +1,8 @@
+[package]
+name = "macrovix-security"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+macrovix-platform-core = { path = "../platform-core" }

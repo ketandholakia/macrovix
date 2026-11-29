@@ -1,0 +1,343 @@
+{
+  "params": [
+    {
+      "method": "system.health",
+      "value": {},
+      "accept": true
+    },
+    {
+      "method": "corel.discover",
+      "value": {},
+      "accept": true
+    },
+    {
+      "method": "corel.disconnect",
+      "value": {},
+      "accept": true
+    },
+    {
+      "method": "corel.capabilities",
+      "value": {},
+      "accept": true
+    },
+    {
+      "method": "corel.connect",
+      "value": {
+        "installationId": "mock-coreldraw"
+      },
+      "accept": true
+    },
+    {
+      "method": "mock.fault.crash",
+      "value": {},
+      "allowMockOnly": true,
+      "accept": true
+    },
+    {
+      "method": "system.health",
+      "value": {
+        "extra": 1
+      },
+      "accept": false
+    },
+    {
+      "method": "system.health",
+      "value": null,
+      "accept": false
+    },
+    {
+      "method": "system.health",
+      "value": [],
+      "accept": false
+    },
+    {
+      "method": "corel.connect",
+      "value": {},
+      "accept": false
+    },
+    {
+      "method": "corel.connect",
+      "value": {
+        "installationId": ""
+      },
+      "accept": false
+    },
+    {
+      "method": "corel.connect",
+      "value": {
+        "installationId": 42
+      },
+      "accept": false
+    },
+    {
+      "method": "corel.connect",
+      "value": {
+        "installationId": "x",
+        "extra": true
+      },
+      "accept": false
+    },
+    {
+      "method": "corel.connect",
+      "value": {
+        "installationId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "accept": false
+    },
+    {
+      "method": "unknown.method",
+      "value": {},
+      "accept": false
+    },
+    {
+      "method": "mock.fault.crash",
+      "value": {},
+      "accept": false
+    },
+    {
+      "method": "mock.fault.timeout",
+      "value": {},
+      "allowMockOnly": true,
+      "accept": true
+    },
+    {
+      "method": "mock.fault.denied",
+      "value": {},
+      "allowMockOnly": true,
+      "accept": true
+    },
+    {
+      "method": "mock.fault.badResult",
+      "value": {},
+      "allowMockOnly": true,
+      "accept": true
+    }
+  ],
+  "results": [
+    {
+      "method": "system.health",
+      "value": {
+        "mode": "mock",
+        "state": "disconnected",
+        "activationAvailable": false
+      },
+      "accept": true
+    },
+    {
+      "method": "system.health",
+      "value": {
+        "mode": "native",
+        "state": "disconnected",
+        "activationAvailable": false,
+        "apartment": "STA",
+        "threadId": 1234
+      },
+      "accept": true
+    },
+    {
+      "method": "system.health",
+      "value": {
+        "mode": "offline",
+        "state": "connected",
+        "activationAvailable": true,
+        "apartment": "MTA"
+      },
+      "accept": true
+    },
+    {
+      "method": "corel.discover",
+      "value": [
+        {
+          "id": "mock-coreldraw",
+          "name": "Simulated CorelDRAW",
+          "mode": "mock"
+        }
+      ],
+      "accept": true
+    },
+    {
+      "method": "corel.discover",
+      "value": [
+        {
+          "id": "23.5.0.506",
+          "build": "23.5.0.506",
+          "architecture": "x64",
+          "status": "extracted",
+          "evidence": "Registry and PE metadata only."
+        }
+      ],
+      "accept": true
+    },
+    {
+      "method": "corel.connect",
+      "value": {
+        "mode": "mock",
+        "session": {
+          "id": "abc",
+          "generation": 1
+        }
+      },
+      "accept": true
+    },
+    {
+      "method": "corel.disconnect",
+      "value": {
+        "mode": "mock",
+        "state": "disconnected"
+      },
+      "accept": true
+    },
+    {
+      "method": "corel.capabilities",
+      "value": {
+        "installationId": "mock-coreldraw",
+        "version": "mock",
+        "capabilities": [
+          {
+            "name": "document.list",
+            "status": "unsupported",
+            "evidence": "Mock transport only."
+          }
+        ]
+      },
+      "accept": true
+    },
+    {
+      "method": "system.health",
+      "value": {
+        "mode": "native",
+        "state": "disconnected",
+        "activationAvailable": false,
+        "threadId": 0
+      },
+      "accept": false
+    },
+    {
+      "method": "system.health",
+      "value": {
+        "mode": "live",
+        "state": "disconnected",
+        "activationAvailable": false
+      },
+      "accept": false
+    },
+    {
+      "method": "system.health",
+      "value": {
+        "mode": "mock",
+        "state": "connected"
+      },
+      "accept": false
+    },
+    {
+      "method": "system.health",
+      "value": {
+        "mode": "mock",
+        "state": "disconnected",
+        "activationAvailable": false,
+        "extra": 1
+      },
+      "accept": false
+    },
+    {
+      "method": "corel.discover",
+      "value": [
+        {}
+      ],
+      "accept": false
+    },
+    {
+      "method": "corel.discover",
+      "value": {},
+      "accept": false
+    },
+    {
+      "method": "corel.connect",
+      "value": {
+        "mode": "mock",
+        "session": {
+          "id": "abc",
+          "generation": 0
+        }
+      },
+      "accept": false
+    },
+    {
+      "method": "corel.connect",
+      "value": {
+        "mode": "mock",
+        "session": {
+          "id": "",
+          "generation": 1
+        }
+      },
+      "accept": false
+    },
+    {
+      "method": "corel.connect",
+      "value": {
+        "mode": "mock"
+      },
+      "accept": false
+    },
+    {
+      "method": "corel.capabilities",
+      "value": {
+        "installationId": "mock-coreldraw",
+        "version": "mock",
+        "capabilities": [
+          {
+            "name": "document.list",
+            "status": "maybe",
+            "evidence": "x"
+          }
+        ]
+      },
+      "accept": false
+    },
+    {
+      "method": "corel.capabilities",
+      "value": {
+        "installationId": "mock-coreldraw",
+        "version": "mock",
+        "capabilities": [
+          {
+            "name": "document.list",
+            "status": "unknown"
+          }
+        ]
+      },
+      "accept": false
+    },
+    {
+      "method": "mock.fault.badResult",
+      "value": {
+        "mode": "bogus"
+      },
+      "allowMockOnly": true,
+      "accept": false
+    },
+    {
+      "method": "mock.fault.crash",
+      "value": {},
+      "accept": true
+    },
+    {
+      "method": "mock.fault.timeout",
+      "value": {},
+      "accept": true
+    },
+    {
+      "method": "mock.fault.denied",
+      "value": {},
+      "accept": true
+    },
+    {
+      "method": "mock.fault.crash",
+      "value": {
+        "extra": 1
+      },
+      "accept": false
+    }
+  ]
+}

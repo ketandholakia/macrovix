@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "declaringType": {
+      "type": "string",
+      "minLength": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "kind": {
+      "enum": [
+        "method",
+        "property",
+        "event"
+      ]
+    },
+    "parameters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "type": "string",
+            "minLength": 1
+          },
+          "optional": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "type",
+          "optional"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "returnType": {
+      "type": "string",
+      "minLength": 1
+    },
+    "supportedVersions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "source": {
+      "type": "string",
+      "minLength": 1
+    },
+    "verificationStatus": {
+      "enum": [
+        "verified",
+        "extracted",
+        "unverified"
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "declaringType",
+    "name",
+    "kind",
+    "parameters",
+    "returnType",
+    "supportedVersions",
+    "source",
+    "verificationStatus"
+  ],
+  "additionalProperties": false
+}
