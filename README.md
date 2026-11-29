@@ -6,7 +6,7 @@ Phase 1 foundation is in progress. Start with [AGENTS.md](AGENTS.md), the [archi
 
 Phase 0: [progress](docs/PROGRESS.md), [approved plan and conditions](docs/PHASE_00_PLAN.md), [checklist](docs/PHASE_00_CHECKLIST.md), and [evidence](docs/PHASE_00_EVIDENCE.md).
 
-Phase 1: [plan](docs/PHASE_01_PLAN.md), [checklist](docs/PHASE_01_CHECKLIST.md), and [evidence](docs/PHASE_01_EVIDENCE.md). On the approved Windows toolchain, run `pwsh -NoProfile -File scripts/doctor.ps1` to check prerequisites and `pwsh -NoProfile -File scripts/verify.ps1` for the locked workspace and offline/mock integration checks. Neither script activates CorelDRAW.
+Phase 1: [plan](docs/PHASE_01_PLAN.md), [checklist](docs/PHASE_01_CHECKLIST.md), [evidence](docs/PHASE_01_EVIDENCE.md), and the [exit review](docs/PHASE_01_EXIT_REVIEW.md). On the approved Windows toolchain, run `pwsh -NoProfile -File scripts/doctor.ps1` to check prerequisites and `pwsh -NoProfile -File scripts/verify.ps1` for the locked workspace and offline/mock integration checks. Neither script activates CorelDRAW.
 
 ## Index
 - [ AI_AGENT_SPEC ](docs/AI_AGENT_SPEC.md)

@@ -978,7 +978,8 @@ mod tests {
 
     /// Deterministic cross-process negatives: a wrong broker pid, a structurally
     /// invalid hello, a zero-length frame and an expired authentication context are
-    /// all rejected before any dispatcher runs, each with its own bounded exit code.    #[tokio::test]
+    /// all rejected before any dispatcher runs, each with its own bounded exit code.
+    #[tokio::test]
     #[ignore = "requires the built .NET mock bridge"]
     async fn wrong_process_malformed_auth_and_expired_context_fail_closed() {
         // Wrong-process rejection: the server verifies the connected client's process
@@ -1036,7 +1037,7 @@ mod tests {
             .join("../../native/src/MacroVix.Bridge/bin/Debug/net10.0-windows/MacroVix.Bridge.exe")
             .canonicalize()
             .unwrap();
-        let mut bridge = BridgeClient::launch_with_args(
+        let bridge = BridgeClient::launch_with_args(
             &executable,
             &[
                 "--allow-native-read-only",

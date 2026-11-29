@@ -1,6 +1,6 @@
 # Session handoff
 
-**Current status:** Phase 0 COMPLETE; Phase 1 implementation in progress and not complete. Toolchain, workspaces, per-method contracts, IPC with a bounded-queue lifecycle, mock bridge, production host, persistence, capability registry, diagnostics and the verified desktop shell exist and `scripts/verify.ps1` passes end to end (including both desktop smokes). Task 01 still needs a clean-checkout replay, and the final live read-only handshake needs separate approval. See the [checklist](PHASE_01_CHECKLIST.md) and [evidence](PHASE_01_EVIDENCE.md). Build 23.5.0.506 remains the development baseline.
+**Current status:** Phase 0 COMPLETE; Phase 1 implementation is functionally complete and verified, but **open** because the qualified read-only native handshake failed on its single authorized attempt. Toolchain, workspaces, per-method contracts, IPC with a bounded-queue lifecycle, mock bridge, production host with the qualified read-only adapter, persistence, trust enforcement, capability registry, persisted diagnostics and the verified desktop shell exist; `scripts/verify.ps1` passes end to end (including all three desktop smokes and nine cross-process IPC tests). See the [exit review](PHASE_01_EXIT_REVIEW.md). Build 23.5.0.506 remains the development baseline.
 
 **Historical Phase 0 context:** [Original plan](PHASE_00_PLAN.md), [current task](CURRENT_TASK.md), and [evidence](PHASE_00_EVIDENCE.md).
 
