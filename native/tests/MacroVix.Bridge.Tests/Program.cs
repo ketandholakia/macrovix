@@ -4,10 +4,10 @@ using System.Runtime.InteropServices;
 // Offline regression tests for the qualified read-only attach machinery. No CorelDRAW
 // contact: the IDispatch path is exercised against an inert in-proc Windows COM server.
 int passed = 0;
-void Check(string name, bool condition)
+void Check(string name, bool condition, string? detail = null)
 {
     if (!condition)
-        throw new InvalidOperationException($"Failed: {name}");
+        throw new InvalidOperationException($"Failed: {name} {detail}");
     Console.WriteLine($"PASS {name}");
     passed++;
 }
@@ -77,5 +77,35 @@ catch (BridgeFailure)
     // expected
 }
 Check("no references acquired without a successful wrap", evidence.ReferenceAcquired == 0);
+
+// The message filter must be installable on a real STA: an internal ComVisible
+// interface cannot be marshaled, which is exactly the failure that consumed the first
+// handshake attempt. This test runs without any CorelDRAW contact.
+Exception? filterFailure = null;
+object? filterOutcome = RunOnSta(() =>
+{
+    try
+    {
+        var journal = new ComJournal();
+        using var registration = ComFilterRegistration.Install(new StaComMessageFilter(journal));
+        return registration.PreviousFilterPresent ? "restorable" : "installed";
+    }
+    catch (Exception error)
+    {
+        filterFailure = error;
+        return null;
+    }
+});
+Check("message filter installs and restores on a real STA", filterFailure is null, $"{filterFailure?.GetType().Name}: {filterFailure?.Message}");
+
+static object? RunOnSta(Func<object?> probe)
+{
+    object? result = null;
+    var worker = new Thread(() => result = probe());
+    worker.SetApartmentState(ApartmentState.STA);
+    worker.Start();
+    worker.Join();
+    return result;
+}
 
 Console.WriteLine($"PASS {passed} offline native-adapter checks.");

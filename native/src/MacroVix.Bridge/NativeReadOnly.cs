@@ -72,93 +72,76 @@ internal static partial class NativeReadOnly
         evidence.RecordTarget(selected);
         evidence.Stage("verify-target-complete");
 
+        // Everything from here on is inside the staged failure boundary so no exception
+        // can escape without a recorded stage and ownership counters.
         var journal = new ComJournal();
-        var filter = new StaComMessageFilter(journal);
-        using var filterRegistration = ComFilterRegistration.Install(filter);
-        evidence.FilterInstalled = true;
-        evidence.PreviousFilterPresent = filterRegistration.PreviousFilterPresent;
-        evidence.Stage("install-filter");
-
-        long activationStart = Stopwatch.GetTimestamp();
-        int hr = CoCreateInstance(registration.clsid, 0, ClsctxLocalServer, IUnknownId, out nint unknown);
-        evidence.ActivationHResult = $"0x{hr:X8}";
-        evidence.ActivationElapsedMs = Stopwatch.GetElapsedTime(activationStart).TotalMilliseconds;
-        evidence.Stage("activate");
-        if (hr != 0)
-        {
-            if (unknown != 0) Marshal.Release(unknown);
-            return Fail(evidence, "activate", -32008, "Local-server activation did not return S_OK.");
-        }
+        ComFilterRegistration? filterRegistration = null;
+        nint unknown = 0;
         object? application = null;
         try
         {
+            var filter = new StaComMessageFilter(journal);
+            filterRegistration = ComFilterRegistration.Install(filter);
+            evidence.FilterInstalled = true;
+            evidence.PreviousFilterPresent = filterRegistration.PreviousFilterPresent;
+            evidence.Stage("install-filter");
+
+            long activationStart = Stopwatch.GetTimestamp();
+            int hr = CoCreateInstance(registration.clsid, 0, ClsctxLocalServer, IUnknownId, out unknown);
+            evidence.ActivationHResult = $"0x{hr:X8}";
+            evidence.ActivationElapsedMs = Stopwatch.GetElapsedTime(activationStart).TotalMilliseconds;
+            evidence.Stage("activate");
+            if (hr != 0)
+            {
+                if (unknown != 0) Marshal.Release(unknown);
+                return Fail(evidence, "activate", -32008, "Local-server activation did not return S_OK.");
+            }
             application = Marshal.GetObjectForIUnknown(unknown) ?? throw new BridgeFailure(-32008, "Activation returned no object.");
             var ownedApplication = new OwnedReference(application, evidence, "application");
             evidence.Stage("wrap-dispatch");
             ComDispatch applicationDispatch = ComDispatch.From(application);
             evidence.Stage("wrap-dispatch-complete");
-            try
-            {
-                // Read-only application metadata and the open-document count only, each
-                // with an explicit stage record so a sudden termination still leaves the
-                // exact stage, HRESULT and ownership counters behind. The window and
-                // document references become the persistent session references exactly
-                // when all reads and checks have succeeded.
-                ComDispatch windowDispatch = applicationDispatch.InvokeObject("AppWindow");
-                var ownedWindow = new OwnedReference(windowDispatch.OwningObject, evidence, "application-window");
-                evidence.Stage("read-appwindow");
-                try
-                {
-                    int hwnd = journal.Scope("AppWindow.Handle", () => windowDispatch.InvokeInt("Handle"));
-                    uint owner = VerifyWindow(hwnd, selected);
-                    evidence.WindowHandle = hwnd;
-                    evidence.WindowOwnerPid = owner;
-                    evidence.Stage("read-window-handle");
-                    string version = journal.Scope("Application.Version", () => applicationDispatch.InvokeString("Version"));
-                    if (NativeVersion.Normalize(version) != QualifiedBuild)
-                        return Fail(evidence, "read-version", -32003, "The connected application build differs from the qualified build.");
-                    evidence.Version = version.Trim();
-                    evidence.Stage("read-version");
-                    string name = journal.Scope("Application.Name", () => applicationDispatch.InvokeString("Name"));
-                    evidence.Name = name.Trim();
-                    evidence.Stage("read-name");
-                    ComDispatch documentsDispatch = applicationDispatch.InvokeObject("Documents");
-                    var ownedDocuments = new OwnedReference(documentsDispatch.OwningObject, evidence, "documents");
-                    evidence.Stage("read-documents");
-                    try
-                    {
-                        int count = journal.Scope("Documents.Count", () => documentsDispatch.InvokeInt("Count"));
-                        evidence.DocumentCount = count;
-                        if (count != 0)
-                            return Fail(evidence, "read-document-count", -32009, "Open drawings exist; the read-only handshake is refused.");
-                        evidence.ZeroOpenDrawings = true;
-                        evidence.Stage("read-document-count");
-                        // Census after activation: no new or replaced CorelDRAW process.
-                        evidence.RecordCensus(before, ProcessKeys());
-                        evidence.Stage("post-census");
-                        // The session keeps these references alive until the authorized
-                        // disconnect; the finally blocks below skip persistent scopes.
-                        ownedDocuments.MarkPersistent();
-                        ownedWindow.MarkPersistent();
-                        ownedApplication.MarkPersistent();
-                        evidence.Outcome = "ATTACHED";
-                        evidence.Stage("attached");
-                        return new AttachOutcome(application, ownedWindow.Value, ownedDocuments.Value, hwnd, owner, version.Trim(), name.Trim(), count);
-                    }
-                    finally
-                    {
-                        ownedDocuments.DisposeIfOwned();
-                    }
-                }
-                finally
-                {
-                    ownedWindow.DisposeIfOwned();
-                }
-            }
-            finally
-            {
-                ownedApplication.DisposeIfOwned();
-            }
+
+            // Read-only application metadata and the open-document count only, each
+            // with an explicit stage record so a sudden termination still leaves the
+            // exact stage, HRESULT and ownership counters behind. The window and
+            // document references become the persistent session references exactly
+            // when all reads and checks have succeeded.
+            ComDispatch windowDispatch = applicationDispatch.InvokeObject("AppWindow");
+            var ownedWindow = new OwnedReference(windowDispatch.OwningObject, evidence, "application-window");
+            evidence.Stage("read-appwindow");
+            int hwnd = journal.Scope("AppWindow.Handle", () => windowDispatch.InvokeInt("Handle"));
+            uint owner = VerifyWindow(hwnd, selected);
+            evidence.WindowHandle = hwnd;
+            evidence.WindowOwnerPid = owner;
+            evidence.Stage("read-window-handle");
+            string version = journal.Scope("Application.Version", () => applicationDispatch.InvokeString("Version"));
+            if (NativeVersion.Normalize(version) != QualifiedBuild)
+                return Fail(evidence, "read-version", -32003, "The connected application build differs from the qualified build.");
+            evidence.Version = version.Trim();
+            evidence.Stage("read-version");
+            string name = journal.Scope("Application.Name", () => applicationDispatch.InvokeString("Name"));
+            evidence.Name = name.Trim();
+            evidence.Stage("read-name");
+            ComDispatch documentsDispatch = applicationDispatch.InvokeObject("Documents");
+            var ownedDocuments = new OwnedReference(documentsDispatch.OwningObject, evidence, "documents");
+            evidence.Stage("read-documents");
+            int count = journal.Scope("Documents.Count", () => documentsDispatch.InvokeInt("Count"));
+            evidence.DocumentCount = count;
+            if (count != 0)
+                return Fail(evidence, "read-document-count", -32009, "Open drawings exist; the read-only handshake is refused.");
+            evidence.ZeroOpenDrawings = true;
+            evidence.Stage("read-document-count");
+            // Census after activation: no new or replaced CorelDRAW process.
+            evidence.RecordCensus(before, ProcessKeys());
+            evidence.Stage("post-census");
+            // The session keeps these references alive until the authorized disconnect.
+            ownedDocuments.MarkPersistent();
+            ownedWindow.MarkPersistent();
+            ownedApplication.MarkPersistent();
+            evidence.Outcome = "ATTACHED";
+            evidence.Stage("attached");
+            return new AttachOutcome(application, ownedWindow.Value, ownedDocuments.Value, hwnd, owner, version.Trim(), name.Trim(), count);
         }
         catch (BridgeFailure failure)
         {
@@ -172,15 +155,18 @@ internal static partial class NativeReadOnly
         }
         finally
         {
-            Marshal.Release(unknown);
-            try
+            if (unknown != 0) Marshal.Release(unknown);
+            if (filterRegistration is not null)
             {
-                filterRegistration.Dispose();
-                evidence.FilterRestored = true;
-            }
-            catch (Exception error)
-            {
-                evidence.FilterRestoreError = $"0x{error.HResult:X8}";
+                try
+                {
+                    filterRegistration.Dispose();
+                    evidence.FilterRestored = true;
+                }
+                catch (Exception error)
+                {
+                    evidence.FilterRestoreError = $"0x{error.HResult:X8}";
+                }
             }
             evidence.RecordJournal(journal);
         }
@@ -544,7 +530,7 @@ internal sealed record ProcessKey(int Id, DateTime StartedUtc);
 /// bounded to three short delays inside a 3-second window. A final busy HRESULT is
 /// never a permission to replay.
 /// </summary>
-internal sealed class ComJournal
+public sealed class ComJournal
 {
     private const uint ServercallRetrylater = 2;
     private static readonly int[] Delays = [200, 500, 1000];
@@ -623,7 +609,7 @@ internal sealed class ComJournal
 }
 
 [ComVisible(true), Guid("00000016-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-internal interface IStaComMessageFilter
+public interface IStaComMessageFilter
 {
     [PreserveSig] int HandleInComingCall(uint callType, nint caller, uint ticks, nint interfaceInfo);
     [PreserveSig] int RetryRejectedCall(nint callee, uint ticks, uint rejectType);
@@ -631,7 +617,7 @@ internal interface IStaComMessageFilter
 }
 
 [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
-internal sealed class StaComMessageFilter(ComJournal journal) : IStaComMessageFilter
+public sealed class StaComMessageFilter(ComJournal journal) : IStaComMessageFilter
 {
     public int HandleInComingCall(uint callType, nint caller, uint ticks, nint interfaceInfo) => 0; // SERVERCALL_ISHANDLED
     public int RetryRejectedCall(nint callee, uint ticks, uint rejectType)
