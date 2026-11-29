@@ -1,6 +1,6 @@
 # Phase 2 — Planning evidence
 
-**2026-11-30:** Phase 1 closed ([ADR-034](adr/ADR-034.md)); Phase 2 planning only. No Phase 2 implementation, no dependency installation, no CorelDRAW activation, no VBA execution, no GMS modification.
+**2026-11-30:** Phase 1 closed ([ADR-034](adr/ADR-034.md)); Phase 1 closed; **Phase 2 implementation authorized** with review gates (migration content, Tauri permission diff, CSP changes, extra dependencies). No CorelDRAW activation, no VBA execution, no GMS modification.
 
 | Evidence | Actual result |
 |---|---|
@@ -13,3 +13,14 @@
 | Phase 1 regression obligation | Phase 2 suites must preserve the 141 Phase 0 checks, the Phase 1 Rust/.NET/TS suites, ten cross-process IPC tests and the three Phase 1 desktop smokes. |
 
 **Planning deliverables:** [PHASE_02_PLAN.md](PHASE_02_PLAN.md), [PHASE_02_CHECKLIST.md](PHASE_02_CHECKLIST.md), this log. Phase 2 marked **PLANNING** in the roadmap; implementation awaits plan approval.
+
+## Implementation evidence (authorized slices)
+
+| Evidence | Actual result |
+|---|---|
+| T2-01 contracts | `contracts/workbench.schema.json` defines 25 typed definitions (identity, paths, revisions, encoding, conflicts, recovery, search, layout, project requests). `tools/codegen/workbench.mjs` generates `workbench.generated.ts` (TS guards), `workbench_generated.rs` (serde with `deny_unknown_fields` + bounds validation), `Workbench.Generated.cs` (records + Check methods) — fmt-stable and drift-checked via `pnpm lint`. |
+| T2-01 fixtures | `tests/contract/fixtures/workbench.json`: 24 type + 33 object + 1 unknown-type fixtures (58 total) covering required fields, unknown-field denial, length/integer bounds, enum membership, boundary values (260-char accepted, 261-char refused, 2^53-1 revision accepted, above refused). Identical verdicts in TypeScript (9/9 tests), Rust (5/5) and C# (PASS). `Test-Phase01Contracts.ps1` extended with workbench schema coverage. |
+| Monaco dependency verification | `npm view monaco-editor` → latest `0.58.0`, MIT, published 2026-11-23 by `microsoft1es` (>24h — passes release age). Pin `monaco-editor 0.58.0` **approved**; installation and lockfile addition happen in the T2-06 slice. |
+| T2-02 migration | `docs/proposed-0003_workbench.sql` prepared: projects/recent_projects/editor_sessions/editor_recovery_buffers/workbench_layout; STRICT tables, FK cascade to workspaces/projects, unique indexes preventing duplicate sessions and duplicate manifests per workspace, bounded text lengths, JSON validity checks. **Awaiting operator approval** before integration into `migrations/`. |
+| T2-03/T2-04 services | `crates/workbench` created and added to the workspace: project create/open with template starter (`Attribute VB_Name = "main"` with CRLF) and strict manifest validation (schema-version refusal, unknown-field rejection, name bounds); workspace-relative path resolution refusing backslashes, drive/UNC shapes, streams, traversal, with nearest-existing-parent canonicalization (symlink/junction escape refused and unit-tested); directory enumeration with metadata; verbatim document reads reporting BOM/line-ending (windows-1252 bytes preserved untouched); atomic saves (exclusive temp + rename, failure cleanup verified); rename/move/delete guards (no clobber, no recursive delete). Clippy `-D warnings` clean; **9 unit tests pass**. |
+| Phase 1 regression | Rust workspace tests pass (protocol 5, platform-core 14, security 4, database 5, ipc-client 1 run/11 ignored, workbench 9, studio 9); `pnpm lint` (all three generators) exit 0; C# fixture runner PASS. Full `verify.ps1` rerun deferred to the next desktop slice. |

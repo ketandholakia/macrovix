@@ -1,8 +1,8 @@
-# Current task — Phase 2 planning (core IDE)
+# Current task — Phase 2 implementation (T2-05 workbench shell next)
 
-**Phase 0 COMPLETE. Phase 1 COMPLETE (closed 2026-11-30, [ADR-034](adr/ADR-034.md)). Phase 2 PLANNING.** The qualified read-only native handshake passed on the hardened production build (2026-11-29, PID 30372, build 23.5.0.506): activation `S_OK` in 7.4588 ms, window ownership verified, zero open drawings, filter restored, 3/3 references released, unchanged census/GMS/artifacts. The operator approved the Phase 1 exit: **GO FOR PHASE 2 (planning; implementation not yet authorized).**
+**Phase 0 COMPLETE. Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)). Phase 2 IMPLEMENTATION AUTHORIZED** with review gates. Completed so far: T2-01 workbench contracts (25 typed definitions, deterministic TS/Rust/C# codegen, 58 golden fixtures passing in three languages), T2-03/T2-04 core services in `crates/workbench` (project create/open with strict validation, containment-resolving paths, atomic saves, encoding preservation — 9 unit tests), T2-02 migration content proposed (`docs/proposed-0003_workbench.sql`).
 
-**Next task:** obtain operator approval of the [Phase 2 plan](PHASE_02_PLAN.md) — the dependency-ordered 12-task core-IDE plan (workbench shell, project/workspace system, secure file services, Monaco 0.58.0 editor, editor-session persistence, command registry/search, native status surface), including the Monaco pin, the new Tauri capability grants, any CSP change and the `0003_workbench` migration content. No Phase 2 implementation, dependency installation or CorelDRAW activation is authorized yet.
+**Active:** T2-02 migration integration is **held for the operator approval gate** (exact SQL in `docs/proposed-0003_workbench.sql`). Next implementation: T2-05 workbench shell UI on the existing desktop shell, then T2-06 Monaco integration. The Tauri capability/permission diff will be presented at the section-15 gate before activation.
 
 ## Historical Phase 0 milestones
 

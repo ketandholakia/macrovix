@@ -1,6 +1,6 @@
 # Session handoff
 
-**Current status:** Phase 0 COMPLETE; **Phase 1 COMPLETE** (closed 2026-11-30, [ADR-034](adr/ADR-034.md)) — the qualified read-only native handshake **passed** on the hardened production build (2026-11-29, PID 30372, build 23.5.0.506): activation `S_OK`, window ownership verified, zero open drawings, filter restored, 3/3 references released, unchanged census/GMS/artifacts, zero mutations, zero VBA invocations. **Phase 2 PLANNING** ([plan](PHASE_02_PLAN.md), [checklist](PHASE_02_CHECKLIST.md)): implementation awaits plan approval. The 13 temporary pnpm exclusions were removed after the cutoff (zero exclusions, 0 advisories); the CI lane stays deferred pending runner registration. Build 23.5.0.506 remains the qualified read-only integration baseline.
+**Current status:** Phase 0 COMPLETE; Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)); **Phase 2 IMPLEMENTATION AUTHORIZED** with review gates. Completed: T2-01 workbench contracts (deterministic TS/Rust/C# codegen + 58 fixtures in three languages), T2-03/T2-04 core services (`crates/workbench`: create/open, containment, atomic saves, encoding preservation — 9 tests). **Pending operator gate:** `0003_workbench` migration content (`docs/proposed-0003_workbench.sql`). **Next slice:** T2-05 workbench shell UI, then T2-06 Monaco. Build 23.5.0.506 remains the qualified read-only integration baseline.
 
 **Historical Phase 0 context:** [Original plan](PHASE_00_PLAN.md), [current task](CURRENT_TASK.md), and [evidence](PHASE_00_EVIDENCE.md).
 

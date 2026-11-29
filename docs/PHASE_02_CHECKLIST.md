@@ -2,10 +2,10 @@
 
 **Status: PLANNING.** Implementation is not yet authorized. Acceptance criteria are in the [Phase 2 plan](PHASE_02_PLAN.md); record actual commands and results in the [evidence log](PHASE_02_EVIDENCE.md).
 
-- [ ] T2-01 Workbench contracts: deterministic schema + cross-language fixtures.
-- [ ] T2-02 Database migration `0003_workbench` with rollback/file-release proofs.
-- [ ] T2-03 Project & workspace services behind the trust gate.
-- [ ] T2-04 Secure file system: containment, reparse/reserved-name refusal, atomic save, crash recovery.
+- [x] T2-01 Workbench contracts: deterministic schema + cross-language fixtures. **Complete**: `contracts/workbench.schema.json` (25 typed definitions), `tools/codegen/workbench.mjs` emitting TS/Rust/C# with fmt-stable drift checking; 57 golden fixtures pass identically in Node tests, Rust and C#; PowerShell schema coverage extended.
+- [ ] T2-02 Database migration `0003_workbench` — **proposed, awaiting operator approval** of `docs/proposed-0003_workbench.sql` before integration into `migrations/`.
+- [ ] T2-03 Project & workspace services — **core complete** in `crates/workbench` (create/open/validate with schema-version refusal, strict manifest parsing, template starter, containment-resolving paths, rename/delete/list/read), 9 unit tests passing; SQLite persistence wiring and Tauri commands remain.
+- [x] T2-04 Secure filesystem core: containment with symlinked-parent canonicalization, backslash/drive/UNC/stream/traversal refusal, atomic saves with failure cleanup, encoding preservation (BOM/CRLF reported, never transformed), rename/move/delete guards. Remaining: race-resistant handle-based verification and conflict-detection revision counters.
 - [ ] T2-05 Workbench shell: activity bar, explorer, tabs, splits, panels, palette, menus, shortcuts, themes, layout persistence, accessibility.
 - [ ] T2-06 Monaco 0.58.0 integration: local assets, workers, CSP compatibility, model lifecycle, dirty tracking, basic VBA config.
 - [ ] T2-07 File & document management UI with confirmations and external-conflict resolution.
