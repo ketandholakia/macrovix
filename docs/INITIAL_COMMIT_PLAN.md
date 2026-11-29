@@ -1,24 +1,24 @@
 # Initial baseline commit plan — for review only, nothing is staged
 
-Status: proposed 2026-11-29. The repository is on unborn `main` with **no commits and no staged files**. This plan proposes the first commit; staging, committing and pushing require separate approval.
+Status: proposed 2026-11-29; the baseline commit `5523d059a9ca0c873b2ebc093a3717ff8d842b16` and the `b78ef1cf478fc41a688d2d1d05b8032c3e0714fd` migration-fix commit are **pushed**. This plan now records the baseline contents and governs the follow-up Phase 1 implementation commits.
 
 ## Proposed commit
 
 One commit on `main`:
 
-- Message: `Phase 0 evidence and Phase 1 foundation (contracts, IPC lifecycle, capability registry, diagnostics, verified desktop shell)`
+- Message: `feat: establish MacroVix platform foundation and native feasibility baseline`
 - Body summarizing: Phase 0 closure per ADR-031; 141-check regression preserved; per-method contract generation in TS/Rust/C# with 43 shared fixtures; authenticated pipe transport with bounded-queue lifecycle and explicit restart; default-deny capability registry; bounded redacted diagnostics; production desktop launch verified by window smoke and WebView2 UI smoke; full `scripts/verify.ps1` exit 0.
 - Author/committer: the configured local identity (`Ketan Dholakia <ketanmci@gmail.com>`). No `Signed-off-by` or Co-Authored-By lines.
-- `core.autocrlf=true` is the local Git setting; text files enter the index as LF. Only `tests/compatibility/fixtures/MacroVixPhase00.bas` is pinned to LF in `.gitattributes` (SHA-256 evidence pin); no other eol attribute is added.
+- `core.autocrlf=true` is the local Git setting; text files enter the index as LF. `tests/compatibility/fixtures/MacroVixPhase00.bas` and all `*.sql` migrations are pinned to LF in `.gitattributes` (sqlx migration checksums are content-derived; the LF pin is what made clean checkouts pass).
 
-## Files included — 213 tracked paths, all currently untracked
+**Recorded outcome:** the commit was created as `5523d059a9ca0c873b2ebc093a3717ff8d842b16` (213 files, 19035 insertions) and pushed to `origin main` on an empty remote history with a normal push; the `.gitattributes` fix followed as `b78ef1cf478fc41a688d2d1d05b8032c3e0714fd` after the clean-checkout failure described below.
 
-Recounted at final inspection (adds `docs/INITIAL_COMMIT_PLAN.md` itself; one duplicate smoke screenshot was deleted after hash comparison).
+## Files included — 213 tracked paths in the pushed baseline
 
 | Area | Count | Contents |
 |---|---|---|
 | Root | 17 | `.editorconfig`, `.gitattributes`, `.gitignore`, `AGENTS.md`, `Cargo.toml`, `Cargo.lock`, `MacroVixPhase00.exported.bas` (operator-exported Phase 0 artifact, preserved), `README.md`, `REPOSITORY_STRUCTURE.md`, `VALIDATION.md`, `global.json`, `opencode.json`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `rust-toolchain.toml`, `tsconfig.base.json` |
-| docs/ | 71 | All Phase 0/1 plans, checklists, evidence, specs, ADRs, this plan, and `docs/evidence/desktop-smoke-20261129-151526.png` + `desktop-smoke-20261129-154749.png` (window-smoke evidence; a duplicate capture was deleted after its hash matched a second run's) |
+| docs/ | 71 | All Phase 0/1 plans, checklists, evidence, specs, ADRs, this plan, and `docs/evidence/desktop-smoke-20261129-151526.png` + `desktop-smoke-20261129-172828.png` (window-smoke evidence; four byte-identical duplicate captures were deleted after hash comparison) |
 | tools/ | 23 | codegen (`protocol.mjs`, `bridge.mjs`, `studio-icon.mjs`), compatibility runner sources |
 | native/ | 22 | `MacroVix.sln`, `Directory.Build.props`, `MacroVix.Protocol` (generated + negotiation), `MacroVix.Bridge.Transport`, `MacroVix.Bridge` (production host), `MacroVix.MockBridge`, `MacroVix.Protocol.Tests` |
 | apps/ | 19 | `apps/studio` React workbench + tests, `apps/studio/e2e/desktop-ui.mjs` (WebView2 UI smoke), `apps/studio/src-tauri` (production Tauri crate, capabilities, config, build.rs, icon) |
@@ -52,5 +52,7 @@ Recounted at final inspection (adds `docs/INITIAL_COMMIT_PLAN.md` itself; one du
 
 ## Outstanding authorization
 
-- Approval of this plan → then stage exactly `git add -A` on the reviewed tree, commit, and push to `origin main` (already configured, empty remote). No force push; remote history is empty.
-- After cutoff 2026-11-29T15:06:19Z: remove the 13 temporary `minimumReleaseAgeExclude` entries and rerun the frozen install, supply-chain policy and full verify (scheduled automation created; not yet due at plan time).
+- ~~Approval of this plan → then stage exactly `git add -A` on the reviewed tree, commit, and push to `origin main`~~ **Approved and executed**: `5523d059…` and `b78ef1cf…` are on `origin main`.
+- The Phase 1 implementation commits (trust gate, grants migration, IPC hardening, diagnostics sink, mock-connected UI, native adapter and its hardening) are committed and pushed per section 16 of the phase prompt, with a repeated staged-content security review.
+- After cutoff 2026-11-29T15:06:19Z: remove the 13 temporary `minimumReleaseAgeExclude` entries and rerun the frozen install, supply-chain policy and full verify (first attempt at 12:08 UTC was blocked; the packages were still inside the 24-hour window; automation scheduled for the cutoff).
+- A new operator authorization is required for one further read-only native handshake attempt (the first was consumed by the failed, hardened-since attempt).

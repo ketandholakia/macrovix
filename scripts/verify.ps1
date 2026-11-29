@@ -30,6 +30,9 @@ try {
     & (Join-Path $PSScriptRoot 'desktop-smoke.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'desktop-smoke.ps1 failed.' }
     Invoke-Check node @('apps/studio/e2e/desktop-ui.mjs')
+    # Mock-connected UI verification needs the debug build and the .NET mock bridge.
+    Invoke-Check cargo @('build', '--locked', '-p', 'macrovix-studio')
+    Invoke-Check node @('apps/studio/e2e/desktop-mock.mjs')
 
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
     $location = & $vswhere -products Microsoft.VisualStudio.Product.BuildTools `
@@ -42,7 +45,8 @@ try {
     $process.Environment['PATH'] = "$(Join-Path $HOME '.cargo/bin');$env:PATH"
     $process.Arguments = '/d /c call "' + $vcvars + '" amd64 10.0.26100.0 -vcvars_ver=14.44' +
         ' && cargo fmt --all --check && cargo clippy --locked --workspace --all-targets -- -D warnings' +
-        ' && cargo test --locked --workspace && cargo test --locked -p macrovix-ipc-client -- --ignored'
+        ' && cargo test --locked --workspace && cargo test --locked -p macrovix-ipc-client -- --ignored' +
+        ' --skip authorized_native_read_only_handshake'
     $child = [Diagnostics.Process]::Start($process)
     try {
         $child.WaitForExit()

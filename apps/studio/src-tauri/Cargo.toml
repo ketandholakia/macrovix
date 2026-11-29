@@ -13,8 +13,9 @@ tauri = { version = "=2.13.0", features = [] }
 macrovix-database = { path = "../../../crates/database" }
 macrovix-ipc-client = { path = "../../../crates/ipc-client" }
 macrovix-platform-core = { path = "../../../crates/platform-core" }
+macrovix-security = { path = "../../../crates/security" }
 serde_json.workspace = true
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync"] }
 
 [build-dependencies]
 tauri-build = { version = "=2.8.0", features = [] }

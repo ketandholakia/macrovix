@@ -1,5 +1,7 @@
 use hmac::{Hmac, KeyInit, Mac};
-use macrovix_platform_core::{Classification, DiagnosticEvent, DiagnosticLog, classify_rpc};
+use macrovix_platform_core::{
+    Classification, DiagnosticEvent, DiagnosticFileSink, DiagnosticLog, classify_rpc,
+};
 use macrovix_protocol::{ProtocolVersion, negotiate};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -111,11 +113,13 @@ pub struct BridgeClient {
     executable: std::path::PathBuf,
     request: AtomicU64,
     diagnostics: std::sync::Arc<Diagnostics>,
+    sink: Option<std::sync::Arc<DiagnosticFileSink>>,
 }
 
 /// Shared diagnostic recorder: bounded, classified and redacted on export.
 struct Diagnostics {
     process: String,
+    sink: Option<std::sync::Arc<DiagnosticFileSink>>,
     state: std::sync::Mutex<DiagnosticsState>,
 }
 
@@ -125,9 +129,10 @@ struct DiagnosticsState {
 }
 
 impl Diagnostics {
-    fn new(process: String) -> Self {
+    fn new(process: String, sink: Option<std::sync::Arc<DiagnosticFileSink>>) -> Self {
         Self {
             process,
+            sink,
             state: std::sync::Mutex::new(DiagnosticsState {
                 log: DiagnosticLog::new(),
                 session_generation: None,
@@ -154,34 +159,67 @@ impl Diagnostics {
         started: std::time::Instant,
         detail: &str,
     ) {
-        let mut state = self.state.lock().unwrap();
-        let event = DiagnosticEvent {
-            timestamp: std::time::SystemTime::now(),
-            correlation_id: correlation_id.to_string(),
-            process: self.process.clone(),
-            session_generation: state.session_generation,
-            operation: operation.to_string(),
-            classification,
-            elapsed_ms: started.elapsed().as_millis() as u64,
-            detail: detail.to_string(),
+        let event = {
+            let mut state = self.state.lock().unwrap();
+            let event = DiagnosticEvent {
+                timestamp: std::time::SystemTime::now(),
+                correlation_id: correlation_id.to_string(),
+                process: self.process.clone(),
+                session_generation: state.session_generation,
+                operation: operation.to_string(),
+                classification,
+                elapsed_ms: started.elapsed().as_millis() as u64,
+                detail: detail.to_string(),
+            };
+            state.log.record(event.clone());
+            event
         };
-        state.log.record(event);
+        if let Some(sink) = &self.sink {
+            sink.append(&event.to_json_line());
+        }
     }
 }
 
 impl BridgeClient {
     /// The executable must be resolved by the trusted Rust broker, never by the WebView.
     pub async fn launch(executable: &Path) -> Result<Self, Error> {
+        Self::launch_with_sink(executable, None).await
+    }
+
+    /// Launch with an optional bounded, rotating diagnostic file sink.
+    pub async fn launch_with_sink(
+        executable: &Path,
+        sink: Option<std::sync::Arc<DiagnosticFileSink>>,
+    ) -> Result<Self, Error> {
+        Self::spawn(executable, &[], sink).await
+    }
+
+    /// Launch with explicit, operator-controlled extra arguments (e.g. the one-shot
+    /// native read-only attach authorization). The WebView has no path to this method.
+    pub async fn launch_with_args(
+        executable: &Path,
+        extra_arguments: &[&str],
+        sink: Option<std::sync::Arc<DiagnosticFileSink>>,
+    ) -> Result<Self, Error> {
+        Self::spawn(executable, extra_arguments, sink).await
+    }
+
+    async fn spawn(
+        executable: &Path,
+        extra_arguments: &[&str],
+        sink: Option<std::sync::Arc<DiagnosticFileSink>>,
+    ) -> Result<Self, Error> {
         if !executable.is_absolute() || !executable.is_file() {
             return Err("bridge executable must be an explicit local artifact".into());
         }
-        let (child, pipe) = timeout(STARTUP_DEADLINE, Self::connect(executable)).await??;
+        let (child, pipe) =
+            timeout(STARTUP_DEADLINE, Self::connect(executable, extra_arguments)).await??;
         let (jobs, receiver) = mpsc::channel(REQUEST_QUEUE);
         let process = executable
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let diagnostics = std::sync::Arc::new(Diagnostics::new(process));
+        let diagnostics = std::sync::Arc::new(Diagnostics::new(process, sink.clone()));
         tokio::spawn(Self::serve(
             pipe,
             receiver,
@@ -193,6 +231,7 @@ impl BridgeClient {
             executable: executable.to_path_buf(),
             request: AtomicU64::new(0),
             diagnostics,
+            sink,
         })
     }
 
@@ -201,7 +240,10 @@ impl BridgeClient {
         self.diagnostics.state.lock().unwrap().log.export()
     }
 
-    async fn connect(executable: &Path) -> Result<(Child, NamedPipeClient), Error> {
+    async fn connect(
+        executable: &Path,
+        extra_arguments: &[&str],
+    ) -> Result<(Child, NamedPipeClient), Error> {
         let mut token = [0u8; 32];
         let mut nonce = [0u8; 32];
         getrandom::fill(&mut token).map_err(|error| io::Error::other(error.to_string()))?;
@@ -215,6 +257,7 @@ impl BridgeClient {
         let mut child = Command::new(executable)
             .arg(&name)
             .arg(broker_pid.to_string())
+            .args(extra_arguments)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -412,14 +455,15 @@ impl BridgeClient {
             // Bounded by the startup deadline; a child that will not exit is killed on drop.
             timeout(STARTUP_DEADLINE, child.wait()).await??;
         }
-        let (child, pipe) = timeout(STARTUP_DEADLINE, Self::connect(&self.executable)).await??;
+        let (child, pipe) =
+            timeout(STARTUP_DEADLINE, Self::connect(&self.executable, &[])).await??;
         let (jobs, receiver) = mpsc::channel(REQUEST_QUEUE);
         let process = self
             .executable
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let diagnostics = std::sync::Arc::new(Diagnostics::new(process));
+        let diagnostics = std::sync::Arc::new(Diagnostics::new(process, self.sink.clone()));
         tokio::spawn(Self::serve(
             pipe,
             receiver,
@@ -850,5 +894,399 @@ mod tests {
             .shutdown()
             .await
             .unwrap_err();
+    }
+
+    /// Spawn a bridge and connect a raw client without authenticating, returning the
+    /// child, the connected pipe and the token that was written to standard input.
+    async fn spawn_raw_bridge(
+        broker_pid_argument: &str,
+    ) -> (Child, NamedPipeClient, [u8; 32], String) {
+        let mut token = [0u8; 32];
+        let mut nonce = [0u8; 32];
+        getrandom::fill(&mut token).unwrap();
+        getrandom::fill(&mut nonce).unwrap();
+        let suffix: String = nonce[..16]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let name = format!("macrovix-{suffix}");
+        let mut child = Command::new(artifact())
+            .arg(&name)
+            .arg(broker_pid_argument)
+            .stdin(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        input.write_all(&token).await.unwrap();
+        input.shutdown().await.unwrap();
+        drop(input);
+        let pipe = loop {
+            match ClientOptions::new().open(format!(r"\\.\pipe\{name}")) {
+                Ok(pipe) => break pipe,
+                Err(error) if [2, 231].contains(&error.raw_os_error().unwrap_or_default()) => {
+                    if child.try_wait().unwrap().is_some() {
+                        panic!("bridge exited before opening its pipe");
+                    }
+                    sleep(Duration::from_millis(20)).await;
+                }
+                Err(error) => panic!("pipe open failed: {error}"),
+            }
+        };
+        (child, pipe, token, name)
+    }
+
+    /// Complete the authenticated handshake manually and return the transcript context.
+    async fn authenticate_raw(
+        child: &Child,
+        pipe: &mut NamedPipeClient,
+        token: &[u8; 32],
+    ) -> Result<Vec<u8>, Error> {
+        let mut nonce = [0u8; 32];
+        getrandom::fill(&mut nonce).map_err(|error| io::Error::other(error.to_string()))?;
+        write_frame(
+            pipe,
+            &serde_json::to_vec(&Hello {
+                nonce,
+                version: VERSION,
+            })?,
+        )
+        .await?;
+        let challenge: Challenge = serde_json::from_slice(&read_frame(pipe).await?)?;
+        let server_pid = child.id().ok_or("bridge exited before handshake")?;
+        let broker_pid = std::process::id();
+        let negotiated = negotiate(VERSION, challenge.version).ok_or("incompatible major")?;
+        let mut context = Vec::from(b"MacroVix pipe authentication v1\0".as_slice());
+        context.extend(broker_pid.to_le_bytes());
+        context.extend(server_pid.to_le_bytes());
+        context.extend(nonce);
+        context.extend(challenge.nonce);
+        for version in [VERSION, challenge.version, negotiated] {
+            context.extend(version.major.to_le_bytes());
+            context.extend(version.minor.to_le_bytes());
+        }
+        proof(token, b"server", &context).verify_slice(&challenge.proof)?;
+        let client_proof: [u8; 32] = proof(token, b"client", &context)
+            .finalize()
+            .into_bytes()
+            .into();
+        write_frame(pipe, &serde_json::to_vec(&client_proof)?).await?;
+        let confirmation: [u8; 32] = serde_json::from_slice(&read_frame(pipe).await?)?;
+        proof(token, b"confirmed", &context).verify_slice(&confirmation)?;
+        Ok(context)
+    }
+
+    /// Deterministic cross-process negatives: a wrong broker pid, a structurally
+    /// invalid hello, a zero-length frame and an expired authentication context are
+    /// all rejected before any dispatcher runs, each with its own bounded exit code.    #[tokio::test]
+    #[ignore = "requires the built .NET mock bridge"]
+    async fn wrong_process_malformed_auth_and_expired_context_fail_closed() {
+        // Wrong-process rejection: the server verifies the connected client's process
+        // id against the broker pid argument before reading any hello.
+        timeout(STARTUP_DEADLINE, async {
+            let (mut child, mut pipe, _token, _name) = spawn_raw_bridge("1").await;
+            // The connection succeeds; the identity check fails and terminates the child.
+            let _ = pipe.write_u32_le(4).await;
+            assert_eq!(child.wait().await.unwrap().code(), Some(3));
+        })
+        .await
+        .unwrap();
+
+        // Malformed authentication message: a non-JSON hello frame is rejected.
+        timeout(STARTUP_DEADLINE, async {
+            let (mut child, mut pipe, _token, _name) =
+                spawn_raw_bridge(&std::process::id().to_string()).await;
+            write_frame(&mut pipe, b"not json").await.unwrap();
+            assert_eq!(child.wait().await.unwrap().code(), Some(4));
+        })
+        .await
+        .unwrap();
+
+        // Zero-length frames are structurally invalid regardless of content.
+        timeout(STARTUP_DEADLINE, async {
+            let (mut child, mut pipe, _token, _name) =
+                spawn_raw_bridge(&std::process::id().to_string()).await;
+            pipe.write_u32_le(0).await.unwrap();
+            assert_eq!(child.wait().await.unwrap().code(), Some(4));
+        })
+        .await
+        .unwrap();
+
+        // Expired authentication context: a client that never completes the handshake
+        // is dropped when the startup deadline elapses.
+        timeout(Duration::from_secs(40), async {
+            let (mut child, mut pipe, _token, _name) =
+                spawn_raw_bridge(&std::process::id().to_string()).await;
+            let status = child.wait().await.unwrap();
+            let _ = &mut pipe; // hold the connection open until the server times out
+            assert_eq!(status.code(), Some(4));
+        })
+        .await
+        .unwrap();
+    }
+
+    /// Offline diagnostic for the authorized-handshake launch path: the native host
+    /// with the authorization and evidence arguments must serve health and shut down
+    /// normally without ever touching CorelDRAW (no connect is dispatched).
+    #[tokio::test]
+    #[ignore = "requires the built .NET native host"]
+    async fn authorized_host_serves_health_without_activation() {
+        let evidence = std::env::temp_dir().join("macrovix-authorized-health-evidence.json");
+        let executable = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../native/src/MacroVix.Bridge/bin/Debug/net10.0-windows/MacroVix.Bridge.exe")
+            .canonicalize()
+            .unwrap();
+        let mut bridge = BridgeClient::launch_with_args(
+            &executable,
+            &[
+                "--allow-native-read-only",
+                "--evidence",
+                &evidence.to_string_lossy(),
+            ],
+            None,
+        )
+        .await
+        .unwrap();
+        let health = bridge
+            .request("system.health", json!({}))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(health["mode"], "native");
+        // Without a connect the activation authorization must remain unconsumed.
+        assert!(
+            bridge
+                .request("corel.capabilities", json!({}))
+                .await
+                .unwrap()
+                .unwrap_err()
+                .code
+                == -32002
+        );
+        bridge.shutdown().await.unwrap();
+    }
+
+    /// Handshake replay: a captured, fully valid authentication exchange cannot be
+    /// replayed to re-enter the authentication state or forge a second identity.
+    #[tokio::test]
+    #[ignore = "requires the built .NET mock bridge"]
+    async fn replayed_authentication_cannot_reenter_the_handshake() {
+        timeout(STARTUP_DEADLINE, async {
+            let (mut child, mut pipe, token, _name) =
+                spawn_raw_bridge(&std::process::id().to_string()).await;
+            authenticate_raw(&child, &mut pipe, &token).await.unwrap();
+
+            // Replay the exact hello bytes after authentication: the handshake state is
+            // gone, so this arrives as an RPC request and must be answered as an error.
+            write_frame(
+                &mut pipe,
+                &serde_json::to_vec(&Hello {
+                    nonce: [7u8; 32],
+                    version: VERSION,
+                })
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+            let replayed: Value = serde_json::from_slice(&read_frame(&mut pipe).await?)?;
+            assert!(
+                replayed.get("error").is_some(),
+                "a replayed hello must not re-enter authentication: {replayed}"
+            );
+            // The session is still alive and the correlated error contract still holds.
+            write_frame(
+                &mut pipe,
+                &serde_json::to_vec(&json!({
+                    "jsonrpc": "2.0",
+                    "id": "1",
+                    "method": "system.health",
+                    "params": {}
+                }))
+                .unwrap(),
+            )
+            .await?;
+            let health: Value = serde_json::from_slice(&read_frame(&mut pipe).await?)?;
+            assert_eq!(health["result"]["value"]["mode"], "mock", "{health}");
+            drop(pipe);
+            assert_eq!(child.wait().await.unwrap().code(), Some(0));
+            Ok::<(), Error>(())
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    }
+
+    /// The one controlled, read-only native handshake against the qualified 23.5.0.506
+    /// laboratory installation. It never runs inside ordinary verification: the driver
+    /// must set MACROVIX_AUTHORIZED_NATIVE_HANDSHAKE=1 for exactly this invocation.
+    #[tokio::test]
+    #[ignore = "requires the built .NET native host and explicit operator authorization"]
+    async fn authorized_native_read_only_handshake() -> Result<(), Error> {
+        if std::env::var("MACROVIX_AUTHORIZED_NATIVE_HANDSHAKE").as_deref() != Ok("1") {
+            panic!("set MACROVIX_AUTHORIZED_NATIVE_HANDSHAKE=1 to authorize this live handshake");
+        }
+        let evidence = std::env::var("MACROVIX_HANDSHAKE_EVIDENCE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| std::env::temp_dir().join("macrovix-native-handshake.json"));
+        let executable = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../native/src/MacroVix.Bridge/bin/Debug/net10.0-windows/MacroVix.Bridge.exe")
+            .canonicalize()
+            .expect("build the locked .NET solution first");
+        let sink = macrovix_platform_core::FileSink::create(
+            &std::env::temp_dir().join("macrovix-handshake-diagnostics"),
+            "bridge",
+            1024 * 1024,
+            5,
+        )
+        .ok()
+        .map(std::sync::Arc::new);
+        // The explicit arguments are the operator-controlled one-shot authorization.
+        let bridge = BridgeClient::launch_with_args(
+            &executable,
+            &[
+                "--allow-native-read-only",
+                "--evidence",
+                &evidence.to_string_lossy(),
+            ],
+            sink,
+        )
+        .await
+        .unwrap();
+        let health = bridge
+            .request("system.health", json!({}))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(health["mode"], "native");
+        assert_eq!(health["apartment"], "STA");
+        // Read-only discovery over the authenticated, versioned pipe.
+        let discovered = bridge
+            .request("corel.discover", json!({}))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            discovered
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["id"] == "CorelDRAW.Application.23"),
+            "{discovered}"
+        );
+        // Exactly one authorized native connect attempt.
+        let connected = bridge
+            .request(
+                "corel.connect",
+                json!({"installationId":"CorelDRAW.Application.23"}),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(connected["mode"], "native");
+        assert_eq!(connected["session"]["generation"], 1);
+        // Qualified read-only capability information with explicit provenance.
+        let capabilities = bridge
+            .request("corel.capabilities", json!({}))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(capabilities["installationId"], "CorelDRAW.Application.23");
+        assert_eq!(capabilities["version"], "23.5.0.506");
+        let entries = capabilities["capabilities"].as_array().unwrap();
+        let attach = entries
+            .iter()
+            .find(|item| item["name"] == "readOnlyAttach")
+            .unwrap();
+        assert_eq!(attach["status"], "verified");
+        let vba = entries
+            .iter()
+            .find(|item| item["name"] == "vbaExecution")
+            .unwrap();
+        assert_eq!(vba["status"], "unsupported");
+        // Authorized disconnect: COM references released, filter restored.
+        let disconnected = bridge
+            .request("corel.disconnect", json!({}))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(disconnected["state"], "disconnected");
+        // The disconnected session is gone and the activation authorization is consumed.
+        assert_eq!(
+            bridge
+                .request("corel.capabilities", json!({}))
+                .await
+                .unwrap()
+                .unwrap_err()
+                .code,
+            -32002
+        );
+        bridge.shutdown().await?;
+
+        // Structured evidence from the native host itself.
+        let evidence_json: Value =
+            serde_json::from_slice(&std::fs::read(&evidence).expect("handshake evidence file"))?;
+        assert_eq!(evidence_json["application"]["Version"], "23.5.0.506");
+        assert_eq!(
+            evidence_json["application"]["ZeroOpenDrawings"],
+            json!(true)
+        );
+        assert_eq!(evidence_json["application"]["DocumentCount"], json!(0));
+        assert_eq!(evidence_json["filter"]["FilterRestored"], json!(true));
+        assert_eq!(
+            evidence_json["cleanup"]["AllOwnedScopesReleased"],
+            json!(true)
+        );
+        assert_eq!(evidence_json["cleanup"]["CleanupErrors"], json!([]));
+        assert_eq!(evidence_json["outcome"], "DISCONNECTED");
+        assert_eq!(
+            evidence_json["census"]["CorelBefore"],
+            evidence_json["census"]["CorelAfter"]
+        );
+        assert_eq!(evidence_json["activation"]["ActivationHResult"], "0x0");
+        println!("handshake evidence written to {}", evidence.display());
+        Ok(())
+    }
+
+    /// A second simultaneous local client cannot attach to the live session: the
+    /// server pipe is single-instance, so a rogue same-user process only observes a
+    /// busy pipe and never gains an authenticated channel.
+    #[tokio::test]
+    #[ignore = "requires the built .NET mock bridge"]
+    async fn simultaneous_second_client_cannot_attach_to_the_live_session() {
+        timeout(STARTUP_DEADLINE, async {
+            let (mut child, mut pipe, token, name) =
+                spawn_raw_bridge(&std::process::id().to_string()).await;
+            authenticate_raw(&child, &mut pipe, &token).await.unwrap();
+            // While the authenticated session is live, another open on the same name
+            // hits the single-instance limit instead of a second server instance.
+            let rogue = ClientOptions::new().open(format!(r"\\.\pipe\{name}"));
+            assert_eq!(
+                rogue.err().map(|error| error.raw_os_error()),
+                Some(Some(231))
+            );
+            // The live session still works after the rogue attempt was refused.
+            write_frame(
+                &mut pipe,
+                &serde_json::to_vec(&json!({
+                    "jsonrpc": "2.0",
+                    "id": "2",
+                    "method": "system.health",
+                    "params": {}
+                }))
+                .unwrap(),
+            )
+            .await?;
+            let health: Value = serde_json::from_slice(&read_frame(&mut pipe).await?)?;
+            assert_eq!(
+                health["result"]["value"]["state"], "disconnected",
+                "{health}"
+            );
+            drop(pipe);
+            assert_eq!(child.wait().await.unwrap().code(), Some(0));
+            Ok::<(), Error>(())
+        })
+        .await
+        .unwrap()
+        .unwrap();
     }
 }

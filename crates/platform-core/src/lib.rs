@@ -1,6 +1,9 @@
 pub mod diagnostics;
 
-pub use diagnostics::{Classification, DiagnosticEvent, DiagnosticLog, classify_rpc, redact};
+pub use diagnostics::{
+    Classification, DiagnosticEvent, DiagnosticFileSink, DiagnosticLog, FileSink, classify_rpc,
+    redact,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]

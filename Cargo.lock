@@ -1965,6 +1965,7 @@ name = "macrovix-database"
 version = "0.1.0"
 dependencies = [
  "macrovix-platform-core",
+ "macrovix-security",
  "serde_json",
  "sqlx",
  "tokio",
@@ -2015,6 +2016,7 @@ dependencies = [
  "macrovix-database",
  "macrovix-ipc-client",
  "macrovix-platform-core",
+ "macrovix-security",
  "serde_json",
  "tauri",
  "tauri-build",

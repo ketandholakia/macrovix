@@ -116,7 +116,18 @@ public static partial class BridgeServer
             await SendErrorAsync(stream, request.Id, -32602, "Invalid parameters.", cancellation);
             return;
         }
-        DispatchResult reply = dispatch(request.Method, request.Params);
+        DispatchResult reply;
+        try
+        {
+            reply = dispatch(request.Method, request.Params);
+        }
+        catch (Exception)
+        {
+            // The dispatcher threw: a terminal outcome cannot be confirmed, so the
+            // correlated error reports UNKNOWN and the process never crashes.
+            await SendErrorAsync(stream, request.Id, -32603, "Internal dispatch error.", "UNKNOWN", cancellation);
+            return;
+        }
         if (reply.Code is int code)
         {
             await SendErrorAsync(stream, request.Id, code, reply.Message!, cancellation);
@@ -141,10 +152,16 @@ public static partial class BridgeServer
     }
 
     private static Task SendErrorAsync(Stream stream, string? id, int code, string message, CancellationToken cancellation) =>
-        SendAsync(stream, new { jsonrpc = "2.0", id, error = new
+        SendErrorAsync(stream, id, code, message, "NOT_DISPATCHED", cancellation);
+
+    private static async Task SendErrorAsync(Stream stream, string? id, int code, string message, string outcome,
+        CancellationToken cancellation)
+    {
+        await SendAsync(stream, new { jsonrpc = "2.0", id, error = new
         {
-            code, message, data = new { correlationId = Guid.NewGuid(), retryable = false, outcome = "NOT_DISPATCHED" }
+            code, message, data = new { correlationId = Guid.NewGuid(), retryable = false, outcome }
         } }, cancellation);
+    }
 
     private static async Task<byte[]?> ReadFrameAsync(Stream stream, CancellationToken cancellation)
     {

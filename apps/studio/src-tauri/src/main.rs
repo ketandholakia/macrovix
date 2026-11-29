@@ -5,20 +5,93 @@ use macrovix_ipc_client::BridgeClient;
 use macrovix_platform_core::{
     BridgeMode, CapabilityRegistry, EvidenceOrigin, EvidenceStatus, OperationCapability, Settings,
 };
+use macrovix_security::{BridgeOperation, Scope, evaluate};
 use serde_json::{Value, json};
 use std::path::Path;
+use std::time::SystemTime;
 use tauri::{Manager, State, Url, WebviewWindowBuilder};
 use tokio::sync::Mutex;
 
 const MOCK_INSTALLATION: &str = "mock-coreldraw";
+/// The single Phase 1 workspace identity. It is registered at startup as restricted;
+/// elevation to trusted plus an operator-issued grant is required for native connects.
+const WORKSPACE: &str = "studio-local";
+const BROKER_ACTOR: &str = "studio-broker";
 
 struct Studio {
     store: Store,
+    data_directory: std::path::PathBuf,
     /// Live bridge client bound to the session generation it authenticated with.
     mock: Mutex<Option<(BridgeClient, u32)>>,
     /// Generation-bound capability evidence; every admitted entry is default-deny
     /// until provenance, state and generation all match.
     capabilities: Mutex<CapabilityRegistry>,
+    /// Persisted record of trust-gate denials (redacted, bounded, rotated).
+    gate_log: Option<std::sync::Arc<macrovix_platform_core::FileSink>>,
+    gate_sequence: std::sync::atomic::AtomicU64,
+}
+
+impl Studio {
+    /// Enforce the trust policy and persist every denial as a correlated diagnostic.
+    async fn gated(&self, operation: BridgeOperation) -> Result<(), &'static str> {
+        match authorize(&self.store, operation).await {
+            Ok(()) => Ok(()),
+            Err(reason) => {
+                if let Some(sink) = &self.gate_log {
+                    let sequence = self
+                        .gate_sequence
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    sink.append(
+                        &macrovix_platform_core::DiagnosticEvent {
+                            timestamp: SystemTime::now(),
+                            correlation_id: format!("gate-{sequence}"),
+                            process: "macrovix-studio".to_string(),
+                            session_generation: None,
+                            operation: format!("{operation:?}"),
+                            classification: macrovix_platform_core::Classification::Rejected,
+                            elapsed_ms: 0,
+                            detail: reason.to_string(),
+                        }
+                        .to_json_line(),
+                    );
+                }
+                Err(reason)
+            }
+        }
+    }
+}
+
+/// Authoritative trust gate, evaluated in Rust before any transport dispatch. It
+/// re-reads workspace knowledge, trust and the live grant on every call, so trust
+/// changes, revocations and expiry take effect immediately and never stale.
+async fn authorize(store: &Store, operation: BridgeOperation) -> Result<(), &'static str> {
+    let known = store
+        .workspace_known(WORKSPACE)
+        .await
+        .map_err(|_| "Workspace state is unavailable.")?;
+    let trust = store
+        .trust(WORKSPACE)
+        .await
+        .map_err(|_| "Workspace state is unavailable.")?;
+    let now = SystemTime::now();
+    let grant = store
+        .active_grant(BROKER_ACTOR, WORKSPACE, Scope::ConnectReadOnly, now)
+        .await
+        .map_err(|_| "Workspace state is unavailable.")?;
+    let decision = evaluate(
+        operation,
+        known,
+        trust,
+        grant.as_ref(),
+        BROKER_ACTOR,
+        WORKSPACE,
+        now,
+    );
+    if decision.is_allowed() {
+        Ok(())
+    } else {
+        Err(decision.reason())
+    }
 }
 
 /// The navigation guard. Only the bundled app content and, in debug builds, the Vite
@@ -111,12 +184,22 @@ fn admit_reported_capabilities(
 
 #[tauri::command]
 async fn connect_mock(studio: State<'_, Studio>) -> Result<Value, &'static str> {
+    studio.gated(BridgeOperation::ConnectMock).await?;
     let mut slot = studio.mock.lock().await;
     if slot.is_some() {
         return Err("A mock connection already exists.");
     }
     let path = mock_executable().map_err(|error| -> &'static str { error })?;
-    let client = BridgeClient::launch(&path)
+    // Bounded, rotating, redacted diagnostics under the application data directory.
+    let sink = macrovix_platform_core::FileSink::create(
+        &studio.data_directory.join("diagnostics"),
+        "bridge",
+        1024 * 1024,
+        5,
+    )
+    .ok()
+    .map(std::sync::Arc::new);
+    let client = BridgeClient::launch_with_sink(&path, sink)
         .await
         .map_err(|_| "Mock handshake failed.")?;
     let connected = request(
@@ -143,6 +226,7 @@ async fn connect_mock(studio: State<'_, Studio>) -> Result<Value, &'static str> 
 
 #[tauri::command]
 async fn disconnect_mock(studio: State<'_, Studio>) -> Result<(), &'static str> {
+    studio.gated(BridgeOperation::Disconnect).await?;
     let mut slot = studio.mock.lock().await;
     if let Some((client, generation)) = slot.take() {
         let disconnect = request(&client, "corel.disconnect", json!({})).await;
@@ -184,10 +268,22 @@ fn main() {
                     .map_err(|_| {
                         std::io::Error::other("Could not open the Studio settings database.")
                     })?;
+            tauri::async_runtime::block_on(store.ensure_workspace(WORKSPACE, &directory))
+                .map_err(|_| std::io::Error::other("Could not register the local workspace."))?;
             app.manage(Studio {
                 store,
+                data_directory: directory.clone(),
                 mock: Mutex::new(None),
                 capabilities: Mutex::new(CapabilityRegistry::new()),
+                gate_log: macrovix_platform_core::FileSink::create(
+                    &directory.join("diagnostics"),
+                    "gate",
+                    512 * 1024,
+                    5,
+                )
+                .ok()
+                .map(std::sync::Arc::new),
+                gate_sequence: std::sync::atomic::AtomicU64::new(0),
             });
 
             let config = app
@@ -378,5 +474,98 @@ mod security_tests {
             )
             .is_err()
         );
+    }
+
+    /// The store-driven gate: an unknown workspace is denied before dispatch, a known
+    /// restricted workspace permits the simulated mock but not a native connect, and
+    /// an operator grant on a trusted workspace unlocks the native scope only.
+    #[tokio::test]
+    async fn trust_gate_is_enforced_before_transport_dispatch() {
+        let directory =
+            std::env::temp_dir().join(format!("macrovix-gate-test-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let store = Store::open(&directory.join("gate.sqlite3")).await.unwrap();
+
+        // Unknown workspace: everything denied, including disconnect.
+        for operation in [
+            BridgeOperation::Health,
+            BridgeOperation::Discover,
+            BridgeOperation::ConnectMock,
+            BridgeOperation::Disconnect,
+        ] {
+            assert!(authorize(&store, operation).await.is_err(), "{operation:?}");
+        }
+
+        store.ensure_workspace(WORKSPACE, &directory).await.unwrap();
+        // Known but restricted: mock connect allowed, native connect denied.
+        assert!(
+            authorize(&store, BridgeOperation::ConnectMock)
+                .await
+                .is_ok()
+        );
+        assert!(authorize(&store, BridgeOperation::Disconnect).await.is_ok());
+        assert!(
+            authorize(&store, BridgeOperation::ConnectNative)
+                .await
+                .is_err()
+        );
+
+        // A grant alone does not unlock a restricted workspace.
+        store
+            .set_trust(
+                WORKSPACE,
+                macrovix_platform_core::WorkspaceTrust::Restricted,
+            )
+            .await
+            .unwrap();
+        let grant = store
+            .issue_grant(
+                BROKER_ACTOR,
+                WORKSPACE,
+                Scope::ConnectReadOnly,
+                SystemTime::now() + std::time::Duration::from_secs(300),
+            )
+            .await
+            .unwrap();
+        assert!(
+            authorize(&store, BridgeOperation::ConnectNative)
+                .await
+                .is_err()
+        );
+
+        // Trusted workspace plus the live grant allows the native scope.
+        store
+            .set_trust(WORKSPACE, macrovix_platform_core::WorkspaceTrust::Trusted)
+            .await
+            .unwrap();
+        assert!(
+            authorize(&store, BridgeOperation::ConnectNative)
+                .await
+                .is_ok()
+        );
+
+        // Revocation takes effect on the next evaluation (no stale decision reuse).
+        store.revoke_grant(grant).await.unwrap();
+        assert!(
+            authorize(&store, BridgeOperation::ConnectNative)
+                .await
+                .is_err()
+        );
+
+        // Registration and trust survive an application restart.
+        drop(store);
+        let reopened = Store::open(&directory.join("gate.sqlite3")).await.unwrap();
+        assert!(reopened.workspace_known(WORKSPACE).await.unwrap());
+        assert_eq!(
+            reopened.trust(WORKSPACE).await.unwrap(),
+            macrovix_platform_core::WorkspaceTrust::Trusted
+        );
+        assert!(
+            authorize(&reopened, BridgeOperation::ConnectNative)
+                .await
+                .is_err()
+        );
+        reopened.close().await;
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }

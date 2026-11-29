@@ -11,6 +11,14 @@ pub enum Scope {
     ConnectReadOnly,
 }
 
+impl Scope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Scope::ConnectReadOnly => "connect_read_only",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Grant {
     pub actor: String,
@@ -18,6 +26,78 @@ pub struct Grant {
     pub scope: Scope,
     pub expires_at: SystemTime,
     pub revoked: bool,
+}
+
+/// Bridge operations the gate can authorize. Every operation without an explicit
+/// rule in [`evaluate`] is denied by construction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BridgeOperation {
+    Health,
+    Discover,
+    ConnectMock,
+    ConnectNative,
+    Disconnect,
+    Capabilities,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decision {
+    Allowed,
+    Denied,
+}
+
+impl Decision {
+    pub fn is_allowed(self) -> bool {
+        self == Decision::Allowed
+    }
+
+    pub fn reason(self) -> &'static str {
+        match self {
+            Decision::Allowed => "allowed",
+            Decision::Denied => "denied by workspace trust policy",
+        }
+    }
+}
+
+/// Authoritative workspace-trust policy, evaluated at the Rust boundary before any
+/// transport dispatch. Nothing is cached: callers must re-evaluate per operation so a
+/// trust change, revocation or expiry takes effect on the next request.
+///
+/// - Unknown workspace identity denies everything (no session can exist for it).
+/// - Health, discovery and disconnect are read-only or fail-safe and run in any
+///   known workspace, restricted or trusted.
+/// - The simulated mock connect runs in any known workspace: it never reaches native
+///   code and its provenance is always simulated.
+/// - Native connect requires a trusted workspace plus a live, unexpired,
+///   unrevoked `ConnectReadOnly` grant for this actor and workspace.
+/// - Capability reads stay session-bound; no native capability data can exist
+///   without a gated native connect.
+pub fn evaluate(
+    operation: BridgeOperation,
+    known_workspace: bool,
+    trust: WorkspaceTrust,
+    grant: Option<&Grant>,
+    actor: &str,
+    workspace: &str,
+    now: SystemTime,
+) -> Decision {
+    if !known_workspace {
+        return Decision::Denied;
+    }
+    match operation {
+        BridgeOperation::Health
+        | BridgeOperation::Discover
+        | BridgeOperation::Disconnect
+        | BridgeOperation::ConnectMock
+        | BridgeOperation::Capabilities => Decision::Allowed,
+        BridgeOperation::ConnectNative => {
+            if allows(trust, grant, actor, workspace, Scope::ConnectReadOnly, now) {
+                Decision::Allowed
+            } else {
+                Decision::Denied
+            }
+        }
+    }
 }
 
 pub fn allows(
@@ -89,6 +169,17 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    fn grant(expires_in: i64, revoked: bool) -> Grant {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
+        Grant {
+            actor: "studio-broker".into(),
+            workspace: "studio-local".into(),
+            scope: Scope::ConnectReadOnly,
+            expires_at: now + Duration::from_secs(expires_in.max(0) as u64),
+            revoked,
+        }
+    }
+
     #[test]
     fn grant_fails_closed_on_scope_context_or_lifetime_mismatch() {
         let now = SystemTime::UNIX_EPOCH;
@@ -138,6 +229,199 @@ mod tests {
             "workspace-a",
             now
         ));
+    }
+
+    #[test]
+    fn trust_policy_matrix_denies_untrusted_native_and_unknown_workspaces() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
+        let cases = [
+            (
+                true,
+                WorkspaceTrust::Restricted,
+                None,
+                BridgeOperation::Health,
+                true,
+            ),
+            (
+                true,
+                WorkspaceTrust::Restricted,
+                None,
+                BridgeOperation::Discover,
+                true,
+            ),
+            (
+                true,
+                WorkspaceTrust::Restricted,
+                None,
+                BridgeOperation::ConnectMock,
+                true,
+            ),
+            (
+                true,
+                WorkspaceTrust::Restricted,
+                None,
+                BridgeOperation::Disconnect,
+                true,
+            ),
+            (
+                true,
+                WorkspaceTrust::Restricted,
+                None,
+                BridgeOperation::Capabilities,
+                true,
+            ),
+            (
+                true,
+                WorkspaceTrust::Restricted,
+                None,
+                BridgeOperation::ConnectNative,
+                false,
+            ),
+            (
+                true,
+                WorkspaceTrust::Trusted,
+                Some(grant(30, false)),
+                BridgeOperation::ConnectNative,
+                true,
+            ),
+            (
+                true,
+                WorkspaceTrust::Restricted,
+                Some(grant(30, false)),
+                BridgeOperation::ConnectNative,
+                false,
+            ),
+            (
+                true,
+                WorkspaceTrust::Trusted,
+                Some(grant(-1, false)),
+                BridgeOperation::ConnectNative,
+                false,
+            ),
+            (
+                true,
+                WorkspaceTrust::Trusted,
+                Some(grant(30, true)),
+                BridgeOperation::ConnectNative,
+                false,
+            ),
+            (
+                true,
+                WorkspaceTrust::Trusted,
+                None,
+                BridgeOperation::ConnectNative,
+                false,
+            ),
+            (
+                false,
+                WorkspaceTrust::Trusted,
+                Some(grant(30, false)),
+                BridgeOperation::ConnectMock,
+                false,
+            ),
+            (
+                false,
+                WorkspaceTrust::Trusted,
+                Some(grant(30, false)),
+                BridgeOperation::Health,
+                false,
+            ),
+            (
+                false,
+                WorkspaceTrust::Trusted,
+                Some(grant(30, false)),
+                BridgeOperation::Disconnect,
+                false,
+            ),
+        ];
+        for (index, (known, trust, grant, operation, allowed)) in cases.iter().enumerate() {
+            let decision = evaluate(
+                *operation,
+                *known,
+                *trust,
+                grant.as_ref(),
+                "studio-broker",
+                "studio-local",
+                now,
+            );
+            assert_eq!(
+                decision.is_allowed(),
+                *allowed,
+                "case {index}: {operation:?} known={known} trust={trust:?}"
+            );
+        }
+        // Wrong actor or workspace never authorizes a native connect.
+        let live = grant(30, false);
+        assert!(
+            !evaluate(
+                BridgeOperation::ConnectNative,
+                true,
+                WorkspaceTrust::Trusted,
+                Some(&live),
+                "someone-else",
+                "studio-local",
+                now
+            )
+            .is_allowed()
+        );
+        assert!(
+            !evaluate(
+                BridgeOperation::ConnectNative,
+                true,
+                WorkspaceTrust::Trusted,
+                Some(&live),
+                "studio-broker",
+                "other-workspace",
+                now
+            )
+            .is_allowed()
+        );
+    }
+
+    #[test]
+    fn trust_changes_take_effect_between_evaluations() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
+        let live = grant(30, false);
+        // The gate re-reads trust per call, so a restriction applied after one allowed
+        // native connect denies the next one with the same grant.
+        assert!(
+            evaluate(
+                BridgeOperation::ConnectNative,
+                true,
+                WorkspaceTrust::Trusted,
+                Some(&live),
+                "studio-broker",
+                "studio-local",
+                now
+            )
+            .is_allowed()
+        );
+        assert!(
+            !evaluate(
+                BridgeOperation::ConnectNative,
+                true,
+                WorkspaceTrust::Restricted,
+                Some(&live),
+                "studio-broker",
+                "studio-local",
+                now
+            )
+            .is_allowed()
+        );
+        // A stale (expired) decision must not be reused: evaluation at a later time denies.
+        let later = now + Duration::from_secs(31);
+        assert!(
+            !evaluate(
+                BridgeOperation::ConnectNative,
+                true,
+                WorkspaceTrust::Trusted,
+                Some(&live),
+                "studio-broker",
+                "studio-local",
+                later
+            )
+            .is_allowed()
+        );
     }
 
     #[test]

@@ -1,10 +1,15 @@
 use macrovix_platform_core::{Settings, WorkspaceTrust};
+use macrovix_security::{Grant, Scope};
 use sqlx::{
     SqlitePool,
     migrate::Migrator,
     sqlite::{SqliteConnectOptions, SqlitePoolOptions},
 };
-use std::{error::Error, path::Path, time::Duration};
+use std::{
+    error::Error,
+    path::Path,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 static MIGRATOR: Migrator = sqlx::migrate!("../../migrations");
 pub type StoreError = Box<dyn Error + Send + Sync>;
@@ -96,6 +101,115 @@ impl Store {
         Ok(())
     }
 
+    /// Register a workspace if absent; the canonical path of an existing row wins.
+    pub async fn ensure_workspace(
+        &self,
+        id: &str,
+        canonical_path: &Path,
+    ) -> Result<(), StoreError> {
+        let canonical_path = canonical_path
+            .to_str()
+            .ok_or("workspace path is not UTF-8")?;
+        sqlx::query(
+            "INSERT INTO workspaces(id, canonical_path) VALUES (?, ?)
+             ON CONFLICT(id) DO NOTHING",
+        )
+        .bind(id)
+        .bind(canonical_path)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Whether the workspace identity is known at all; unknown identities are denied
+    /// by the trust gate before any transport dispatch.
+    pub async fn workspace_known(&self, id: &str) -> Result<bool, StoreError> {
+        let count = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM workspaces WHERE id = ?")
+            .bind(id)
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(count > 0)
+    }
+
+    fn unix_ms(time: SystemTime) -> Result<i64, StoreError> {
+        Ok(time
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| "timestamp before the Unix epoch")?
+            .as_millis() as i64)
+    }
+
+    fn from_unix_ms(ms: i64) -> SystemTime {
+        if ms <= 0 {
+            UNIX_EPOCH
+        } else {
+            UNIX_EPOCH + Duration::from_millis(ms as u64)
+        }
+    }
+
+    /// Issue one scoped, expiring grant for an existing workspace.
+    pub async fn issue_grant(
+        &self,
+        actor: &str,
+        workspace_id: &str,
+        scope: Scope,
+        expires_at: SystemTime,
+    ) -> Result<i64, StoreError> {
+        if actor.is_empty() {
+            return Err("grant actor is empty".into());
+        }
+        let result = sqlx::query(
+            "INSERT INTO authorization_grants(actor, workspace_id, scope, expires_at)
+             VALUES (?, ?, ?, ?)",
+        )
+        .bind(actor)
+        .bind(workspace_id)
+        .bind(scope.as_str())
+        .bind(Self::unix_ms(expires_at)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.last_insert_rowid())
+    }
+
+    pub async fn revoke_grant(&self, id: i64) -> Result<(), StoreError> {
+        let now = Self::unix_ms(SystemTime::now())?;
+        sqlx::query("UPDATE authorization_grants SET revoked_at = ? WHERE id = ?")
+            .bind(now)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// The live grant for an actor/workspace/scope, if any. Expired and revoked
+    /// grants are never returned, so a stale decision cannot be reused.
+    pub async fn active_grant(
+        &self,
+        actor: &str,
+        workspace_id: &str,
+        scope: Scope,
+        now: SystemTime,
+    ) -> Result<Option<Grant>, StoreError> {
+        let row = sqlx::query_as::<_, (i64, i64)>(
+            "SELECT id, expires_at FROM authorization_grants
+             WHERE actor = ? AND workspace_id = ? AND scope = ?
+               AND revoked_at IS NULL AND expires_at > ?
+             ORDER BY expires_at DESC LIMIT 1",
+        )
+        .bind(actor)
+        .bind(workspace_id)
+        .bind(scope.as_str())
+        .bind(Self::unix_ms(now)?)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|(_id, expires_at)| Grant {
+            actor: actor.to_string(),
+            workspace: workspace_id.to_string(),
+            scope,
+            expires_at: Self::from_unix_ms(expires_at),
+            revoked: false,
+        }))
+    }
+
     pub async fn close(self) {
         self.pool.close().await;
     }
@@ -105,9 +219,11 @@ impl Store {
 mod tests {
     use super::*;
     use macrovix_platform_core::{BridgeMode, Theme};
+    use macrovix_security::Scope;
     use std::{
         path::PathBuf,
         sync::atomic::{AtomicU64, Ordering},
+        time::{Duration, SystemTime},
     };
 
     static NEXT_DATABASE: AtomicU64 = AtomicU64::new(0);
@@ -221,6 +337,102 @@ mod tests {
         assert_eq!(marker, "prior data");
         assert_eq!(rolled_back, 0);
         pool.close().await;
+    }
+    #[tokio::test]
+    async fn grants_are_scoped_expiring_and_survive_restart() {
+        let database = TestDatabase::new();
+        let path = database.path();
+        let store = Store::open(&path).await.unwrap();
+        store
+            .register_workspace("studio-local", Path::new("C:/dev/studio"))
+            .await
+            .unwrap();
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let id = store
+            .issue_grant(
+                "studio-broker",
+                "studio-local",
+                Scope::ConnectReadOnly,
+                now + Duration::from_secs(60),
+            )
+            .await
+            .unwrap();
+        let live = store
+            .active_grant("studio-broker", "studio-local", Scope::ConnectReadOnly, now)
+            .await
+            .unwrap()
+            .expect("live grant expected");
+        assert_eq!(live.workspace, "studio-local");
+        // Foreign actor, workspace, scope or later time find nothing.
+        assert!(
+            store
+                .active_grant("other", "studio-local", Scope::ConnectReadOnly, now)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            store
+                .active_grant("studio-broker", "elsewhere", Scope::ConnectReadOnly, now)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            store
+                .active_grant(
+                    "studio-broker",
+                    "studio-local",
+                    Scope::ConnectReadOnly,
+                    now + Duration::from_secs(61)
+                )
+                .await
+                .unwrap()
+                .is_none()
+        );
+        // Revocation removes the grant immediately, and the state survives a reopen.
+        store.revoke_grant(id).await.unwrap();
+        assert!(
+            store
+                .active_grant("studio-broker", "studio-local", Scope::ConnectReadOnly, now)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let second = store
+            .issue_grant(
+                "studio-broker",
+                "studio-local",
+                Scope::ConnectReadOnly,
+                now + Duration::from_secs(60),
+            )
+            .await
+            .unwrap();
+        drop(store);
+        let reopened = Store::open(&path).await.unwrap();
+        assert!(
+            reopened
+                .active_grant("studio-broker", "studio-local", Scope::ConnectReadOnly, now)
+                .await
+                .unwrap()
+                .is_some(),
+            "the fresh grant survives a restart"
+        );
+        reopened.revoke_grant(second).await.unwrap();
+        reopened.close().await;
+    }
+
+    #[tokio::test]
+    async fn grants_require_a_known_workspace() {
+        let database = TestDatabase::new();
+        let store = Store::open(&database.path()).await.unwrap();
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let issued = store
+            .issue_grant("studio-broker", "ghost", Scope::ConnectReadOnly, now)
+            .await;
+        // The foreign-key constraint refuses grants for unknown workspaces.
+        assert!(issued.is_err());
+        assert!(!store.workspace_known("ghost").await.unwrap());
     }
 
     #[tokio::test]
