@@ -43,4 +43,23 @@ $covered = $methodNames | Where-Object { $fixtureMethods -contains $_ }
 if ($covered.Count -ne $methodNames.Count) {
     throw 'Bridge fixtures do not cover every canonical method.'
 }
-'PASS Phase 1 bridge-methods schema and fixture coverage.'
+
+$workbenchSchema = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../contracts/workbench.schema.json') -Raw | ConvertFrom-Json -AsHashtable
+$workbenchDefs = $workbenchSchema['$defs']
+foreach ($typeName in $workbenchSchema['x-types']) {
+    if (-not $workbenchDefs.ContainsKey($typeName)) {
+        throw "Workbench x-types references missing definition '$typeName'."
+    }
+}
+$workbenchFixtureCount = 0
+foreach ($group in 'types', 'objects', 'unknown') {
+    $fixtureFile = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'fixtures/workbench.json') -Raw | ConvertFrom-Json -AsHashtable
+    foreach ($fixture in $fixtureFile[$group]) {
+        $workbenchFixtureCount++
+        if ($workbenchSchema['x-types'] -notcontains $fixture['type'] -and $group -ne 'unknown') {
+            throw "Workbench fixture references unknown type '$($fixture['type'])'."
+        }
+    }
+}
+if ($workbenchFixtureCount -eq 0) { throw 'Workbench fixture coverage is empty.' }
+'PASS Phase 1 protocol-version, bridge-methods and workbench schema coverage.'

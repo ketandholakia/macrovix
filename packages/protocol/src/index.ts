@@ -1,5 +1,6 @@
 export * from "./version.generated.ts";
 export * from "./bridge.generated.ts";
+export * from "./workbench.generated.ts";
 
 import type { ProtocolVersion } from "./version.generated.ts";
 

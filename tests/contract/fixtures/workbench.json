@@ -1,0 +1,462 @@
+{
+  "types": [
+    {
+      "type": "RelativePath",
+      "value": "src/main.bas",
+      "accept": true
+    },
+    {
+      "type": "RelativePath",
+      "value": "",
+      "accept": false
+    },
+    {
+      "type": "RelativePath",
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "accept": true
+    },
+    {
+      "type": "RelativePath",
+      "value": 42,
+      "accept": false
+    },
+    {
+      "type": "DocumentKey",
+      "value": "src/main.bas",
+      "accept": true
+    },
+    {
+      "type": "DocumentKey",
+      "value": "",
+      "accept": false
+    },
+    {
+      "type": "ProjectId",
+      "value": "0123456789abcdef",
+      "accept": true
+    },
+    {
+      "type": "ProjectId",
+      "value": "",
+      "accept": false
+    },
+    {
+      "type": "ProjectName",
+      "value": "Wedding Suite",
+      "accept": true
+    },
+    {
+      "type": "ProjectName",
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "accept": false
+    },
+    {
+      "type": "SchemaVersion",
+      "value": 1,
+      "accept": true
+    },
+    {
+      "type": "SchemaVersion",
+      "value": 0,
+      "accept": false
+    },
+    {
+      "type": "SchemaVersion",
+      "value": 70000,
+      "accept": false
+    },
+    {
+      "type": "Revision",
+      "value": 0,
+      "accept": true
+    },
+    {
+      "type": "Revision",
+      "value": 9007199254740991,
+      "accept": true
+    },
+    {
+      "type": "Revision",
+      "value": 9007199254740992,
+      "accept": false
+    },
+    {
+      "type": "EncodingKind",
+      "value": "utf-8-bom",
+      "accept": true
+    },
+    {
+      "type": "EncodingKind",
+      "value": "utf-16",
+      "accept": false
+    },
+    {
+      "type": "LineEndingKind",
+      "value": "crlf",
+      "accept": true
+    },
+    {
+      "type": "LineEndingKind",
+      "value": "cr",
+      "accept": false
+    },
+    {
+      "type": "ConflictKind",
+      "value": "external-modification",
+      "accept": true
+    },
+    {
+      "type": "ConflictKind",
+      "value": "unknown",
+      "accept": false
+    },
+    {
+      "type": "ProjectTemplate",
+      "value": "vba-module",
+      "accept": true
+    },
+    {
+      "type": "ProjectTemplate",
+      "value": "gms-binary",
+      "accept": false
+    },
+    {
+      "type": "RelativePath",
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "accept": false
+    }
+  ],
+  "objects": [
+    {
+      "type": "ProjectIdentity",
+      "value": {
+        "projectId": "abc",
+        "name": "Suite",
+        "schemaVersion": 1
+      },
+      "accept": true
+    },
+    {
+      "type": "ProjectIdentity",
+      "value": {
+        "projectId": "abc",
+        "name": "Suite",
+        "schemaVersion": 1,
+        "extra": 1
+      },
+      "accept": false
+    },
+    {
+      "type": "ProjectIdentity",
+      "value": {
+        "projectId": "abc",
+        "name": "Suite"
+      },
+      "accept": false
+    },
+    {
+      "type": "DocumentIdentity",
+      "value": {
+        "relativePath": "src/main.bas",
+        "documentKey": "SRC/MAIN.BAS"
+      },
+      "accept": true
+    },
+    {
+      "type": "DocumentIdentity",
+      "value": {
+        "relativePath": "src/main.bas"
+      },
+      "accept": false
+    },
+    {
+      "type": "FileMetadata",
+      "value": {
+        "relativePath": "src/main.bas",
+        "size": 12,
+        "isDirectory": false,
+        "isReadOnly": false
+      },
+      "accept": true
+    },
+    {
+      "type": "FileMetadata",
+      "value": {
+        "relativePath": "src/main.bas",
+        "size": -1,
+        "isDirectory": false,
+        "isReadOnly": false
+      },
+      "accept": false
+    },
+    {
+      "type": "FileMetadata",
+      "value": {
+        "relativePath": "src",
+        "size": 0,
+        "modifiedUtc": "2026-11-30T00:00:00Z",
+        "isDirectory": true,
+        "isReadOnly": true
+      },
+      "accept": true
+    },
+    {
+      "type": "EncodingMetadata",
+      "value": {
+        "encoding": "windows-1252",
+        "lineEnding": "crlf",
+        "hasBom": false
+      },
+      "accept": true
+    },
+    {
+      "type": "EncodingMetadata",
+      "value": {
+        "encoding": "utf-8",
+        "hasBom": false
+      },
+      "accept": false
+    },
+    {
+      "type": "ConflictResult",
+      "value": {
+        "relativePath": "src/main.bas",
+        "kind": "external-modification"
+      },
+      "accept": true
+    },
+    {
+      "type": "ConflictResult",
+      "value": {
+        "relativePath": "src/main.bas",
+        "kind": "locked",
+        "onDiskRevision": 7,
+        "detail": "locked by the system"
+      },
+      "accept": true
+    },
+    {
+      "type": "ConflictResult",
+      "value": {
+        "relativePath": "src/main.bas",
+        "kind": "none",
+        "onDiskRevision": 1.5
+      },
+      "accept": false
+    },
+    {
+      "type": "RecoveryMetadata",
+      "value": {
+        "bufferId": "buf-1",
+        "relativePath": "src/main.bas",
+        "revision": 3,
+        "savedUtc": "2026-11-30T00:00:00Z"
+      },
+      "accept": true
+    },
+    {
+      "type": "RecoveryMetadata",
+      "value": {
+        "bufferId": "",
+        "relativePath": "src/main.bas",
+        "revision": 3,
+        "savedUtc": "2026-11-30T00:00:00Z"
+      },
+      "accept": false
+    },
+    {
+      "type": "SearchRequest",
+      "value": {
+        "pattern": "Sub ",
+        "caseSensitive": false,
+        "wholeWord": false,
+        "regex": false,
+        "maxResults": 1000,
+        "maxFileBytes": 1048576
+      },
+      "accept": true
+    },
+    {
+      "type": "SearchRequest",
+      "value": {
+        "pattern": "",
+        "caseSensitive": false,
+        "wholeWord": false,
+        "regex": false,
+        "maxResults": 1000,
+        "maxFileBytes": 1048576
+      },
+      "accept": false
+    },
+    {
+      "type": "SearchRequest",
+      "value": {
+        "pattern": "Sub ",
+        "caseSensitive": false,
+        "wholeWord": false,
+        "regex": false,
+        "maxResults": 0,
+        "maxFileBytes": 1048576
+      },
+      "accept": false
+    },
+    {
+      "type": "SearchMatch",
+      "value": {
+        "relativePath": "src/main.bas",
+        "line": 1,
+        "column": 1,
+        "length": 4,
+        "preview": "Sub Setup()"
+      },
+      "accept": true
+    },
+    {
+      "type": "SearchMatch",
+      "value": {
+        "relativePath": "src/main.bas",
+        "line": 0,
+        "column": 1,
+        "length": 4
+      },
+      "accept": false
+    },
+    {
+      "type": "SearchResult",
+      "value": {
+        "matches": [
+          {
+            "relativePath": "src/main.bas",
+            "line": 1,
+            "column": 1,
+            "length": 4
+          }
+        ],
+        "truncated": false,
+        "filesSearched": 3
+      },
+      "accept": true
+    },
+    {
+      "type": "SearchResult",
+      "value": {
+        "matches": [],
+        "truncated": true
+      },
+      "accept": false
+    },
+    {
+      "type": "LayoutState",
+      "value": {
+        "openTabs": [
+          {
+            "relativePath": "src/main.bas",
+            "documentKey": "src/main.bas"
+          }
+        ],
+        "sidebarWidth": 320,
+        "activeTabKey": "src/main.bas"
+      },
+      "accept": true
+    },
+    {
+      "type": "LayoutState",
+      "value": {
+        "openTabs": []
+      },
+      "accept": true
+    },
+    {
+      "type": "LayoutState",
+      "value": {
+        "openTabs": [],
+        "sidebarWidth": 50
+      },
+      "accept": false
+    },
+    {
+      "type": "CreateProjectRequest",
+      "value": {
+        "name": "Wedding Suite",
+        "template": "vba-module"
+      },
+      "accept": true
+    },
+    {
+      "type": "CreateProjectRequest",
+      "value": {
+        "name": "Wedding Suite",
+        "template": "vba-module",
+        "sourceDir": "src"
+      },
+      "accept": true
+    },
+    {
+      "type": "CreateProjectRequest",
+      "value": {
+        "name": "Wedding Suite"
+      },
+      "accept": false
+    },
+    {
+      "type": "CreateProjectResult",
+      "value": {
+        "project": {
+          "projectId": "abc",
+          "name": "Suite",
+          "schemaVersion": 1
+        },
+        "manifestPath": "macrovix.json"
+      },
+      "accept": true
+    },
+    {
+      "type": "CreateProjectResult",
+      "value": {
+        "project": {
+          "projectId": "abc",
+          "name": "Suite",
+          "schemaVersion": 1
+        }
+      },
+      "accept": false
+    },
+    {
+      "type": "OpenProjectRequest",
+      "value": {
+        "manifestPath": "wedding/macrovix.json"
+      },
+      "accept": true
+    },
+    {
+      "type": "OpenProjectResult",
+      "value": {
+        "project": {
+          "projectId": "abc",
+          "name": "Suite",
+          "schemaVersion": 1
+        },
+        "sourceDir": "src"
+      },
+      "accept": true
+    },
+    {
+      "type": "OpenProjectResult",
+      "value": {
+        "project": {
+          "projectId": "abc",
+          "name": "Suite",
+          "schemaVersion": 1
+        }
+      },
+      "accept": false
+    }
+  ],
+  "unknown": [
+    {
+      "type": "UnknownType",
+      "value": {},
+      "accept": false
+    }
+  ]
+}

@@ -1,8 +1,10 @@
 mod bridge_generated;
 mod version_generated;
+mod workbench_generated;
 
 pub use bridge_generated::*;
 pub use version_generated::ProtocolVersion;
+pub use workbench_generated::*;
 
 pub fn negotiate(local: ProtocolVersion, peer: ProtocolVersion) -> Option<ProtocolVersion> {
     (local.major == peer.major).then(|| ProtocolVersion {
@@ -14,7 +16,7 @@ pub fn negotiate(local: ProtocolVersion, peer: ProtocolVersion) -> Option<Protoc
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Value;
+    use serde_json::{Value, json};
 
     #[test]
     fn shared_schema_fixtures_match_rust_types() {
@@ -81,6 +83,27 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn workbench_fixtures_match_rust_contracts() {
+        let fixtures: Value = serde_json::from_str(include_str!(
+            "../../../tests/contract/fixtures/workbench.json"
+        ))
+        .unwrap();
+        for group in ["types", "objects", "unknown"] {
+            for fixture in fixtures[group].as_array().unwrap() {
+                let type_ = fixture["type"].as_str().unwrap();
+                let accepted = check_workbench_value(type_, &fixture["value"]).is_ok();
+                assert_eq!(accepted, fixture["accept"].as_bool().unwrap(), "{fixture}");
+            }
+        }
+        assert!(is_known_workbench_type("RelativePath"));
+        assert!(!is_known_workbench_type("UnknownType"));
+        // RelativePath deliberately carries only length bounds; deep containment is the
+        // authoritative workbench service's responsibility.
+        assert!(check_workbench_value("RelativePath", &json!("../escape")).is_ok());
+        assert!(check_workbench_value("RelativePath", &json!("C:/absolute")).is_ok());
     }
 
     #[test]

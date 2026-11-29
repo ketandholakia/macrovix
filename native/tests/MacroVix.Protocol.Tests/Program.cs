@@ -59,4 +59,22 @@ if (!BridgeMethods.IsKnown("corel.connect") ||
 if (BridgeProtocol.Major != 1 || BridgeProtocol.Minor != 0)
     throw new InvalidOperationException("Unexpected generated bridge protocol version.");
 
-Console.WriteLine("PASS C# shared protocol and bridge-method fixtures.");
+// Workbench contract fixtures: identical accept/deny verdicts to TypeScript and Rust.
+using var workbenchFixtures = JsonDocument.Parse(File.ReadAllText(Path.Combine(baseDirectory, "workbench.json")));
+foreach (var group in new[] { "types", "objects", "unknown" })
+{
+    foreach (JsonElement fixture in workbenchFixtures.RootElement.GetProperty(group).EnumerateArray())
+    {
+        var type = fixture.GetProperty("type").GetString()
+            ?? throw new InvalidOperationException("Fixture type is not a string.");
+        var accepted = WorkbenchTypes.Check(type, fixture.GetProperty("value").Clone());
+        if (accepted != fixture.GetProperty("accept").GetBoolean())
+            throw new InvalidOperationException($"Unexpected C# workbench result: {fixture}");
+    }
+}
+
+if (!WorkbenchTypes.IsKnown("RelativePath") || WorkbenchTypes.IsKnown("UnknownType") ||
+    WorkbenchProtocol.Major != 1 || WorkbenchProtocol.Minor != 0)
+    throw new InvalidOperationException("Unexpected workbench type registry state.");
+
+Console.WriteLine("PASS C# shared protocol, bridge-method and workbench fixtures.");

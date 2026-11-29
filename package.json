@@ -7,7 +7,8 @@
   "scripts": {
     "generate:protocol": "node tools/codegen/protocol.mjs",
     "generate:bridge": "node tools/codegen/bridge.mjs",
-    "lint": "node tools/codegen/protocol.mjs --check && node tools/codegen/bridge.mjs --check",
+    "generate:workbench": "node tools/codegen/workbench.mjs",
+    "lint": "node tools/codegen/protocol.mjs --check && node tools/codegen/bridge.mjs --check && node tools/codegen/workbench.mjs --check",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test"
   }

@@ -1,0 +1,219 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://macrovix.local/contracts/workbench.schema.json",
+  "title": "MacroVix workbench contracts",
+  "description": "Typed request, result and error contracts for the Phase 2 workbench operations. Relative paths are workspace-relative; deep filesystem containment is validated server-side by the authoritative workbench service (this contract bounds shape and size only).",
+  "x-protocol": { "major": 1, "minor": 0 },
+  "$defs": {
+    "RelativePath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 260,
+      "description": "Workspace-relative path using forward slashes; server-side containment refuses traversal, reparse points, reserved names and other Windows hazards."
+    },
+    "DocumentKey": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 260,
+      "description": "Case-folded canonical key for a document identity on case-insensitive Windows filesystems."
+    },
+    "ProjectId": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "ProjectName": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "SchemaVersion": { "type": "integer", "minimum": 1, "maximum": 65535 },
+    "Revision": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991,
+      "description": "Saved-state revision counter; bounded to the IEEE-754 safe integer range."
+    },
+    "UtcTimestamp": { "type": "string", "minLength": 20, "maxLength": 64 },
+    "EncodingKind": {
+      "type": "string",
+      "enum": ["utf-8", "utf-8-bom", "windows-1252", "undetermined"]
+    },
+    "LineEndingKind": {
+      "type": "string",
+      "enum": ["lf", "crlf", "mixed", "undetermined"]
+    },
+    "ConflictKind": {
+      "type": "string",
+      "enum": ["external-modification", "missing-on-disk", "locked", "none"]
+    },
+    "ProjectTemplate": {
+      "type": "string",
+      "enum": ["vba-module"]
+    },
+    "ProjectIdentity": {
+      "type": "object",
+      "properties": {
+        "projectId": { "$ref": "#/$defs/ProjectId" },
+        "name": { "$ref": "#/$defs/ProjectName" },
+        "schemaVersion": { "$ref": "#/$defs/SchemaVersion" }
+      },
+      "required": ["projectId", "name", "schemaVersion"],
+      "additionalProperties": false
+    },
+    "DocumentIdentity": {
+      "type": "object",
+      "properties": {
+        "relativePath": { "$ref": "#/$defs/RelativePath" },
+        "documentKey": { "$ref": "#/$defs/DocumentKey" }
+      },
+      "required": ["relativePath", "documentKey"],
+      "additionalProperties": false
+    },
+    "FileMetadata": {
+      "type": "object",
+      "properties": {
+        "relativePath": { "$ref": "#/$defs/RelativePath" },
+        "size": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "modifiedUtc": { "$ref": "#/$defs/UtcTimestamp" },
+        "isDirectory": { "type": "boolean" },
+        "isReadOnly": { "type": "boolean" }
+      },
+      "required": ["relativePath", "size", "isDirectory", "isReadOnly"],
+      "additionalProperties": false
+    },
+    "EncodingMetadata": {
+      "type": "object",
+      "properties": {
+        "encoding": { "$ref": "#/$defs/EncodingKind" },
+        "lineEnding": { "$ref": "#/$defs/LineEndingKind" },
+        "hasBom": { "type": "boolean" }
+      },
+      "required": ["encoding", "lineEnding", "hasBom"],
+      "additionalProperties": false
+    },
+    "ConflictResult": {
+      "type": "object",
+      "properties": {
+        "relativePath": { "$ref": "#/$defs/RelativePath" },
+        "kind": { "$ref": "#/$defs/ConflictKind" },
+        "onDiskRevision": { "$ref": "#/$defs/Revision" },
+        "detail": { "type": "string", "maxLength": 512 }
+      },
+      "required": ["relativePath", "kind"],
+      "additionalProperties": false
+    },
+    "RecoveryMetadata": {
+      "type": "object",
+      "properties": {
+        "bufferId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "relativePath": { "$ref": "#/$defs/RelativePath" },
+        "revision": { "$ref": "#/$defs/Revision" },
+        "savedUtc": { "$ref": "#/$defs/UtcTimestamp" }
+      },
+      "required": ["bufferId", "relativePath", "revision", "savedUtc"],
+      "additionalProperties": false
+    },
+    "SearchRequest": {
+      "type": "object",
+      "properties": {
+        "pattern": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "caseSensitive": { "type": "boolean" },
+        "wholeWord": { "type": "boolean" },
+        "regex": { "type": "boolean" },
+        "maxResults": { "type": "integer", "minimum": 1, "maximum": 10000 },
+        "maxFileBytes": { "type": "integer", "minimum": 1, "maximum": 1073741824 }
+      },
+      "required": ["pattern", "caseSensitive", "wholeWord", "regex", "maxResults", "maxFileBytes"],
+      "additionalProperties": false
+    },
+    "SearchMatch": {
+      "type": "object",
+      "properties": {
+        "relativePath": { "$ref": "#/$defs/RelativePath" },
+        "line": { "type": "integer", "minimum": 1, "maximum": 10000000 },
+        "column": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+        "length": { "type": "integer", "minimum": 1, "maximum": 10000 },
+        "preview": { "type": "string", "maxLength": 200 }
+      },
+      "required": ["relativePath", "line", "column", "length"],
+      "additionalProperties": false
+    },
+    "SearchResult": {
+      "type": "object",
+      "properties": {
+        "matches": { "type": "array", "items": { "$ref": "#/$defs/SearchMatch" } },
+        "truncated": { "type": "boolean" },
+        "filesSearched": { "type": "integer", "minimum": 0, "maximum": 1000000 }
+      },
+      "required": ["matches", "truncated", "filesSearched"],
+      "additionalProperties": false
+    },
+    "LayoutState": {
+      "type": "object",
+      "properties": {
+        "sidebarWidth": { "type": "integer", "minimum": 100, "maximum": 4000 },
+        "bottomPanelHeight": { "type": "integer", "minimum": 0, "maximum": 4000 },
+        "openTabs": { "type": "array", "items": { "$ref": "#/$defs/DocumentIdentity" } },
+        "activeTabKey": { "$ref": "#/$defs/DocumentKey" }
+      },
+      "required": ["openTabs"],
+      "additionalProperties": false
+    },
+    "CreateProjectRequest": {
+      "type": "object",
+      "properties": {
+        "name": { "$ref": "#/$defs/ProjectName" },
+        "template": { "$ref": "#/$defs/ProjectTemplate" },
+        "sourceDir": { "$ref": "#/$defs/RelativePath" }
+      },
+      "required": ["name", "template"],
+      "additionalProperties": false
+    },
+    "CreateProjectResult": {
+      "type": "object",
+      "properties": {
+        "project": { "$ref": "#/$defs/ProjectIdentity" },
+        "manifestPath": { "$ref": "#/$defs/RelativePath" }
+      },
+      "required": ["project", "manifestPath"],
+      "additionalProperties": false
+    },
+    "OpenProjectRequest": {
+      "type": "object",
+      "properties": {
+        "manifestPath": { "$ref": "#/$defs/RelativePath" }
+      },
+      "required": ["manifestPath"],
+      "additionalProperties": false
+    },
+    "OpenProjectResult": {
+      "type": "object",
+      "properties": {
+        "project": { "$ref": "#/$defs/ProjectIdentity" },
+        "sourceDir": { "$ref": "#/$defs/RelativePath" }
+      },
+      "required": ["project", "sourceDir"],
+      "additionalProperties": false
+    }
+  },
+  "x-types": [
+    "RelativePath",
+    "DocumentKey",
+    "ProjectId",
+    "ProjectName",
+    "SchemaVersion",
+    "Revision",
+    "UtcTimestamp",
+    "EncodingKind",
+    "LineEndingKind",
+    "ConflictKind",
+    "ProjectTemplate",
+    "ProjectIdentity",
+    "DocumentIdentity",
+    "FileMetadata",
+    "EncodingMetadata",
+    "ConflictResult",
+    "RecoveryMetadata",
+    "SearchRequest",
+    "SearchMatch",
+    "SearchResult",
+    "LayoutState",
+    "CreateProjectRequest",
+    "CreateProjectResult",
+    "OpenProjectRequest",
+    "OpenProjectResult"
+  ]
+}
