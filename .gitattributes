@@ -1,2 +1,5 @@
 # This exact source artifact is pinned by SHA-256 for Phase 0 evidence.
 tests/compatibility/fixtures/MacroVixPhase00.bas text eol=lf
+# sqlx migration checksums are computed from file content; CRLF checkout would fail
+# the pinned migration checksum on any machine using autocrlf.
+*.sql text eol=lf
