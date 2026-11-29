@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0-windows7.0": {
+      "macrovix.bridge": {
+        "type": "Project",
+        "dependencies": {
+          "MacroVix.Bridge.Transport": "[1.0.0, )"
+        }
+      },
+      "macrovix.bridge.transport": {
+        "type": "Project",
+        "dependencies": {
+          "MacroVix.Protocol": "[1.0.0, )"
+        }
+      },
+      "macrovix.protocol": {
+        "type": "Project"
+      }
+    }
+  }
+}

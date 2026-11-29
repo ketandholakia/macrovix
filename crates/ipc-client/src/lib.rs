@@ -605,6 +605,21 @@ mod tests {
             bad_result.data.outcome,
             ErrorOutcome::NotDispatched
         ));
+        // A dispatcher exception is converted into a correlated UNKNOWN internal error
+        // and the transport keeps running: the host never crashes on a dispatch fault.
+        let dispatch_throw = bridge
+            .request("mock.fault.dispatchThrow", json!({}))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(dispatch_throw.code, -32603);
+        assert!(matches!(dispatch_throw.data.outcome, ErrorOutcome::Unknown));
+        let recovered = bridge
+            .request("system.health", json!({}))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(recovered["mode"], "mock");
         // Correlated, classified diagnostics with redacted defaults.
         let diagnostics = bridge.export_diagnostics();
         assert!(

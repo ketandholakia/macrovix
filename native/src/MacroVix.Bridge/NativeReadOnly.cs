@@ -9,11 +9,14 @@ using Microsoft.Win32.SafeHandles;
 namespace MacroVix.Bridge;
 
 /// <summary>
-/// Qualified read-only native attach for the authorized Phase 1 handshake. Uses dynamic
-/// IDispatch binding so the host builds standalone without a Corel interop reference;
-/// the registered type library is required only at run time on the qualified build.
-/// Everything here is read-only: activation, identity verification, application
-/// metadata and the open-document count. No artwork, VBA, GMS or multipage access.
+/// Qualified read-only native attach for the authorized Phase 1 handshake. Automation
+/// reads go through <see cref="ComDispatch"/> (explicit IDispatch, precise HRESULTs) so
+/// the host builds standalone without a Corel interop reference; the registered type
+/// library is required only at run time on the qualified build. Everything here is
+/// read-only: activation, identity verification, application metadata and the
+/// open-document count. No artwork, VBA, GMS or multipage access. Evidence is persisted
+/// incrementally at every stage so a sudden process termination still leaves the stage,
+/// ownership counters and HRESULTs behind.
 /// </summary>
 internal static partial class NativeReadOnly
 {
@@ -42,91 +45,105 @@ internal static partial class NativeReadOnly
     internal static AttachOutcome Attach(string installationId, Attempt attempt, SessionEvidence evidence)
     {
         if (installationId != QualifiedInstallationId)
-            throw new BridgeFailure(-32003, "The requested installation is not the qualified lab candidate.");
+            return Fail(evidence, "resolve-registration", -32003, "The requested installation is not the qualified lab candidate.");
         if (attempt.Used)
-            throw new BridgeFailure(-32004, "Disconnect the native session first.");
+            return Fail(evidence, "resolve-registration", -32004, "Disconnect the native session first.");
         attempt.Used = true;
+        evidence.Stage("resolve-registration");
 
-        var registration = ResolveRegistration(installationId);
-        if (registration.Build != QualifiedBuild)
-            throw new BridgeFailure(-32003, "The requested installation is not the qualified build.");
+        (Guid clsid, string executable, string build) registration = ResolveRegistration(installationId);
+        if (registration.build != QualifiedBuild)
+            return Fail(evidence, "resolve-registration", -32003, "The requested installation is not the qualified build.");
         evidence.InstallationId = installationId;
-        evidence.Executable = registration.Executable;
-        evidence.Build = registration.Build;
+        evidence.Executable = registration.executable;
+        evidence.Build = registration.build;
+        evidence.Stage("resolve-registration-complete");
 
         // Census before activation: exactly one live CorelDRAW process is required, so a
         // second or hidden instance can never be activated by accident.
         List<ProcessKey> before = ProcessKeys();
         if (before.Count == 0)
-            throw new BridgeFailure(-32008, "No running CorelDRAW process matches the verified registration.");
+            return Fail(evidence, "verify-target", -32008, "No running CorelDRAW process matches the verified registration.");
         if (before.Count != 1)
-            throw new BridgeFailure(-32008, "Activation requires exactly one running CorelDRAW process.");
-        SelectedProcess selected = SelectedProcess.Open(registration.Executable);
+            return Fail(evidence, "verify-target", -32008, "Activation requires exactly one running CorelDRAW process.");
+        evidence.CorelBefore = before;
+        evidence.Stage("census-before");
+        SelectedProcess selected = SelectedProcess.Open(registration.executable);
         evidence.RecordTarget(selected);
+        evidence.Stage("verify-target-complete");
 
         var journal = new ComJournal();
         var filter = new StaComMessageFilter(journal);
         using var filterRegistration = ComFilterRegistration.Install(filter);
         evidence.FilterInstalled = true;
         evidence.PreviousFilterPresent = filterRegistration.PreviousFilterPresent;
+        evidence.Stage("install-filter");
 
         long activationStart = Stopwatch.GetTimestamp();
-        int hr = CoCreateInstance(registration.Clsid, 0, ClsctxLocalServer, IUnknownId, out nint unknown);
+        int hr = CoCreateInstance(registration.clsid, 0, ClsctxLocalServer, IUnknownId, out nint unknown);
         evidence.ActivationHResult = $"0x{hr:X8}";
         evidence.ActivationElapsedMs = Stopwatch.GetElapsedTime(activationStart).TotalMilliseconds;
+        evidence.Stage("activate");
         if (hr != 0)
         {
             if (unknown != 0) Marshal.Release(unknown);
-            throw new BridgeFailure(-32008, "Local-server activation did not return S_OK.");
+            return Fail(evidence, "activate", -32008, "Local-server activation did not return S_OK.");
         }
         object? application = null;
         try
         {
             application = Marshal.GetObjectForIUnknown(unknown) ?? throw new BridgeFailure(-32008, "Activation returned no object.");
             var ownedApplication = new OwnedReference(application, evidence, "application");
+            evidence.Stage("wrap-dispatch");
+            ComDispatch applicationDispatch = ComDispatch.From(application);
+            evidence.Stage("wrap-dispatch-complete");
             try
             {
-                // Read-only application metadata and the open-document count only. Every
-                // failure — including dynamic binding errors — becomes a safe, evidenced
-                // BridgeFailure instead of escaping the dispatcher. The window and
+                // Read-only application metadata and the open-document count only, each
+                // with an explicit stage record so a sudden termination still leaves the
+                // exact stage, HRESULT and ownership counters behind. The window and
                 // document references become the persistent session references exactly
                 // when all reads and checks have succeeded.
-                dynamic applicationDynamic = application;
-                var ownedWindow = new OwnedReference(
-                    journal.Read("Application.AppWindow", (Func<object>)(() => applicationDynamic.AppWindow)),
-                    evidence, "application-window");
+                ComDispatch windowDispatch = applicationDispatch.InvokeObject("AppWindow");
+                var ownedWindow = new OwnedReference(windowDispatch.OwningObject, evidence, "application-window");
+                evidence.Stage("read-appwindow");
                 try
                 {
-                    dynamic windowDynamic = ownedWindow.Value;
-                    int hwnd = journal.Read("AppWindow.Handle", (Func<int>)(() => windowDynamic.Handle));
+                    int hwnd = journal.Scope("AppWindow.Handle", () => windowDispatch.InvokeInt("Handle"));
                     uint owner = VerifyWindow(hwnd, selected);
-                    string version = journal.Read("Application.Version", (Func<string>)(() => applicationDynamic.Version));
+                    evidence.WindowHandle = hwnd;
+                    evidence.WindowOwnerPid = owner;
+                    evidence.Stage("read-window-handle");
+                    string version = journal.Scope("Application.Version", () => applicationDispatch.InvokeString("Version"));
                     if (NativeVersion.Normalize(version) != QualifiedBuild)
-                        throw new BridgeFailure(-32003, "The connected application build differs from the qualified build.");
-                    string name = journal.Read("Application.Name", (Func<string>)(() => applicationDynamic.Name));
-                    var ownedDocuments = new OwnedReference(
-                        journal.Read("Application.Documents", (Func<object>)(() => applicationDynamic.Documents)),
-                        evidence, "documents");
+                        return Fail(evidence, "read-version", -32003, "The connected application build differs from the qualified build.");
+                    evidence.Version = version.Trim();
+                    evidence.Stage("read-version");
+                    string name = journal.Scope("Application.Name", () => applicationDispatch.InvokeString("Name"));
+                    evidence.Name = name.Trim();
+                    evidence.Stage("read-name");
+                    ComDispatch documentsDispatch = applicationDispatch.InvokeObject("Documents");
+                    var ownedDocuments = new OwnedReference(documentsDispatch.OwningObject, evidence, "documents");
+                    evidence.Stage("read-documents");
                     try
                     {
-                        dynamic documentsDynamic = ownedDocuments.Value;
-                        int count = journal.Read("Documents.Count", (Func<int>)(() => documentsDynamic.Count));
+                        int count = journal.Scope("Documents.Count", () => documentsDispatch.InvokeInt("Count"));
+                        evidence.DocumentCount = count;
                         if (count != 0)
-                            throw new BridgeFailure(-32009, "Open drawings exist; the read-only handshake is refused.");
+                            return Fail(evidence, "read-document-count", -32009, "Open drawings exist; the read-only handshake is refused.");
+                        evidence.ZeroOpenDrawings = true;
+                        evidence.Stage("read-document-count");
                         // Census after activation: no new or replaced CorelDRAW process.
                         evidence.RecordCensus(before, ProcessKeys());
-                        evidence.WindowHandle = hwnd;
-                        evidence.WindowOwnerPid = owner;
-                        evidence.Version = version.Trim();
-                        evidence.Name = name;
-                        evidence.DocumentCount = count;
-                        evidence.ZeroOpenDrawings = true;
+                        evidence.Stage("post-census");
                         // The session keeps these references alive until the authorized
                         // disconnect; the finally blocks below skip persistent scopes.
                         ownedDocuments.MarkPersistent();
                         ownedWindow.MarkPersistent();
                         ownedApplication.MarkPersistent();
-                        return new AttachOutcome(application, ownedWindow.Value, ownedDocuments.Value, hwnd, owner, version.Trim(), name, count);
+                        evidence.Outcome = "ATTACHED";
+                        evidence.Stage("attached");
+                        return new AttachOutcome(application, ownedWindow.Value, ownedDocuments.Value, hwnd, owner, version.Trim(), name.Trim(), count);
                     }
                     finally
                     {
@@ -138,20 +155,20 @@ internal static partial class NativeReadOnly
                     ownedWindow.DisposeIfOwned();
                 }
             }
-            catch (BridgeFailure) { throw; }
-            catch (Exception error)
-            {
-                throw new BridgeFailure(-32008, $"The read-only attach stopped safely: {error.GetType().Name}");
-            }
             finally
             {
                 ownedApplication.DisposeIfOwned();
             }
         }
-        catch
+        catch (BridgeFailure failure)
         {
-            // Failure path: every owned reference is released before the error surfaces.
+            Fail(evidence, evidence.Stage_, failure.Code, failure.Message);
             throw;
+        }
+        catch (Exception error)
+        {
+            Fail(evidence, evidence.Stage_, -32008, $"The read-only attach stopped safely: {error.GetType().Name}");
+            throw new BridgeFailure(-32008, $"The read-only attach stopped safely: {error.GetType().Name}");
         }
         finally
         {
@@ -167,6 +184,13 @@ internal static partial class NativeReadOnly
             }
             evidence.RecordJournal(journal);
         }
+    }
+
+    /// <summary>Record the failure stage and convert it into the correlated error.</summary>
+    private static AttachOutcome Fail(SessionEvidence evidence, string stage, int code, string message)
+    {
+        evidence.Fail(stage, code, message);
+        throw new BridgeFailure(code, message);
     }
 
     /// <summary>Release the session references and record the cleanup evidence.</summary>
@@ -263,10 +287,21 @@ internal sealed class BridgeFailure(int code, string message) : Exception(messag
 }
 
 /// <summary>Explicitly owned COM reference with a counted, same-thread release.</summary>
-internal sealed class OwnedReference(object value, SessionEvidence evidence, string scope) : IDisposable
+internal sealed class OwnedReference : IDisposable
 {
+    private readonly object value;
+    private readonly SessionEvidence evidence;
+    private readonly string scope;
     private bool disposed;
     private bool persistent;
+
+    internal OwnedReference(object value, SessionEvidence evidence, string scope)
+    {
+        this.value = value;
+        this.evidence = evidence;
+        this.scope = scope;
+        evidence.ReferenceAcquired++;
+    }
 
     internal bool Persistent => persistent;
     internal object Value => value;
@@ -425,7 +460,35 @@ internal sealed class SessionEvidence
     public List<string> CleanupErrors { get; set; } = [];
     public string Outcome { get; set; } = "ATTACHED";
 
+    /// <summary>Incremental stage tracking: persisted after every attachment step.</summary>
+    public string Stage_ { get; set; } = "";
+    public string FailureStage { get; set; } = "";
+    public string ExceptionType { get; set; } = "";
+    public int FailureCode { get; set; }
+    public string FailureMessage { get; set; } = "";
+
+    internal Action? Persist { get; set; }
+
     public bool AllOwnedScopesReleased => ReferenceAcquired == ReferenceReleased && CleanupErrors.Count == 0;
+
+    /// <summary>Record the stage and persist the snapshot immediately.</summary>
+    internal void Stage(string name)
+    {
+        Stage_ = name;
+        Persist?.Invoke();
+    }
+
+    /// <summary>Record a classified failure and persist before the error surfaces.</summary>
+    internal void Fail(string stage, int code, string message)
+    {
+        FailureStage = stage;
+        FailureCode = code;
+        FailureMessage = message;
+        ExceptionType = "BridgeFailure";
+        Outcome = "FAILED";
+        Stage_ = stage;
+        Persist?.Invoke();
+    }
 
     internal void RecordTarget(SelectedProcess selected)
     {
@@ -452,6 +515,7 @@ internal sealed class SessionEvidence
     {
         Calls = [.. journal.Calls];
         Retries = [.. journal.Retries];
+        Persist?.Invoke();
     }
 
     internal string ToJson() => JsonSerializer.Serialize(new
@@ -465,7 +529,7 @@ internal sealed class SessionEvidence
         comRetries = Retries,
         filter = new { FilterInstalled, PreviousFilterPresent, FilterRestored, FilterRestoreError },
         cleanup = new { ReferenceAcquired, ReferenceReleased, CleanupErrors, AllOwnedScopesReleased },
-        outcome = Outcome,
+        progress = new { Stage_, FailureStage, ExceptionType, FailureCode, FailureMessage, Outcome },
         recordedUtc = DateTime.UtcNow,
     });
 }
@@ -507,6 +571,24 @@ internal sealed class ComJournal
 
     internal IReadOnlyList<ComCallRecord> Calls => calls;
     internal IReadOnlyList<ComRetryRecord> Retries => retries;
+
+    /// <summary>Scope one automation read so the filter knows it is read-only.</summary>
+    internal T Scope<T>(string member, Func<T> call)
+    {
+        long started = Stopwatch.GetTimestamp();
+        CallScope? previous = active;
+        active = new CallScope(member, started, 0);
+        Exception? failure = null;
+        try { return call(); }
+        catch (Exception error) { failure = error; throw; }
+        finally
+        {
+            active = previous;
+            calls.Add(new(member, "readOnly", failure is null ? "RETURNED" : "THREW",
+                failure is null ? null : failure.GetType().Name,
+                Stopwatch.GetElapsedTime(started).TotalMilliseconds));
+        }
+    }
 
     internal int DecideRetry(uint rejection, uint ticks)
     {

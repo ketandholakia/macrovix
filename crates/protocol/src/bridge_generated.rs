@@ -134,6 +134,7 @@ pub const BRIDGE_METHODS: &[(&str, bool)] = &[
     ("mock.fault.timeout", true),
     ("mock.fault.denied", true),
     ("mock.fault.badResult", true),
+    ("mock.fault.dispatchThrow", true),
 ];
 
 pub fn is_known_method(method: &str) -> bool {
@@ -170,6 +171,7 @@ pub fn check_params(
         "mock.fault.timeout" => object::<EmptyParams>(value).map(drop),
         "mock.fault.denied" => object::<EmptyParams>(value).map(drop),
         "mock.fault.badResult" => object::<EmptyParams>(value).map(drop),
+        "mock.fault.dispatchThrow" => object::<EmptyParams>(value).map(drop),
         _ => Err("unknown method"),
     }
 }
@@ -197,6 +199,7 @@ pub fn check_result(method: &str, value: &serde_json::Value) -> Result<(), &'sta
         "mock.fault.timeout" => object::<EmptyResult>(value).map(drop),
         "mock.fault.denied" => object::<EmptyResult>(value).map(drop),
         "mock.fault.badResult" => object::<EmptyResult>(value).map(drop),
+        "mock.fault.dispatchThrow" => object::<EmptyResult>(value).map(drop),
         _ => Err("unknown method"),
     }
 }

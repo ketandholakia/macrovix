@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../MacroVix.Bridge.Transport/MacroVix.Bridge.Transport.csproj" />
+    <InternalsVisibleTo Include="MacroVix.Bridge.Tests" />
   </ItemGroup>
 </Project>

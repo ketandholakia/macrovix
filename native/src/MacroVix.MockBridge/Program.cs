@@ -9,7 +9,8 @@ return await BridgeServer.RunAsync(args, allowMockOnly: true, Dispatch);
 DispatchResult Dispatch(string method, JsonElement parameters)
 {
     if (method is "system.health" or "corel.discover" or "corel.disconnect" or "corel.capabilities" or
-        "mock.fault.crash" or "mock.fault.timeout" or "mock.fault.denied" or "mock.fault.badResult")
+        "mock.fault.crash" or "mock.fault.timeout" or "mock.fault.denied" or "mock.fault.badResult" or
+        "mock.fault.dispatchThrow")
     {
         if (parameters.EnumerateObject().Any())
             return new(null, -32602, "Expected empty parameters.");
@@ -40,6 +41,9 @@ DispatchResult Dispatch(string method, JsonElement parameters)
         // Deliberately returns a payload that breaks the shared result contract; the
         // transport gate must convert it into -32603 instead of forwarding it.
         "mock.fault.badResult" => new(new { mode = "bogus" }),
+        // Deliberately throws inside the dispatcher; the transport must answer a
+        // correlated UNKNOWN internal error and keep the process alive.
+        "mock.fault.dispatchThrow" => throw new InvalidOperationException("Simulated dispatcher fault."),
         _ => new(null, -32601, "Method not found.")
     };
 }

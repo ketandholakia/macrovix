@@ -165,6 +165,7 @@ export const BRIDGE_METHODS = {
   "mock.fault.timeout": { mockOnly: true, params: "EmptyParams", result: "EmptyResult" },
   "mock.fault.denied": { mockOnly: true, params: "EmptyParams", result: "EmptyResult" },
   "mock.fault.badResult": { mockOnly: true, params: "EmptyParams", result: "EmptyResult" },
+  "mock.fault.dispatchThrow": { mockOnly: true, params: "EmptyParams", result: "EmptyResult" },
 } as const;
 
 export type BridgeMethod = keyof typeof BRIDGE_METHODS;
@@ -205,6 +206,7 @@ export function checkParams(method: string, value: unknown, allowMockOnly = fals
     case "mock.fault.timeout": return isEmptyParams(value);
     case "mock.fault.denied": return isEmptyParams(value);
     case "mock.fault.badResult": return isEmptyParams(value);
+    case "mock.fault.dispatchThrow": return isEmptyParams(value);
     default: return false;
   }
 }
@@ -220,6 +222,7 @@ export function checkResult(method: string, value: unknown): boolean {
     case "mock.fault.timeout": return isEmptyResult(value);
     case "mock.fault.denied": return isEmptyResult(value);
     case "mock.fault.badResult": return isEmptyResult(value);
+    case "mock.fault.dispatchThrow": return isEmptyResult(value);
     default: return false;
   }
 }

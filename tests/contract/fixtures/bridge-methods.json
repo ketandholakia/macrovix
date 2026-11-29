@@ -111,6 +111,12 @@
       "value": {},
       "allowMockOnly": true,
       "accept": true
+    },
+    {
+      "method": "mock.fault.dispatchThrow",
+      "value": {},
+      "allowMockOnly": true,
+      "accept": true
     }
   ],
   "results": [
@@ -338,6 +344,11 @@
         "extra": 1
       },
       "accept": false
+    },
+    {
+      "method": "mock.fault.dispatchThrow",
+      "value": {},
+      "accept": true
     }
   ]
 }

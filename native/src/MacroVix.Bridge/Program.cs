@@ -21,10 +21,12 @@ for (int index = 2; index < args.Length; index++)
     }
 }
 var nativeAttempt = new NativeReadOnly.Attempt();
-// Session state for the qualified native read-only handshake.
+// Session state and incremental evidence for the qualified native read-only handshake.
 NativeReadOnly.AttachOutcome? nativeSession = null;
 var nativeEvidence = new SessionEvidence();
 int nativeGeneration = 0;
+nativeEvidence.Persist = WriteEvidence;
+WriteEvidence();
 return await BridgeServer.RunAsync(args.Take(2).ToArray(), allowMockOnly: false, Dispatch);
 
 void WriteEvidence()

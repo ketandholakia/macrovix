@@ -13,7 +13,8 @@
     { "name": "mock.fault.crash", "mockOnly": true, "params": "EmptyParams", "result": "EmptyResult" },
     { "name": "mock.fault.timeout", "mockOnly": true, "params": "EmptyParams", "result": "EmptyResult" },
     { "name": "mock.fault.denied", "mockOnly": true, "params": "EmptyParams", "result": "EmptyResult" },
-    { "name": "mock.fault.badResult", "mockOnly": true, "params": "EmptyParams", "result": "EmptyResult" }
+    { "name": "mock.fault.badResult", "mockOnly": true, "params": "EmptyParams", "result": "EmptyResult" },
+    { "name": "mock.fault.dispatchThrow", "mockOnly": true, "params": "EmptyParams", "result": "EmptyResult" }
   ],
   "$defs": {
     "EmptyParams": {

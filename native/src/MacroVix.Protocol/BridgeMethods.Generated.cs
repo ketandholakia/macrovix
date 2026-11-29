@@ -182,9 +182,9 @@ public static class BridgeMethods
     };
 
     public static bool IsKnown(string method) =>
-        method is "system.health" or "corel.discover" or "corel.connect" or "corel.disconnect" or "corel.capabilities" or "mock.fault.crash" or "mock.fault.timeout" or "mock.fault.denied" or "mock.fault.badResult";
+        method is "system.health" or "corel.discover" or "corel.connect" or "corel.disconnect" or "corel.capabilities" or "mock.fault.crash" or "mock.fault.timeout" or "mock.fault.denied" or "mock.fault.badResult" or "mock.fault.dispatchThrow";
     public static bool IsMockOnly(string method) =>
-        method is "mock.fault.crash" or "mock.fault.timeout" or "mock.fault.denied" or "mock.fault.badResult";
+        method is "mock.fault.crash" or "mock.fault.timeout" or "mock.fault.denied" or "mock.fault.badResult" or "mock.fault.dispatchThrow";
 
     public static bool CheckParams(string method, JsonElement value, bool allowMockOnly = false)
     {
@@ -200,6 +200,7 @@ public static class BridgeMethods
             "mock.fault.timeout" => Try<EmptyParams>(value),
             "mock.fault.denied" => Try<EmptyParams>(value),
             "mock.fault.badResult" => Try<EmptyParams>(value),
+            "mock.fault.dispatchThrow" => Try<EmptyParams>(value),
             _ => false
         };
     }
@@ -217,6 +218,7 @@ public static class BridgeMethods
             "mock.fault.timeout" => Try<EmptyResult>(value),
             "mock.fault.denied" => Try<EmptyResult>(value),
             "mock.fault.badResult" => Try<EmptyResult>(value),
+            "mock.fault.dispatchThrow" => Try<EmptyResult>(value),
             _ => false
         };
     }
