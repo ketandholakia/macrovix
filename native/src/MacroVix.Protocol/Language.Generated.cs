@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace MacroVix.Protocol;
 
-public static class WorkbenchProtocol
+public static class LanguageProtocol
 {
     public const ushort Major = 1;
     public const ushort Minor = 0;
@@ -251,7 +251,7 @@ public sealed record HoverResult
     public required string Provenance { get; init; }
 }
 
-public static class WorkbenchTypes
+public static class LanguageTypes
 {
     public static readonly string[] TypeNames = new[]
     {

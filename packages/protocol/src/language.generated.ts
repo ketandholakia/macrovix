@@ -1,6 +1,6 @@
 // Generated from contracts/language.schema.json; run pnpm generate:language.
 
-export const WORKBENCH_PROTOCOL = { major: 1, minor: 0 } as const;
+export const LANGUAGE_PROTOCOL = { major: 1, minor: 0 } as const;
 
 export type DocumentKey = string;
 export function isDocumentKey(value: unknown): value is DocumentKey {
@@ -230,7 +230,7 @@ export function isHoverResult(value: unknown): value is HoverResult {
   return true;
 }
 
-export const WORKBENCH_TYPES = [
+export const LANGUAGE_TYPES = [
   "DocumentKey",
   "RelativePath",
   "BufferVersion",
@@ -252,10 +252,10 @@ export const WORKBENCH_TYPES = [
   "HoverResult",
 ] as const;
 
-export type WorkbenchType = (typeof WORKBENCH_TYPES)[number];
+export type LanguageType = (typeof LANGUAGE_TYPES)[number];
 
-export function isKnownWorkbenchType(type: string): type is WorkbenchType {
-  return (WORKBENCH_TYPES as readonly string[]).includes(type);
+export function isKnownLanguageType(type: string): type is LanguageType {
+  return (LANGUAGE_TYPES as readonly string[]).includes(type);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -285,7 +285,7 @@ function isIntegerIn(value: unknown, minimum: number, maximum: number): boolean 
   return typeof value === "number" && Number.isInteger(value) && value >= minimum && value <= maximum;
 }
 
-export function checkWorkbenchValue(type: WorkbenchType, value: unknown): boolean {
+export function checkWorkbenchValue(type: LanguageType, value: unknown): boolean {
   switch (type) {
     case "DocumentKey": return isDocumentKey(value);
     case "RelativePath": return isRelativePath(value);

@@ -2,8 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const WORKBENCH_PROTOCOL_MAJOR: u16 = 1;
-pub const WORKBENCH_PROTOCOL_MINOR: u16 = 0;
+pub const LANGUAGE_PROTOCOL_MAJOR: u16 = 1;
+pub const LANGUAGE_PROTOCOL_MINOR: u16 = 0;
 
 pub type DocumentKey = String;
 
@@ -170,7 +170,7 @@ pub struct HoverResult {
     pub provenance: String,
 }
 
-pub const WORKBENCH_TYPES: &[&str] = &[
+pub const LANGUAGE_TYPES: &[&str] = &[
     "DocumentKey",
     "RelativePath",
     "BufferVersion",
@@ -192,11 +192,11 @@ pub const WORKBENCH_TYPES: &[&str] = &[
     "HoverResult",
 ];
 
-pub fn is_known_workbench_type(type_: &str) -> bool {
-    WORKBENCH_TYPES.contains(&type_)
+pub fn is_known_language_type(type_: &str) -> bool {
+    LANGUAGE_TYPES.contains(&type_)
 }
 
-pub fn check_workbench_value(type_: &str, value: &serde_json::Value) -> Result<(), &'static str> {
+pub fn check_language_value(type_: &str, value: &serde_json::Value) -> Result<(), &'static str> {
     match type_ {
         "DocumentKey" => parse::<String>(value)
             .and_then(|parsed| shaped(&parsed, 1, 260, "", ""))
