@@ -7,6 +7,8 @@
  * save failure reports the fixed, redacted backend error.
  */
 import { invoke } from "@tauri-apps/api/core";
+import type { DocumentRead, EncodingKind, LineEndingKind } from "./bridge";
+import { decodeBytes, lineEndingOf } from "./encoding";
 
 export interface DirectoryEntry {
   relativePath: string;
@@ -78,7 +80,7 @@ export class ProductionWorkbenchAdapter {
     return result.entries;
   }
 
-  async readDocument(relativePath: string): Promise<Uint8Array> {
+  async readDocument(relativePath: string): Promise<DocumentRead> {
     const result = await invoke<{
       bytes: number[];
       revision: string;
@@ -89,7 +91,17 @@ export class ProductionWorkbenchAdapter {
       args: { projectId: this.requireProjectId(), relativePath },
     });
     this.revisions.set(relativePath.toLowerCase(), result.revision);
-    return new Uint8Array(result.bytes);
+    const bytes = new Uint8Array(result.bytes);
+    const encoding = (result.hasBom ? "utf-8-bom" : result.encoding === "utf-8" ? "utf-8" : "undetermined") as EncodingKind;
+    // Undetermined bytes round-trip byte-exact through the latin-1 view, so an
+    // unmodified save never converts a legacy file.
+    const decoded = decodeBytes(bytes, encoding);
+    return {
+      bytes,
+      revision: result.revision,
+      encoding,
+      lineEnding: lineEndingOf(decoded.text) as LineEndingKind,
+    };
   }
 
   async saveDocument(relativePath: string, bytes: Uint8Array): Promise<string> {

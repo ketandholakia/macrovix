@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+import { ZERO_REVISION } from "./workbench-api";
+import { decodeBytes, encodeText, lineEndingOf, type EncodingKind, type LineEndingKind } from "./encoding";
 
 export type Theme = "system" | "light" | "dark";
 export interface Settings {
@@ -20,28 +22,44 @@ export const saveSettings = (settings: Settings) => invoke<void>("save_settings"
 export const startMock = () => invoke<MockSession>("connect_mock");
 export const endMock = () => invoke<void>("disconnect_mock");
 
-// ─── Workbench layout state ───────────────────────────────────────────────
+// ─── Document read/write results (shared by both adapters) ────────────────
 
-export interface LayoutState {
-  sidebarWidth: number;
-  bottomPanelHeight: number;
-  openTabs: readonly { relativePath: string; documentKey: string }[];
-  activeTabKey?: string;
+export interface DocumentRead {
+  bytes: Uint8Array;
+  revision: string;
+  encoding: EncodingKind;
+  lineEnding: LineEndingKind;
 }
-
-// ─── Editor session (typed test adapter until production commands are approved) ──
 
 export interface EditorTab {
   documentKey: string;
   relativePath: string;
   content: string;
   dirty: boolean;
+  /** The encoding the bytes were decoded with; saving re-encodes with it. */
+  encoding: EncodingKind;
+  lineEnding: LineEndingKind;
 }
 
-export type ActivityView = "explorer" | "search" | "settings" | "welcome";
+export type ActivityView = "explorer" | "search" | "settings" | "welcome" | "recovery";
 
 export type OutputEntry = {
   kind: "info" | "error" | "warn";
   message: string;
   timestamp: string;
 };
+
+/** Decode + classify a document payload for the editor. */
+export function toEditorRead(bytes: Uint8Array, encoding: EncodingKind): DocumentRead {
+  const decoded = decodeBytes(bytes, encoding);
+  return {
+    bytes,
+    revision: "",
+    encoding,
+    lineEnding: lineEndingOf(decoded.text),
+  };
+}
+
+export { decodeBytes, encodeText, lineEndingOf, ZERO_REVISION };
+export type { EncodingKind, LineEndingKind };
+

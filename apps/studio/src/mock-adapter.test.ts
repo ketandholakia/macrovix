@@ -9,7 +9,7 @@ test("createProject seeds manifest, lock and starter module", async () => {
   expect(names).toContain("macrovix.json");
   expect(names).toContain("macrovix.lock.json");
   expect(names).toContain("src");
-  const manifest = new TextDecoder().decode(await adapter.readDocument("macrovix.json"));
+  const manifest = new TextDecoder().decode((await adapter.readDocument("macrovix.json")).bytes);
   expect(manifest).toContain('"Demo"');
 });
 
@@ -23,11 +23,11 @@ test("save then read round-trips content; rename and delete update the tree", as
   await adapter.createProject("Demo");
   const bytes = new TextEncoder().encode("Option Explicit\r\n");
   await adapter.saveDocument("src/main.bas", bytes);
-  expect(new TextDecoder().decode(await adapter.readDocument("src/main.bas"))).toBe("Option Explicit\r\n");
+  expect(new TextDecoder().decode((await adapter.readDocument("src/main.bas")).bytes)).toBe("Option Explicit\r\n");
 
   await adapter.rename("src/main.bas", "src/renamed.bas");
   await expect(adapter.readDocument("src/main.bas")).rejects.toThrow(/not found/i);
-  expect(new TextDecoder().decode(await adapter.readDocument("src/renamed.bas"))).toContain("Option Explicit");
+  expect(new TextDecoder().decode((await adapter.readDocument("src/renamed.bas")).bytes)).toContain("Option Explicit");
 
   await adapter.delete("src/renamed.bas");
   await expect(adapter.readDocument("src/renamed.bas")).rejects.toThrow(/not found/i);

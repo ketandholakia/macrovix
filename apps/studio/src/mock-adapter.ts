@@ -1,8 +1,10 @@
 /**
  * Typed mock adapter for the workbench. Provides in-memory implementations of the
- * project/document services until production Tauri commands receive permission
- * approval. Every method has the same signature as the eventual Tauri invoke.
+ * project/document services. Every method has the same signature as the
+ * production Tauri adapter; used for isolated frontend tests only.
  */
+import type { DocumentRead, EncodingKind, LineEndingKind } from "./bridge";
+import { lineEndingOf } from "./encoding";
 
 export interface MockFile {
   relativePath: string;
@@ -54,12 +56,17 @@ export class MockWorkbenchAdapter {
     return [...entries.values()].sort((a, b) => a.relativePath.localeCompare(b.relativePath));
   }
 
-  async readDocument(relativePath: string): Promise<Uint8Array> {
+  async readDocument(relativePath: string): Promise<DocumentRead> {
     const file = this.files.get(relativePath);
     if (!file) throw new Error("File not found.");
-    return new TextEncoder().encode(file.content);
+    const bytes = new TextEncoder().encode(file.content);
+    return {
+      bytes,
+      revision: "mvxrev-0000000000000000000000000000000000000000000000000000000000000000",
+      encoding: "utf-8",
+      lineEnding: lineEndingOf(file.content),
+    };
   }
-
   async saveDocument(relativePath: string, bytes: Uint8Array): Promise<void> {
     this.files.set(relativePath, {
       relativePath,

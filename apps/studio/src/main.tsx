@@ -2,8 +2,9 @@ import { StrictMode, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
 import {
-  bridgeLabel, endMock, loadSettings, saveSettings, startMock,
-  type ActivityView, type EditorTab, type MockSession, type OutputEntry, type Settings, type Theme,
+  bridgeLabel, decodeBytes, encodeText, endMock, loadSettings, saveSettings, startMock,
+  type ActivityView, type EditorTab, type EncodingKind, type MockSession, type OutputEntry,
+  type Settings, type Theme,
 } from "./bridge";
 import { commandsForMenu, getCommand, searchCommands, type WorkbenchActions } from "./commands";
 import { MockWorkbenchAdapter } from "./mock-adapter";
@@ -150,11 +151,18 @@ function Workbench() {
           const restored: EditorTab[] = [];
           for (const tab of session.openTabs) {
             try {
-              const bytes = await adapter.readDocument(tab.relativePath);
-              const content = new TextDecoder().decode(bytes);
+              const read = await adapter.readDocument(tab.relativePath);
+              const decoded = decodeBytes(read.bytes, read.encoding);
               const key = tab.relativePath.toLowerCase();
-              modelRegistry.getOrCreate(key, tab.relativePath, content);
-              restored.push({ documentKey: key, relativePath: tab.relativePath, content, dirty: false });
+              modelRegistry.getOrCreate(key, tab.relativePath, decoded.text, read.lineEnding);
+              restored.push({
+                documentKey: key,
+                relativePath: tab.relativePath,
+                content: decoded.text,
+                dirty: false,
+                encoding: read.encoding,
+                lineEnding: read.lineEnding,
+              });
             } catch {
               // The file no longer exists; the session entry is skipped.
             }
@@ -263,9 +271,9 @@ function Workbench() {
           if (visited >= MAX_FILES) break;
           visited += 1;
           if (!/\.(bas|cls|frm|md|json|txt)$/i.test(entry.relativePath)) continue;
-          const bytes = await adapter.readDocument(entry.relativePath);
-          if (bytes.length > MAX_BYTES) continue;
-          const text = new TextDecoder().decode(bytes);
+          const read = await adapter.readDocument(entry.relativePath);
+          if (read.bytes.length > MAX_BYTES) continue;
+          const text = new TextDecoder().decode(read.bytes);
           const lines = text.split(/\r\n|\n|\r/);
           for (let index = 0; index < lines.length; index += 1) {
             const line = lines[index];
@@ -340,8 +348,9 @@ function Workbench() {
     window.setTimeout(() => newFileInputRef.current?.focus(), 50);
   }
 
-  const registryActions = useMemo(
-    () => ({
+  const activeTab = tabs.find((entry) => entry.documentKey === activeTabKey);
+
+  const registryActions = useMemo(    () => ({
       hasProject: () => Boolean(projectName),
       hasActiveDocument: () => Boolean(activeTabKey),
       hasDirtyDocuments: () => tabs.some((tab) => tab.dirty),
@@ -371,18 +380,32 @@ function Workbench() {
     [projectName, activeTabKey, tabs],
   );
 
-  async function openFile(relativePath: string) {
+  async function openFile(relativePath: string, forceEncoding?: EncodingKind) {
     try {
-      const bytes = await adapter.readDocument(relativePath);
-      const content = new TextDecoder().decode(bytes);
+      const read = await adapter.readDocument(relativePath);
+      const encoding: EncodingKind = forceEncoding ?? read.encoding;
+      const decoded = decodeBytes(read.bytes, encoding);
       const key = relativePath.toLowerCase();
-      modelRegistry.getOrCreate(key, relativePath, content);
+      modelRegistry.getOrCreate(key, relativePath, decoded.text, read.lineEnding);
       setTabs((prev) =>
         prev.some((tab) => tab.documentKey === key)
           ? prev
-          : [...prev, { documentKey: key, relativePath, content, dirty: false }],
+          : [...prev, {
+              documentKey: key,
+              relativePath,
+              content: decoded.text,
+              dirty: false,
+              encoding,
+              lineEnding: read.lineEnding,
+            }],
       );
       setActiveTabKey(key);
+      if (decoded.replacementCount > 0) {
+        addOutputEntry(
+          "warn",
+          `${relativePath}: ${decoded.replacementCount} byte(s) could not be decoded with ${encoding}; the text view is approximate.`,
+        );
+      }
     } catch {
       setError(`The file "${relativePath}" could not be opened.`);
     }
@@ -483,15 +506,37 @@ function Workbench() {
       addOutputEntry("warn", "save skipped: no model for the active tab");
       return;
     }
+    const tab = tabs.find((entry) => entry.documentKey === activeTabKey);
+    if (!tab) {
+      addOutputEntry("warn", "save skipped: tab state missing");
+      return;
+    }
     setBusy(true);
     try {
       const content = docModel.model.getValue();
-      await adapter.saveDocument(docModel.relativePath, new TextEncoder().encode(content));
+      // Encoding-aware save: re-encode with the document's own encoding. An
+      // unrepresentable character refuses the save instead of being replaced.
+      const encoded = encodeText(content, tab.encoding);
+      if (encoded.unrepresentable.length > 0) {
+        setError(
+          `Save refused: ${encoded.unrepresentable.map((character) => `U+${character.codePointAt(0)!.toString(16)}`).join(", ")} cannot be represented in ${tab.encoding}. Keep the file in UTF-8 or remove the characters.`,
+        );
+        addOutputEntry("error", `Save refused (unrepresentable characters for ${tab.encoding}).`);
+        return;
+      }
+      if (tab.lineEnding === "mixed") {
+        setError(
+          "Save refused: this file has mixed line endings. Open it as UTF-8 and normalize the endings explicitly to preserve the original bytes.",
+        );
+        addOutputEntry("error", "Save refused (mixed line endings are preserved read-only).");
+        return;
+      }
+      await adapter.saveDocument(docModel.relativePath, encoded.bytes);
       modelRegistry.markSaved(activeTabKey, content);
       setTabs((prev) =>
-        prev.map((tab) => (tab.documentKey === activeTabKey ? { ...tab, dirty: false, content } : tab)),
+        prev.map((entry) => (entry.documentKey === activeTabKey ? { ...entry, dirty: false, content } : entry)),
       );
-      addOutputEntry("info", `Saved ${docModel.relativePath}.`);
+      addOutputEntry("info", `Saved ${docModel.relativePath} (${tab.encoding}).`);
     } catch (error) {
       setError(String(error));
       addOutputEntry("error", `Save failed: ${String(error).slice(0, 160)}`);
@@ -835,9 +880,37 @@ function Workbench() {
       </div>
       <footer role="status">
         {busy ? "Working…" : bridgeLabel(session)} · Native unavailable
-        {activeTabKey && (
+        {activeTab && (
           <span>
-            {" "}· {activeTabKey}{modelRegistry.isDirty(activeTabKey) ? " ●" : ""}
+            {" "}· {activeTab.relativePath}
+            {modelRegistry.isDirty(activeTabKey!) ? " ●" : ""}
+            {" · "}
+            <select
+              aria-label="Document encoding"
+              value={activeTab.encoding}
+              onChange={(event) => {
+                const next = event.currentTarget.value as EncodingKind;
+                if (next === activeTab.encoding) return;
+                const confirmed = window.confirm(
+                  `Changing the encoding to ${next} changes the bytes written on save. Existing ${activeTab.encoding} bytes are not converted until you save. Continue?`,
+                );
+                if (!confirmed) return;
+                setTabs((prev) =>
+                  prev.map((entry) =>
+                    entry.documentKey === activeTabKey ? { ...entry, encoding: next } : entry,
+                  ),
+                );
+                addOutputEntry("warn", `${activeTab.relativePath}: save encoding set to ${next}.`);
+              }}
+            >
+              <option value="utf-8">UTF-8</option>
+              <option value="utf-8-bom">UTF-8 BOM</option>
+              <option value="windows-1252">Windows-1252</option>
+              <option value="undetermined">Undetermined (byte-exact)</option>
+            </select>
+            {" · "}
+            {activeTab.lineEnding}
+            {activeTab.encoding === "utf-8-bom" ? " · BOM" : ""}
           </span>
         )}
       </footer>

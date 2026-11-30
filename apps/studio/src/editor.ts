@@ -24,8 +24,16 @@ export interface DocumentModel {
 export class ModelRegistry {
   private models = new Map<string, DocumentModel>();
 
-  /** Retrieve or create a model for the given document key (case-insensitive). */
-  getOrCreate(documentKey: string, relativePath: string, content: string): DocumentModel {
+  /** Retrieve or create a model for the given document key (case-insensitive).
+   * The model's EOL is set from the detected line ending so getValue() preserves
+   * CRLF/LF; mixed endings are normalized to LF at model level and the save
+   * path refuses to write them (mixed is preserved read-only). */
+  getOrCreate(
+    documentKey: string,
+    relativePath: string,
+    content: string,
+    lineEnding: "lf" | "crlf" | "mixed" | "undetermined" = "lf",
+  ): DocumentModel {
     const key = documentKey.toLowerCase();
     const existing = this.models.get(key);
     if (existing) return existing;
@@ -34,6 +42,9 @@ export class ModelRegistry {
       languageForPath(relativePath),
       monaco.Uri.parse(`inmemory://workbench/${relativePath}`),
     );
+    if (lineEnding === "crlf") {
+      model.setEOL(monaco.editor.EndOfLineSequence.CRLF);
+    }
     const entry: DocumentModel = { model, documentKey: key, relativePath, savedContent: content };
     this.models.set(key, entry);
     return entry;
