@@ -1,6 +1,6 @@
 # MacroVix — Backlog
 
-Status: Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)); Phase 2 PLANNING. Native capabilities require qualification.
+Status: Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)); Phase 2 IN PROGRESS. Native capabilities require qualification.
 
 | ID | Phase | Task | Status |
 |---|---|---|---|
@@ -10,11 +10,11 @@ Status: Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)); Phase 2 PLANNING. Native c
 | MVX-0004 | 1 | mock bridge | Implemented with deterministic scenarios including `mock.fault.badResult` and `mock.fault.dispatchThrow`; Playwright coverage of the mock-connected UI passes. |
 | MVX-0005 | 1 | authenticated IPC | Implemented; ten cross-process tests pass including handshake-replay and second-client-busy negatives. |
 | MVX-0006 | 1 | settings and trust | Trust enforced at the Rust boundary before dispatch; scoped grants persist; diagnostics persisted and rotated. |
-| MVX-0007 | 2 | Workbench | Planned (Phase 1 foundation shell verified against the real window). |
-| MVX-0008 | 2 | project files | Planned |
-| MVX-0009 | 2 | Monaco | Planned |
-| MVX-0010 | 2 | API browser | Planned |
-| MVX-0011 | 2 | native macro and C# run | Planned |
+| MVX-0007 | 2 | Workbench | In progress: shell, explorer, tabs, search, session/layout persistence, real-window acceptance (21 checks) pass. Remaining: editor groups/splits, command palette, menus/context menus, focus management audit. |
+| MVX-0008 | 2 | project files | In progress: registration/history/persistence/recovery quotas, typed two-gated commands activated, handle-based filesystem security with transaction recovery. Remaining: encoding-aware save UI, external-conflict resolution UI, FRM/FRX import/export workflows. |
+| MVX-0009 | 2 | Monaco | In progress: local worker bundle, model registry, VBA language, real-window evidence captured. Remaining: CSP `style-src` hash allowance decision (Monaco injects four inline-style blocks; see [permission diff](PHASE_02_PERMISSION_DIFF.md)), editor groups. |
+| MVX-0010 | 2 | API browser | Planned (later-phase scope per plan) |
+| MVX-0011 | 2 | native macro and C# run | Planned (execution requires qualification beyond Phase 2) |
 | MVX-0012 | 3 | VBA parser/LSP | Planned |
 | MVX-0013 | 3 | metadata | Planned |
 | MVX-0014 | 3 | inspector | Planned |

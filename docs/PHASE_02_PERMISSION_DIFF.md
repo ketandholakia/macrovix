@@ -1,10 +1,12 @@
-# Phase 2 — Tauri capability permission diff (PROPOSED, awaiting operator approval)
+# Phase 2 — Tauri capability permission diff (APPROVED AND ACTIVATED 2026-11-30)
 
-**Status: NOT ACTIVATED.** The production grants below are prepared for review only.
-The live capability file (`apps/studio/src-tauri/capabilities/main.json`) still
-grants exactly the four operator-approved Phase 1 commands, and the static test
-`workbench_mutation_commands_are_not_granted_yet` enforces that state until this
-diff is approved and applied.
+**Status: ACTIVATED.** The operator approved the matching diff below; the live
+capability file (`apps/studio/src-tauri/capabilities/main.json`) grants exactly
+the four Phase 1 commands plus the fourteen reviewed workbench commands. The
+regression tests `capability_grants_exactly_the_approved_allowlist` and
+`every_workbench_command_is_individually_granted` pin the final allowlist
+(replacing the pre-activation `workbench_mutation_commands_are_not_granted_yet`
+gate without losing its guarantee).
 
 ## 1. Literal configuration diff
 
