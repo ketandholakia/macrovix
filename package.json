@@ -8,7 +8,8 @@
     "generate:protocol": "node tools/codegen/protocol.mjs",
     "generate:bridge": "node tools/codegen/bridge.mjs",
     "generate:workbench": "node tools/codegen/workbench.mjs",
-    "lint": "node tools/codegen/protocol.mjs --check && node tools/codegen/bridge.mjs --check && node tools/codegen/workbench.mjs --check",
+    "generate:language": "node tools/codegen/language.mjs",
+    "lint": "node tools/codegen/protocol.mjs --check && node tools/codegen/bridge.mjs --check && node tools/codegen/workbench.mjs --check && node tools/codegen/language.mjs --check",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test"
   }

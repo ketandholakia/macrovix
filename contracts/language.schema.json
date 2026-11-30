@@ -1,0 +1,200 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://macrovix.local/contracts/language.schema.json",
+  "title": "MacroVix language-service contracts",
+  "description": "Typed request/result contracts for the Phase 3 VBA language service. Positions are 1-based lines with 0-based UTF-16 code-unit columns (the Monaco editor convention); the service receives already-decoded text from the authoritative workbench document model and never reads the filesystem for buffer analysis. Untrusted VBA source is analysis input, never executable code.",
+  "x-protocol": { "major": 1, "minor": 0 },
+  "$defs": {
+    "DocumentKey": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 260,
+      "description": "Case-folded canonical key for a document identity (the Phase 2 convention)."
+    },
+    "RelativePath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 260,
+      "description": "Workspace-relative path using forward slashes."
+    },
+    "BufferVersion": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295,
+      "description": "Monotonically increasing per-document editor-buffer version. Analysis results carry the version they were produced for; results for superseded versions are rejected by the frontend."
+    },
+    "RequestId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Caller-supplied request correlation identifier."
+    },
+    "Line": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000000,
+      "description": "1-based source line."
+    },
+    "Column": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000,
+      "description": "0-based column in UTF-16 code units (the Monaco editor convention)."
+    },
+    "SourceSpan": {
+      "type": "object",
+      "properties": {
+        "startLine": { "$ref": "#/$defs/Line" },
+        "startColumn": { "$ref": "#/$defs/Column" },
+        "endLine": { "$ref": "#/$defs/Line" },
+        "endColumn": { "$ref": "#/$defs/Column" }
+      },
+      "required": ["startLine", "startColumn", "endLine", "endColumn"],
+      "additionalProperties": false
+    },
+    "DiagnosticSeverity": {
+      "type": "string",
+      "enum": ["error", "warning", "information", "hint"],
+      "description": "Monaco MarkerSeverity-aligned severities."
+    },
+    "Diagnostic": {
+      "type": "object",
+      "properties": {
+        "severity": { "$ref": "#/$defs/DiagnosticSeverity" },
+        "code": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "span": { "$ref": "#/$defs/SourceSpan" }
+      },
+      "required": ["severity", "code", "message", "span"],
+      "additionalProperties": false
+    },
+    "SymbolKind": {
+      "type": "string",
+      "enum": [
+        "module", "class", "procedure", "function", "property-get", "property-let",
+        "property-set", "variable", "constant", "type", "enum", "enum-member", "parameter"
+      ]
+    },
+    "Symbol": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "kind": { "$ref": "#/$defs/SymbolKind" },
+        "span": { "$ref": "#/$defs/SourceSpan" },
+        "container": { "type": "string", "minLength": 1, "maxLength": 255 }
+      },
+      "required": ["name", "kind", "span"],
+      "additionalProperties": false
+    },
+    "CompletionItem": {
+      "type": "object",
+      "properties": {
+        "label": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "kind": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "detail": { "type": "string", "minLength": 0, "maxLength": 512 },
+        "insertText": { "type": "string", "minLength": 1, "maxLength": 255 }
+      },
+      "required": ["label", "kind", "insertText"],
+      "additionalProperties": false
+    },
+    "Provenance": {
+      "type": "string",
+      "enum": ["static-analysis", "inferred", "recorded-evidence", "unresolved"],
+      "description": "Where a completion/hover/symbol fact came from: parsed source, inferred, recorded type-library evidence, or unresolved. Recorded evidence is never presented as live runtime state."
+    },
+    "AnalyzeRequest": {
+      "type": "object",
+      "properties": {
+        "requestId": { "$ref": "#/$defs/RequestId" },
+        "documentKey": { "$ref": "#/$defs/DocumentKey" },
+        "bufferVersion": { "$ref": "#/$defs/BufferVersion" },
+        "text": { "type": "string", "minLength": 0, "maxLength": 2097152 }
+      },
+      "required": ["requestId", "documentKey", "bufferVersion", "text"],
+      "additionalProperties": false
+    },
+    "AnalyzeResult": {
+      "type": "object",
+      "properties": {
+        "requestId": { "$ref": "#/$defs/RequestId" },
+        "documentKey": { "$ref": "#/$defs/DocumentKey" },
+        "bufferVersion": { "$ref": "#/$defs/BufferVersion" },
+        "diagnostics": { "type": "array", "items": { "$ref": "#/$defs/Diagnostic" } },
+        "symbols": { "type": "array", "items": { "$ref": "#/$defs/Symbol" } },
+        "truncated": { "type": "boolean" }
+      },
+      "required": ["requestId", "documentKey", "bufferVersion", "diagnostics", "symbols", "truncated"],
+      "additionalProperties": false
+    },
+    "CompletionRequest": {
+      "type": "object",
+      "properties": {
+        "requestId": { "$ref": "#/$defs/RequestId" },
+        "documentKey": { "$ref": "#/$defs/DocumentKey" },
+        "bufferVersion": { "$ref": "#/$defs/BufferVersion" },
+        "text": { "type": "string", "minLength": 0, "maxLength": 2097152 },
+        "line": { "$ref": "#/$defs/Line" },
+        "column": { "$ref": "#/$defs/Column" }
+      },
+      "required": ["requestId", "documentKey", "bufferVersion", "text", "line", "column"],
+      "additionalProperties": false
+    },
+    "CompletionResult": {
+      "type": "object",
+      "properties": {
+        "requestId": { "$ref": "#/$defs/RequestId" },
+        "bufferVersion": { "$ref": "#/$defs/BufferVersion" },
+        "items": { "type": "array", "items": { "$ref": "#/$defs/CompletionItem" } },
+        "provenance": { "$ref": "#/$defs/Provenance" },
+        "truncated": { "type": "boolean" }
+      },
+      "required": ["requestId", "bufferVersion", "items", "provenance", "truncated"],
+      "additionalProperties": false
+    },
+    "HoverRequest": {
+      "type": "object",
+      "properties": {
+        "requestId": { "$ref": "#/$defs/RequestId" },
+        "documentKey": { "$ref": "#/$defs/DocumentKey" },
+        "bufferVersion": { "$ref": "#/$defs/BufferVersion" },
+        "text": { "type": "string", "minLength": 0, "maxLength": 2097152 },
+        "line": { "$ref": "#/$defs/Line" },
+        "column": { "$ref": "#/$defs/Column" }
+      },
+      "required": ["requestId", "documentKey", "bufferVersion", "text", "line", "column"],
+      "additionalProperties": false
+    },
+    "HoverResult": {
+      "type": "object",
+      "properties": {
+        "requestId": { "$ref": "#/$defs/RequestId" },
+        "bufferVersion": { "$ref": "#/$defs/BufferVersion" },
+        "contents": { "type": "string", "minLength": 0, "maxLength": 2048 },
+        "provenance": { "$ref": "#/$defs/Provenance" }
+      },
+      "required": ["requestId", "bufferVersion", "contents", "provenance"],
+      "additionalProperties": false
+    }
+  },
+  "x-types": [
+    "DocumentKey",
+    "RelativePath",
+    "BufferVersion",
+    "RequestId",
+    "Line",
+    "Column",
+    "SourceSpan",
+    "DiagnosticSeverity",
+    "Diagnostic",
+    "SymbolKind",
+    "Symbol",
+    "CompletionItem",
+    "Provenance",
+    "AnalyzeRequest",
+    "AnalyzeResult",
+    "CompletionRequest",
+    "CompletionResult",
+    "HoverRequest",
+    "HoverResult"
+  ]
+}

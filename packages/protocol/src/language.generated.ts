@@ -1,0 +1,311 @@
+// Generated from contracts/language.schema.json; run pnpm generate:language.
+
+export const WORKBENCH_PROTOCOL = { major: 1, minor: 0 } as const;
+
+export type DocumentKey = string;
+export function isDocumentKey(value: unknown): value is DocumentKey {
+  if (typeof value !== "string") return false;
+  // JSON Schema string lengths count code points, not UTF-16 units.
+  const length = [...value].length;
+  return length >= 1 && length <= 260;
+}
+
+export type RelativePath = string;
+export function isRelativePath(value: unknown): value is RelativePath {
+  if (typeof value !== "string") return false;
+  // JSON Schema string lengths count code points, not UTF-16 units.
+  const length = [...value].length;
+  return length >= 1 && length <= 260;
+}
+
+export type BufferVersion = number;
+export function isBufferVersion(value: unknown): value is BufferVersion {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 4294967295;
+}
+
+export type RequestId = string;
+export function isRequestId(value: unknown): value is RequestId {
+  if (typeof value !== "string") return false;
+  // JSON Schema string lengths count code points, not UTF-16 units.
+  const length = [...value].length;
+  return length >= 1 && length <= 64;
+}
+
+export type Line = number;
+export function isLine(value: unknown): value is Line {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 1000000;
+}
+
+export type Column = number;
+export function isColumn(value: unknown): value is Column {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 100000;
+}
+
+export interface SourceSpan {
+  readonly startLine: Line;
+  readonly startColumn: Column;
+  readonly endLine: Line;
+  readonly endColumn: Column;
+}
+export function isSourceSpan(value: unknown): value is SourceSpan {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["startLine","startColumn","endLine","endColumn"].includes(key))) return false;
+  if (!(isLine(value.startLine))) return false;
+  if (!(isColumn(value.startColumn))) return false;
+  if (!(isLine(value.endLine))) return false;
+  if (!(isColumn(value.endColumn))) return false;
+  return true;
+}
+
+export type DiagnosticSeverity = "error" | "warning" | "information" | "hint";
+export function isDiagnosticSeverity(value: unknown): value is DiagnosticSeverity {
+  return value === "error" || value === "warning" || value === "information" || value === "hint";
+}
+
+export interface Diagnostic {
+  readonly severity: DiagnosticSeverity;
+  readonly code: string;
+  readonly message: string;
+  readonly span: SourceSpan;
+}
+export function isDiagnostic(value: unknown): value is Diagnostic {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["severity","code","message","span"].includes(key))) return false;
+  if (!(isDiagnosticSeverity(value.severity))) return false;
+  if (!(isStringLength(value.code, 1, 32))) return false;
+  if (!(isStringLength(value.message, 1, 512))) return false;
+  if (!(isSourceSpan(value.span))) return false;
+  return true;
+}
+
+export type SymbolKind = "module" | "class" | "procedure" | "function" | "property-get" | "property-let" | "property-set" | "variable" | "constant" | "type" | "enum" | "enum-member" | "parameter";
+export function isSymbolKind(value: unknown): value is SymbolKind {
+  return value === "module" || value === "class" || value === "procedure" || value === "function" || value === "property-get" || value === "property-let" || value === "property-set" || value === "variable" || value === "constant" || value === "type" || value === "enum" || value === "enum-member" || value === "parameter";
+}
+
+export interface Symbol {
+  readonly name: string;
+  readonly kind: SymbolKind;
+  readonly span: SourceSpan;
+  readonly container?: string;
+}
+export function isSymbol(value: unknown): value is Symbol {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["name","kind","span","container"].includes(key))) return false;
+  if (!(isStringLength(value.name, 1, 255))) return false;
+  if (!(isSymbolKind(value.kind))) return false;
+  if (!(isSourceSpan(value.span))) return false;
+  if (value.container !== undefined && !(isStringLength(value.container, 1, 255))) return false;
+  return true;
+}
+
+export interface CompletionItem {
+  readonly label: string;
+  readonly kind: string;
+  readonly detail?: string;
+  readonly insertText: string;
+}
+export function isCompletionItem(value: unknown): value is CompletionItem {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["label","kind","detail","insertText"].includes(key))) return false;
+  if (!(isStringLength(value.label, 1, 255))) return false;
+  if (!(isStringLength(value.kind, 1, 32))) return false;
+  if (value.detail !== undefined && !(isStringLength(value.detail, 0, 512))) return false;
+  if (!(isStringLength(value.insertText, 1, 255))) return false;
+  return true;
+}
+
+export type Provenance = "static-analysis" | "inferred" | "recorded-evidence" | "unresolved";
+export function isProvenance(value: unknown): value is Provenance {
+  return value === "static-analysis" || value === "inferred" || value === "recorded-evidence" || value === "unresolved";
+}
+
+export interface AnalyzeRequest {
+  readonly requestId: RequestId;
+  readonly documentKey: DocumentKey;
+  readonly bufferVersion: BufferVersion;
+  readonly text: string;
+}
+export function isAnalyzeRequest(value: unknown): value is AnalyzeRequest {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["requestId","documentKey","bufferVersion","text"].includes(key))) return false;
+  if (!(isRequestId(value.requestId))) return false;
+  if (!(isDocumentKey(value.documentKey))) return false;
+  if (!(isBufferVersion(value.bufferVersion))) return false;
+  if (!(isStringLength(value.text, 0, 2097152))) return false;
+  return true;
+}
+
+export interface AnalyzeResult {
+  readonly requestId: RequestId;
+  readonly documentKey: DocumentKey;
+  readonly bufferVersion: BufferVersion;
+  readonly diagnostics: readonly Diagnostic[];
+  readonly symbols: readonly Symbol[];
+  readonly truncated: boolean;
+}
+export function isAnalyzeResult(value: unknown): value is AnalyzeResult {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["requestId","documentKey","bufferVersion","diagnostics","symbols","truncated"].includes(key))) return false;
+  if (!(isRequestId(value.requestId))) return false;
+  if (!(isDocumentKey(value.documentKey))) return false;
+  if (!(isBufferVersion(value.bufferVersion))) return false;
+  if (!(Array.isArray(value.diagnostics) && value.diagnostics.every(isDiagnostic))) return false;
+  if (!(Array.isArray(value.symbols) && value.symbols.every(isSymbol))) return false;
+  if (!(typeof value.truncated === "boolean")) return false;
+  return true;
+}
+
+export interface CompletionRequest {
+  readonly requestId: RequestId;
+  readonly documentKey: DocumentKey;
+  readonly bufferVersion: BufferVersion;
+  readonly text: string;
+  readonly line: Line;
+  readonly column: Column;
+}
+export function isCompletionRequest(value: unknown): value is CompletionRequest {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["requestId","documentKey","bufferVersion","text","line","column"].includes(key))) return false;
+  if (!(isRequestId(value.requestId))) return false;
+  if (!(isDocumentKey(value.documentKey))) return false;
+  if (!(isBufferVersion(value.bufferVersion))) return false;
+  if (!(isStringLength(value.text, 0, 2097152))) return false;
+  if (!(isLine(value.line))) return false;
+  if (!(isColumn(value.column))) return false;
+  return true;
+}
+
+export interface CompletionResult {
+  readonly requestId: RequestId;
+  readonly bufferVersion: BufferVersion;
+  readonly items: readonly CompletionItem[];
+  readonly provenance: Provenance;
+  readonly truncated: boolean;
+}
+export function isCompletionResult(value: unknown): value is CompletionResult {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["requestId","bufferVersion","items","provenance","truncated"].includes(key))) return false;
+  if (!(isRequestId(value.requestId))) return false;
+  if (!(isBufferVersion(value.bufferVersion))) return false;
+  if (!(Array.isArray(value.items) && value.items.every(isCompletionItem))) return false;
+  if (!(isProvenance(value.provenance))) return false;
+  if (!(typeof value.truncated === "boolean")) return false;
+  return true;
+}
+
+export interface HoverRequest {
+  readonly requestId: RequestId;
+  readonly documentKey: DocumentKey;
+  readonly bufferVersion: BufferVersion;
+  readonly text: string;
+  readonly line: Line;
+  readonly column: Column;
+}
+export function isHoverRequest(value: unknown): value is HoverRequest {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["requestId","documentKey","bufferVersion","text","line","column"].includes(key))) return false;
+  if (!(isRequestId(value.requestId))) return false;
+  if (!(isDocumentKey(value.documentKey))) return false;
+  if (!(isBufferVersion(value.bufferVersion))) return false;
+  if (!(isStringLength(value.text, 0, 2097152))) return false;
+  if (!(isLine(value.line))) return false;
+  if (!(isColumn(value.column))) return false;
+  return true;
+}
+
+export interface HoverResult {
+  readonly requestId: RequestId;
+  readonly bufferVersion: BufferVersion;
+  readonly contents: string;
+  readonly provenance: Provenance;
+}
+export function isHoverResult(value: unknown): value is HoverResult {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["requestId","bufferVersion","contents","provenance"].includes(key))) return false;
+  if (!(isRequestId(value.requestId))) return false;
+  if (!(isBufferVersion(value.bufferVersion))) return false;
+  if (!(isStringLength(value.contents, 0, 2048))) return false;
+  if (!(isProvenance(value.provenance))) return false;
+  return true;
+}
+
+export const WORKBENCH_TYPES = [
+  "DocumentKey",
+  "RelativePath",
+  "BufferVersion",
+  "RequestId",
+  "Line",
+  "Column",
+  "SourceSpan",
+  "DiagnosticSeverity",
+  "Diagnostic",
+  "SymbolKind",
+  "Symbol",
+  "CompletionItem",
+  "Provenance",
+  "AnalyzeRequest",
+  "AnalyzeResult",
+  "CompletionRequest",
+  "CompletionResult",
+  "HoverRequest",
+  "HoverResult",
+] as const;
+
+export type WorkbenchType = (typeof WORKBENCH_TYPES)[number];
+
+export function isKnownWorkbenchType(type: string): type is WorkbenchType {
+  return (WORKBENCH_TYPES as readonly string[]).includes(type);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isStringLength(value: unknown, minimum: number, maximum: number): value is string {
+  if (typeof value !== "string") return false;
+  // JSON Schema string lengths count code points, not UTF-16 units.
+  const length = [...value].length;
+  return length >= minimum && length <= maximum;
+}
+
+function isShapedString(
+  value: unknown,
+  minimum: number,
+  maximum: number,
+  prefix: string,
+  tailCharset: string,
+): boolean {
+  if (!isStringLength(value, minimum, maximum)) return false;
+  if (!value.startsWith(prefix)) return false;
+  return [...value.slice(prefix.length)].every((character) => tailCharset.includes(character));
+}
+
+function isIntegerIn(value: unknown, minimum: number, maximum: number): boolean {
+  return typeof value === "number" && Number.isInteger(value) && value >= minimum && value <= maximum;
+}
+
+export function checkWorkbenchValue(type: WorkbenchType, value: unknown): boolean {
+  switch (type) {
+    case "DocumentKey": return isDocumentKey(value);
+    case "RelativePath": return isRelativePath(value);
+    case "BufferVersion": return isBufferVersion(value);
+    case "RequestId": return isRequestId(value);
+    case "Line": return isLine(value);
+    case "Column": return isColumn(value);
+    case "SourceSpan": return isSourceSpan(value);
+    case "DiagnosticSeverity": return isDiagnosticSeverity(value);
+    case "Diagnostic": return isDiagnostic(value);
+    case "SymbolKind": return isSymbolKind(value);
+    case "Symbol": return isSymbol(value);
+    case "CompletionItem": return isCompletionItem(value);
+    case "Provenance": return isProvenance(value);
+    case "AnalyzeRequest": return isAnalyzeRequest(value);
+    case "AnalyzeResult": return isAnalyzeResult(value);
+    case "CompletionRequest": return isCompletionRequest(value);
+    case "CompletionResult": return isCompletionResult(value);
+    case "HoverRequest": return isHoverRequest(value);
+    case "HoverResult": return isHoverResult(value);
+    default: return false;
+  }
+}
