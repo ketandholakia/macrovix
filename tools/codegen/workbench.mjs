@@ -458,9 +458,17 @@ fn bounded_u32(value: u32, minimum: u32, maximum: u32) -> Result<(), &'static st
           }
         }
       } else if (prop.type === "array" && prop.items.$ref && needsBounds(refName(prop.items.$ref))) {
-        out.push(`    for item in &value.${field} {`);
-        out.push(`        bounds_${snakeType(refName(prop.items.$ref))}(item)?;`);
-        out.push("    }");
+        if (!required(defs[name], key)) {
+          out.push(`    if let Some(items) = &value.${field} {`);
+          out.push(`        for item in items {`);
+          out.push(`            bounds_${snakeType(refName(prop.items.$ref))}(item)?;`);
+          out.push("        }");
+          out.push("    }");
+        } else {
+          out.push(`    for item in &value.${field} {`);
+          out.push(`        bounds_${snakeType(refName(prop.items.$ref))}(item)?;`);
+          out.push("    }");
+        }
       }
     }
     out.push("    Ok(())\n}");

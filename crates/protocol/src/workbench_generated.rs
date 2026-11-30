@@ -468,8 +468,10 @@ fn bounds_layout_state(value: &LayoutState) -> Result<(), &'static str> {
     if let Some(item) = &value.active_tab_key {
         bounded(item, 1, 260)?;
     }
-    for item in &value.editor_positions {
-        bounds_editor_position(item)?;
+    if let Some(items) = &value.editor_positions {
+        for item in items {
+            bounds_editor_position(item)?;
+        }
     }
     Ok(())
 }
