@@ -2027,6 +2027,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "macrovix-vba-language"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "macrovix-workbench"
 version = "0.1.0"
 dependencies = [
