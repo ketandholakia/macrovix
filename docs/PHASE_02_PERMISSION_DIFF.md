@@ -97,32 +97,30 @@ The frontend can only call commands the capability file grants, and even a
 granted mutation is refused unless the Rust-side gate (trust + grant) passes.
 Both gates fail closed; neither alone enables a filesystem write.
 
-## 6. PENDING operator decision — CSP `style-src` allowance for Monaco
+## 6. BLOCKED operator decision — CSP `style-src` allowance for Monaco (reported 2026-11-30)
 
-Real-window verification (section 8 evidence) captured Monaco 0.58.0 injecting
-four inline-style blocks, which the current CSP (`default-src 'self'`, no
-`unsafe-inline`) blocks:
+The operator approved a four-hash `style-src` allowance subject to
+verification. Independent verification in the real production window
+(`apps/studio/e2e/probe-csp.mjs`: MutationObserver capture of every injected
+style element plus full console capture) showed the violation set is **not
+deterministic**:
 
-```
-sha256-1njxzdDs7AMcT/2CZuda5wck2AekNM0e8Fdhyugs+fs=
-sha256-YUkg6HxSpJ+QbxmPWihGnTSpnVZrlZ4hHiF4a917zb4=
-sha256-09uXW+0VzePVCer5PoYChriIfYeI2uu+oN6cW3rtwSU=
-sha256-rItPwDa7UW4lp9r8HtpJJ5j/SKhS+I1OImMaJ1tB4mI=
-```
+- Broad interaction (typing, find, context menus, tab hover) produced
+  **11 distinct violation hashes across 57 messages** — the originally
+  proposed four hashes were only the first few samples.
+- The violations are inline `style` **attributes** whose content is
+  layout-dependent (Monaco's measurement/position styles vary per render),
+  plus three stable style elements.
 
-**No change has been applied.** Editing and saving work; the violations degrade
-Monaco's inline styling (decorations/measurement) and would be flagged by CSP
-auditing. The proposed minimal, hash-pinned allowance — strictly narrower than
-`unsafe-inline` — would be:
+Hash-pinning cannot cover layout-dependent attribute content; the only
+covering mechanisms would be `unsafe-inline` (forbidden) or an effectively
+unbounded dynamic-style grant (excluded by the approval conditions).
 
-```diff
--  "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
-+  "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; style-src 'self' 'sha256-1njxzdDs7AMcT/2CZuda5wck2AekNM0e8Fdhyugs+fs=' 'sha256-YUkg6HxSpJ+QbxmPWihGnTSpnVZrlZ4hHiF4a917zb4=' 'sha256-09uXW+0VzePVCer5PoYChriIfYeI2uu+oN6cW3rtwSU=' 'sha256-rItPwDa7UW4lp9r8HtpJJ5j/SKhS+I1OImMaJ1tB4mI='"
-```
-
-If verification shows Monaco also mutates inline `style` **attributes**
-(needing `unsafe-hashes` + the same hashes), that will be reported before any
-change. The hashes are pinned per Monaco 0.58.0 build and must be re-pinned on
-dependency upgrades (add to the upgrade checklist). This is presented
-separately per the standing CSP approval gate; editing functionality does not
-depend on it being applied.
+**Per the operator's stop condition, the CSP change was NOT applied and the
+CSP remains unchanged** (`default-src 'self'; connect-src ipc:
+http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-ancestors
+'none'`). Monaco editing, saving and highlighting work; the blocked inline
+styles degrade some inline styling (decorations, context-view motion styles,
+codicon font declarations) and continue to log CSP violations. A future
+resolution would require an upstream Monaco CSP story or a scoped alternative
+that does not involve `unsafe-inline`/`unsafe-eval` or remote origins.
