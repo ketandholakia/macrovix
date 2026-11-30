@@ -1,12 +1,10 @@
-# Current task - Phase 2 (final implementation round; clean-checkout verification pending)
+# Current task - Phase 3 planning (Phase 2 CLOSED)
 
-**Phase 0 COMPLETE. Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)). Phase 2 IN PROGRESS — final functional round complete except the listed remainders.**
+**Phase 0 COMPLETE. Phase 1 COMPLETE. Phase 2 COMPLETE ([ADR-036](adr/ADR-036.md), closed 2026-11-30). Phase 3 PLANNING — implementation not yet authorized.**
 
-This round: migration 0005 verified; filesystem final gate closed ([ADR-035](adr/ADR-035.md)); WorkbenchWrite authorization tested; FRM/FRX reference-integrity guard; **full opaque revision tokens** (`mvxrev-` + 64-hex SHA-256; contracts/codegen/service/store/migration 0006; concurrency, invalid-token, new-file-conflict and restart tests); **command registry, palette, application menus, context menus** (verified in the real window); **cursor/selection persistence** (contract `EditorPosition`); **native status panel** with the recorded-evidence distinction; acceptance suite extended to **24/24 real-window checks**. The CSP four-hash change was **BLOCKED** (non-deterministic inline-style attributes; CSP unchanged) and reported.
+Phase 2 closed after the mandatory-feature round and final reconciliation: encoding-aware editing, recovery autosave/restore/compare/discard, conflict diff workflows, editor groups with shared models, controlled replacement with preview-revision semantics, the approved `style-src-attr 'unsafe-inline'` CSP allowance ([ADR-037](adr/ADR-037.md)), 38/38 real-window acceptance checks, full pipeline exit 0 (2026-11-30, twice), clean-checkout verification PASS.
 
-**Explicitly NOT implemented** (listed for operator decision, not deferred): editor groups/split editors; encoding-aware save UI; conflict compare/merge interface; controlled-replacement UI; recovery restore/compare/discard UI; live qualified-native connection state (gated on the operator-issued native grant).
-
-**Open item:** clean-checkout verification (T2-12) — fresh clone + doctor + full pipeline; then finalize [PHASE_02_EXIT_REVIEW.md](PHASE_02_EXIT_REVIEW.md).
+**Active:** Phase 3 planning complete ([PHASE_03_PLAN.md](PHASE_03_PLAN.md), 14 tasks T3-01..T3-14) — awaiting operator review of the plan, the incremental permission diff, dependency choices and the derived metadata content before implementation.
 
 ## Historical Phase 0 milestones
 

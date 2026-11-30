@@ -1,8 +1,6 @@
 # Phase 2 — Exit review
 
-Status: DRAFT — Phase 2 IN PROGRESS. This review is prepared for operator
-acceptance once the remaining items below are closed. No CorelDRAW activation,
-no VBA execution, no laboratory GMS modification occurred during Phase 2.
+Status: FINAL - Phase 2 COMPLETE (closed 2026-11-30, [ADR-036](adr/ADR-036.md)). All mandatory acceptance criteria are reconciled below; the four accepted limitations are tracked in the backlog (MVX-0055..0058). No CorelDRAW activation, no VBA execution and no laboratory GMS modification occurred during Phase 2.
 
 ## What is complete
 
