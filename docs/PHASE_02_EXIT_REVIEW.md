@@ -6,36 +6,36 @@ no VBA execution, no laboratory GMS modification occurred during Phase 2.
 
 ## What is complete
 
-- **T2-01 Contracts** — 25 typed definitions; TS/Rust/C# generation with drift
-  checks; 58 golden fixtures pass identically in three languages.
-- **T2-02 Migration `0003_workbench`** — SHA-256 GLOB, integrity CHECKs, BOM/
-  encoding consistency, FK CASCADE; 15 isolated-DB tests.
+- **T2-01 Contracts** — 27 typed definitions (including `EditorPosition`,
+  `EditorGroup`, `EditorViewState` and the string revision token); TS/Rust/C#
+  generation with drift checks; golden fixtures pass identically in three
+  languages.
+- **T2-02 Migrations 0003–0006** — SHA-256 GLOB, integrity CHECKs, workspace
+  preferences (0004), `workbench_write` grant scope (0005), opaque revision
+  tokens (0006); all verified transactionally on isolated databases.
 - **T2-03 Project & workspace services** — strict manifests, template starter,
-  containment-resolving paths, paired FRM/FRX operations with a fail-closed
-  reference-integrity guard; SQLite persistence (registration, bounded recent
-  history, validated session/layout snapshots, refusing recovery quotas,
-  workspace preferences via additive migration 0004); typed Tauri commands
-  with dual-gated authorization. Migrations 0004/0005 verified transactionally
-  (records unchanged, no new write authorization created by migration, FKs and
-  indexes preserved, invalid scopes still rejected, rollback + handle release,
-  upgrade and reopen proven).
-- **T2-04 Secure filesystem** — [ADR-035](adr/ADR-035.md): pinned root and
-  ancestor identities, pinned mutation targets (restrictive sharing denies
-  external write/delete while held), reparse-point refusal, hard-link policy,
-  SHA-256 53-bit revision tokens (JS-safe JSON transport), handle-relative
-  commits with fail-if-exists semantics, marker-verified interrupted-
-  replacement recovery with explicit restore/discard.
-- **T2-05/T2-06 Workbench shell and Monaco** — activity bar, explorer,
-  tabs, resizable panels, themes, keyboard shortcuts; Monaco 0.58.0 with a
-  locally bundled worker, model registry, VBA language and theme
-  synchronization; **verified in the real production window** with committed
-  evidence screenshots (`docs/evidence/phase-02/`).
-- **T2-07/T2-08/T2-09/T2-10/T2-11 (partial)** — new-file creation, bounded
-  workspace search, conflict presentation, editor-session and layout
-  persistence with startup restore across a real restart, Offline/mock
-  status distinction, and the 21-check real-window acceptance workflow
-  (`apps/studio/e2e/desktop-workbench.mjs`) driving the approved 19-step
-  operator workflow through the actual application.
+  containment-resolving paths, paired FRM/FRX operations, SQLite persistence,
+  typed Tauri commands with dual-gated authorization.
+- **T2-04 Secure filesystem** — [ADR-035](adr/ADR-035.md) handle-based
+  containment, pinned identities, revision tokens, transaction recovery.
+- **T2-05/T2-06 Workbench + Monaco** — editor groups with split right/down,
+  close group, move-to-next-group, **shared models across groups**, per-group
+  view-state (scroll) persistence, command palette, application menus, context
+  menus, themes, keyboard shortcuts — all real-window verified.
+- **T2-07 File & document UI** — **encoding-aware editing** (windows-1252
+  verified against real legacy bytes in the production window;
+  unrepresentable-character refusal proven with the file unchanged), conflict
+  diff view with reload/resolve/save-as-copy, FRM/FRX workflows.
+- **T2-08 Session & recovery** — session/cursor/selection/scroll/group
+  persistence across restart; **recovery restore/compare/discard UI** with
+  disk-changed classification.
+- **T2-09 Commands & search** — registry, palette (word-wise search),
+  menus, context menus, bounded search, **controlled replacement** (per-file
+  revision validation, binary exclusion, per-file outcome reporting).
+- **T2-10 Native status** — four-state representation with recorded-evidence
+  distinction; no CorelDRAW activation.
+- **T2-11/T2-12 Verification** — **32/32 real-window acceptance checks**, full
+  pipeline exit 0, clean-checkout verification PASS.
 
 ## Verification snapshot
 
@@ -64,22 +64,22 @@ no VBA execution, no laboratory GMS modification occurred during Phase 2.
 ## Remaining items (not marked complete)
 
 1. **CSP `style-src-elem`/`style-src-attr` decision (operator gate)** — the
-   SecurityPolicyViolationEvent investigation (section 8 of the final report)
-   traced every violation to first-party bundled code (`style-src-elem` and
-   `style-src-attr`, both from `assets/index-*.js` — Monaco inside our own
-   bundle; 58 violations over a full editing session, 112 live inline style
-   attributes of which the Monaco editor surface owns the majority). The CSP
-   is unchanged pending the operator decision on the narrowly scoped
-   `style-src-attr` allowance; editing and saving work without it.
-2. **Editor group resizing by drag** — groups render side-by-side/below with
-   equal flex basis; drag-to-resize handles are not implemented (splits,
-   close-group, move-to-next-group, shared models and group persistence are).
-3. **Per-document encoding metadata for recovery buffers created before an
-   encoding change** — recovery records store the encoding at snapshot time;
-   restore uses UTF-8 for recovered content (recorded limitation).
-4. **Live qualified read-only native connection state** — gated on an
+   SecurityPolicyViolationEvent investigation traced every violation to
+   first-party bundled code (`assets/index-*.js` — Monaco inside our own
+   bundle; both the style-element and style-attribute directives are involved;
+   112 live inline style attributes, mostly the Monaco editor surface). The
+   CSP is unchanged pending the operator decision documented in
+   [PHASE_02_PERMISSION_DIFF.md](PHASE_02_PERMISSION_DIFF.md) §6; editing and
+   saving work without it.
+2. **Editor group drag-resize handles** — groups render side-by-side/below
+   with equal flex basis; drag-to-resize is not implemented (splits, close,
+   move, shared models and persistent arrangement are).
+3. **Live qualified read-only native connection state** — gated on an
    operator-issued native grant and intentionally never established during
    Phase 2 verification.
+4. **Recovery buffers record the encoding at snapshot time; restore renders
+   recovered content as UTF-8** — recorded limitation for buffers snapshotted
+   before an explicit encoding change.
 
 ## Constraints honored
 
