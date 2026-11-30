@@ -564,7 +564,8 @@ function csBounds(name) {
         parts.push(optional ? `${field} is null || Bounds${refName(prop.$ref)}(${field})` : `Bounds${refName(prop.$ref)}(${field})`);
       }
     } else if (prop.type === "array" && prop.items.$ref && needsBounds(refName(prop.items.$ref))) {
-      parts.push(`${field}.All(Bounds${refName(prop.items.$ref)})`);
+      const all = `${field}.All(Bounds${refName(prop.items.$ref)})`;
+      parts.push(optional ? `${field} is null || ${all}` : all);
     }
   }
   return parts.map((part) => `(${part})`).join(" && ");

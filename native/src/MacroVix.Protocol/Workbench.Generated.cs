@@ -495,7 +495,7 @@ public static class WorkbenchTypes
 
     private static bool BoundsSearchResult(SearchResult value) => (value.Matches.All(BoundsSearchMatch)) && (value.FilesSearched <= 1000000);
 
-    private static bool BoundsLayoutState(LayoutState value) => (value.SidebarWidth is null or (>= 100 and <= 4000)) && (value.BottomPanelHeight is null or <= 4000) && (value.OpenTabs.All(BoundsDocumentIdentity)) && (value.ActiveTabKey is null || (value.ActiveTabKey.EnumerateRunes().Count() >= 1 && value.ActiveTabKey.EnumerateRunes().Count() <= 260)) && (value.EditorPositions.All(BoundsEditorPosition));
+    private static bool BoundsLayoutState(LayoutState value) => (value.SidebarWidth is null or (>= 100 and <= 4000)) && (value.BottomPanelHeight is null or <= 4000) && (value.OpenTabs.All(BoundsDocumentIdentity)) && (value.ActiveTabKey is null || (value.ActiveTabKey.EnumerateRunes().Count() >= 1 && value.ActiveTabKey.EnumerateRunes().Count() <= 260)) && (value.EditorPositions is null || value.EditorPositions.All(BoundsEditorPosition));
 
     private static bool BoundsCreateProjectRequest(CreateProjectRequest value) => (value.Name.EnumerateRunes().Count() >= 1 && value.Name.EnumerateRunes().Count() <= 128) && (value.SourceDir is null || (value.SourceDir.EnumerateRunes().Count() >= 1 && value.SourceDir.EnumerateRunes().Count() <= 260));
 

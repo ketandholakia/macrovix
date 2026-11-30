@@ -155,6 +155,13 @@ fn session_and_layout_snapshots_round_trip_validated() {
                 relative_path: "src/main.bas".into(),
             }],
             active_tab_key: Some("src/main.bas".into()),
+            editor_positions: Some(vec![macrovix_protocol::EditorPosition {
+                document_key: "src/main.bas".into(),
+                line: 12,
+                column: 4,
+                selection_line: None,
+                selection_column: None,
+            }]),
         };
         workbench
             .save_editor_session("prj-s1", &state)
@@ -175,6 +182,7 @@ fn session_and_layout_snapshots_round_trip_validated() {
             bottom_panel_height: Some(140),
             open_tabs: vec![],
             active_tab_key: None,
+            editor_positions: Some(vec![]),
         };
         workbench
             .save_editor_session("prj-s1", &updated)
