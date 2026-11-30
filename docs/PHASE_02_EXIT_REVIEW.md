@@ -39,14 +39,24 @@ no VBA execution, no laboratory GMS modification occurred during Phase 2.
 
 ## Verification snapshot
 
-- Workbench crate: 47 unit + 15 migration + 6 store tests (48 service + 3
-  migration-0005 + 6 store in the lib test run; 68 total in the crate).
-- Studio crate: 13 Rust tests (navigation guard, CSP/bundle minimization,
+- Workbench crate: **52 service + 18 migration (incl. 0005/0006) + 6 store
+  tests = 76** in the lib run, all passing; 11 of the migration/authorization
+  IPC tests remain operator-gated by design.
+- Studio crate: **13** Rust tests (navigation guard, CSP/bundle minimization,
   exact-allowlist grants, per-command grants, redaction, authorization gates,
   trust gate, capability capping).
-- Real-window acceptance: 21/21 checks, exit 0, two consecutive runs.
-- Full pipeline: `scripts/verify.ps1` — recorded in
-  [PHASE_02_EVIDENCE.md](PHASE_02_EVIDENCE.md).
+- Frontend: protocol **9/9** node tests, studio **17/17** vitest tests
+  (mock adapter, language mapping, command registry 6 groups, native status).
+- Real-window acceptance: **24/24 checks**, exit 0 (twice consecutive).
+- Full pipeline: `scripts/verify.ps1` exit 0 (2026-11-30, commit `9affcbc`
+  and re-verified at `5420a1a` through the final stage) — doctor, frozen
+  install, supply-chain, drift checks, typecheck, frontend tests, Vite build
+  (×2), PowerShell fixtures, locked .NET build 0 warnings + C# fixtures,
+  production Tauri build, three desktop smokes, fmt/clippy `-D warnings`,
+  workspace tests, 10 live cross-process IPC fail-closed tests.
+- Clean checkout: `scripts/clean-checkout-verify.ps1` (fresh clone of the
+  final commit, doctor + full pipeline, clean-tree check) — recorded in the
+  final report.
 
 ## Remaining items (not marked complete)
 
