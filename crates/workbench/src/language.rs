@@ -12,6 +12,7 @@
 //! * stateless per request; parse success and semantic resolution are
 //!   distinct (provenance `static-analysis` versus `unresolved`).
 
+use crate::language_index::WorkspaceIndex;
 use macrovix_protocol::language::{
     AnalyzeRequest, AnalyzeResult, CompletionItem, CompletionRequest, CompletionResult, Diagnostic,
     HoverRequest, HoverResult, SignatureHelpRequest, SignatureHelpResult, SignatureInformation,
@@ -22,6 +23,7 @@ use macrovix_vba_language::signatures::signature_context;
 use macrovix_vba_language::{
     Resolution, SymbolKind, display_label, lex, parameter_label, parse, resolve_at,
 };
+use std::collections::HashSet;
 
 /// The maximum document size accepted for analysis (matches the Phase 2
 /// document cap).
@@ -109,20 +111,56 @@ pub fn analyze(request: &AnalyzeRequest) -> Result<AnalyzeResult, &'static str> 
 /// matching the word being typed. Provenance is `static-analysis` when any
 /// analysis-backed item is produced, `unresolved` for an empty result.
 pub fn complete(request: &CompletionRequest) -> Result<CompletionResult, &'static str> {
+    complete_in(request, None)
+}
+
+/// Completion with optional cross-module augmentation from the workspace
+/// index. The requesting document's own index entry is always excluded — its
+/// unsaved editor buffer is the authoritative input for that document.
+pub fn complete_in(
+    request: &CompletionRequest,
+    index: Option<&WorkspaceIndex>,
+) -> Result<CompletionResult, &'static str> {
     validate_request(&request.text)?;
     let parsed = parse(&lex(&request.text));
 
     let mut items: Vec<CompletionItem> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
     for symbol in visible_names(&parsed, request.line) {
         if items.len() >= MAX_COMPLETIONS {
             break;
         }
+        seen.insert(symbol.name.to_ascii_lowercase());
         items.push(CompletionItem {
             label: symbol.name.clone(),
             kind: symbol_kind_text(symbol.kind),
             detail: Some(display_label(&symbol, 128)),
             insert_text: symbol.name.clone(),
         });
+    }
+    if let Some(index) = index {
+        let own = request.document_key.to_ascii_lowercase();
+        for symbol in index.workspace_symbols("") {
+            if items.len() >= MAX_COMPLETIONS {
+                break;
+            }
+            if symbol.relative_path.to_ascii_lowercase() == own {
+                continue;
+            }
+            if !symbol.project_visible() {
+                continue;
+            }
+            if !seen.insert(symbol.name.to_ascii_lowercase()) {
+                continue;
+            }
+            let resolved = symbol.to_resolved();
+            items.push(CompletionItem {
+                label: symbol.name.clone(),
+                kind: symbol_kind_text(symbol.kind),
+                detail: Some(display_label(&resolved, 128)),
+                insert_text: symbol.name.clone(),
+            });
+        }
     }
     let word = current_word(&request.text, request.line, request.column);
     if !word.is_empty() {
@@ -157,6 +195,14 @@ pub fn complete(request: &CompletionRequest) -> Result<CompletionResult, &'stati
 /// parameters and module-level declarations (case-insensitively) and reports
 /// ambiguity explicitly; unresolved names fall back to keyword descriptions.
 pub fn hover(request: &HoverRequest) -> Result<HoverResult, &'static str> {
+    hover_in(request, None)
+}
+
+/// Hover with optional cross-module augmentation from the workspace index.
+pub fn hover_in(
+    request: &HoverRequest,
+    index: Option<&WorkspaceIndex>,
+) -> Result<HoverResult, &'static str> {
     validate_request(&request.text)?;
     let tokens = lex(&request.text);
     let parsed = parse(&tokens);
@@ -178,6 +224,25 @@ pub fn hover(request: &HoverRequest) -> Result<HoverResult, &'static str> {
             provenance: String::from("static-analysis"),
         }),
         Resolution::Unresolved => {
+            if let Some(index) = index {
+                let candidates = index.lookup(&word);
+                if candidates.len() == 1 {
+                    return Ok(HoverResult {
+                        request_id: request.request_id.clone(),
+                        buffer_version: request.buffer_version,
+                        contents: describe_indexed(&candidates[0]),
+                        provenance: String::from("static-analysis"),
+                    });
+                }
+                if candidates.len() > 1 {
+                    return Ok(HoverResult {
+                        request_id: request.request_id.clone(),
+                        buffer_version: request.buffer_version,
+                        contents: describe_ambiguous_indexed(&candidates),
+                        provenance: String::from("static-analysis"),
+                    });
+                }
+            }
             let folded = word.to_ascii_lowercase();
             if macrovix_vba_language::lexer::KEYWORDS.contains(&folded.as_str()) {
                 return Ok(HoverResult {
@@ -198,6 +263,15 @@ pub fn hover(request: &HoverRequest) -> Result<HoverResult, &'static str> {
 /// `ambiguous` flag — never a silent first pick. Unresolved callees produce
 /// an empty, `unresolved` result.
 pub fn signature(request: &SignatureHelpRequest) -> Result<SignatureHelpResult, &'static str> {
+    signature_in(request, None)
+}
+
+/// Signature help with optional cross-module augmentation from the workspace
+/// index.
+pub fn signature_in(
+    request: &SignatureHelpRequest,
+    index: Option<&WorkspaceIndex>,
+) -> Result<SignatureHelpResult, &'static str> {
     validate_request(&request.text)?;
     let tokens = lex(&request.text);
     let parsed = parse(&tokens);
@@ -218,7 +292,14 @@ pub fn signature(request: &SignatureHelpRequest) -> Result<SignatureHelpResult, 
     let candidates = match resolution {
         Resolution::Resolved(symbol) => vec![symbol],
         Resolution::Ambiguous(candidates) => candidates,
-        Resolution::Unresolved => return Ok(empty),
+        Resolution::Unresolved => match index {
+            Some(index) => index
+                .lookup(&context.callee)
+                .iter()
+                .map(|symbol| symbol.to_resolved())
+                .collect(),
+            None => return Ok(empty),
+        },
     };
     let callables: Vec<_> = candidates
         .into_iter()
@@ -332,6 +413,35 @@ fn describe_ambiguous(candidates: &[macrovix_vba_language::ResolvedSymbol]) -> S
     truncate_chars(&text, MAX_HOVER_CHARS)
 }
 
+/// Cross-module hover text: the deterministic label plus the declaring
+/// module identity.
+fn describe_indexed(symbol: &crate::language_index::IndexedSymbol) -> String {
+    let mut text = display_label(&symbol.to_resolved(), 512);
+    text.push_str(" — in ");
+    text.push_str(&symbol.module_name);
+    text.push_str(" (");
+    text.push_str(&symbol.relative_path);
+    text.push(')');
+    truncate_chars(&text, MAX_HOVER_CHARS)
+}
+
+fn describe_ambiguous_indexed(candidates: &[crate::language_index::IndexedSymbol]) -> String {
+    let mut text = format!("Ambiguous name ({} declarations): ", candidates.len());
+    for (index, symbol) in candidates.iter().enumerate().take(3) {
+        if index > 0 {
+            text.push_str("; ");
+        }
+        text.push_str(&display_label(&symbol.to_resolved(), 96));
+        text.push_str(" (");
+        text.push_str(&symbol.relative_path);
+        text.push(')');
+    }
+    if candidates.len() > 3 {
+        text.push_str("; …");
+    }
+    truncate_chars(&text, MAX_HOVER_CHARS)
+}
+
 /// The identifier being completed/hovered at a 1-based line and 0-based
 /// UTF-16 column, extracted from the text.
 fn current_word(text: &str, line: u32, column: u32) -> String {
@@ -419,6 +529,7 @@ fn span(start_line: u32, start_column: u32, end_line: u32, end_column: u32) -> S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::language_index::DocumentProvenance;
 
     fn analyze_request(text: &str) -> AnalyzeRequest {
         AnalyzeRequest {
@@ -675,6 +786,144 @@ mod tests {
         };
         let result = signature(&request).unwrap();
         assert_eq!(result.provenance, "unresolved");
+    }
+
+    #[test]
+    fn completion_augments_with_cross_module_symbols_from_the_index() {
+        let mut index = WorkspaceIndex::new("ws-1").unwrap();
+        index
+            .update_document(
+                "src/helpers.bas",
+                "Public Sub SharedHelper()\r\nEnd Sub\r\nPrivate Sub HiddenHelper()\r\nEnd Sub\r\n",
+                DocumentProvenance::Disk {
+                    revision: String::from("mvxrev-1"),
+                },
+            )
+            .unwrap();
+        index
+            .update_document(
+                "src/thing.cls",
+                "Sub ClassOnly()\r\nEnd Sub\r\n",
+                DocumentProvenance::Disk {
+                    revision: String::from("mvxrev-2"),
+                },
+            )
+            .unwrap();
+        let request = CompletionRequest {
+            request_id: String::from("req-idx"),
+            document_key: String::from("src/main.bas"),
+            buffer_version: 2,
+            text: String::from("Sub Main()\r\n  Shared\r\nEnd Sub\r\n"),
+            line: 2,
+            column: 9,
+        };
+        let result = complete_in(&request, Some(&index)).unwrap();
+        // The public cross-module symbol is suggested...
+        assert!(result.items.iter().any(|item| {
+            item.label == "SharedHelper"
+                && item
+                    .detail
+                    .as_deref()
+                    .is_some_and(|detail| detail.contains("Public Sub SharedHelper"))
+        }));
+        // ...private and class-module-internal symbols are not.
+        assert!(!result.items.iter().any(|item| item.label == "HiddenHelper"));
+        assert!(!result.items.iter().any(|item| item.label == "ClassOnly"));
+        assert_eq!(result.provenance, "static-analysis");
+
+        // The requesting document's own index entry is excluded: its buffer
+        // is authoritative.
+        let mut index = WorkspaceIndex::new("ws-1").unwrap();
+        index
+            .update_document(
+                "src/main.bas",
+                "Public Sub OnDiskOnly()\r\nEnd Sub\r\n",
+                DocumentProvenance::Disk {
+                    revision: String::from("mvxrev-3"),
+                },
+            )
+            .unwrap();
+        let result = complete_in(&request, Some(&index)).unwrap();
+        assert!(!result.items.iter().any(|item| item.label == "OnDiskOnly"));
+    }
+
+    #[test]
+    fn hover_falls_back_to_cross_module_index_resolution() {
+        let mut index = WorkspaceIndex::new("ws-1").unwrap();
+        index
+            .update_document(
+                "src/helpers.bas",
+                "Public Sub DoWork()\r\nEnd Sub\r\n",
+                DocumentProvenance::Disk {
+                    revision: String::from("mvxrev-1"),
+                },
+            )
+            .unwrap();
+        let request = HoverRequest {
+            request_id: String::from("req-idx2"),
+            document_key: String::from("src/main.bas"),
+            buffer_version: 1,
+            text: String::from("Sub Main()\r\n  DoWork\r\nEnd Sub\r\n"),
+            line: 2,
+            column: 4,
+        };
+        let result = hover_in(&request, Some(&index)).unwrap();
+        assert_eq!(result.provenance, "static-analysis");
+        assert!(
+            result.contents.contains("Sub DoWork") && result.contents.contains("helpers"),
+            "{}",
+            result.contents
+        );
+
+        // Ambiguous cross-module names list every candidate.
+        index
+            .update_document(
+                "src/other.bas",
+                "Public Sub DoWork()\r\nEnd Sub\r\n",
+                DocumentProvenance::Disk {
+                    revision: String::from("mvxrev-2"),
+                },
+            )
+            .unwrap();
+        let result = hover_in(&request, Some(&index)).unwrap();
+        assert!(
+            result.contents.contains("Ambiguous name (2"),
+            "{}",
+            result.contents
+        );
+        assert!(result.contents.contains("helpers.bas"));
+        assert!(result.contents.contains("other.bas"));
+    }
+
+    #[test]
+    fn signature_help_falls_back_to_cross_module_procedures() {
+        let mut index = WorkspaceIndex::new("ws-1").unwrap();
+        index
+            .update_document(
+                "src/helpers.bas",
+                "Public Function Add(ByVal a As Long, ByVal b As Long) As Long\r\nEnd Function\r\n",
+                DocumentProvenance::Disk {
+                    revision: String::from("mvxrev-1"),
+                },
+            )
+            .unwrap();
+        let request = SignatureHelpRequest {
+            request_id: String::from("req-idx3"),
+            document_key: String::from("src/main.bas"),
+            buffer_version: 1,
+            text: String::from("Sub Main()\r\n  Add(1, \r\nEnd Sub\r\n"),
+            line: 2,
+            column: 10,
+        };
+        let result = signature_in(&request, Some(&index)).unwrap();
+        assert_eq!(result.provenance, "static-analysis");
+        assert_eq!(result.signatures.len(), 1);
+        assert_eq!(result.signatures[0].name, "Add");
+        assert_eq!(
+            result.signatures[0].label,
+            "Public Function Add(ByVal a As Long, ByVal b As Long) As Long"
+        );
+        assert_eq!(result.active_parameter, 1);
     }
 
     #[test]

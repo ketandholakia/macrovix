@@ -272,7 +272,8 @@ fn member_parameters(member: &ModuleMember) -> Vec<Parameter> {
 /// Every module-level declaration matching the folded name, in declaration
 /// order. Property Get/Let/Set accessors of the same name collapse into one
 /// candidate (the `Get` accessor when present, else `Let`, else `Set`).
-fn module_level_candidates(module: &Module, folded: &str) -> Vec<ResolvedSymbol> {
+/// Public so the workspace indexer can reuse the identical grouping.
+pub fn module_level_candidates(module: &Module, folded: &str) -> Vec<ResolvedSymbol> {
     let mut candidates: Vec<ResolvedSymbol> = Vec::new();
     // Property accessor groups by folded name, filled while walking members.
     let mut accessors: HashMap<String, Vec<ResolvedSymbol>> = HashMap::new();

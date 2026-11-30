@@ -8,7 +8,7 @@
 - [x] T3-02 VBA lexer: tokens, identifier rules, comments, line continuations, conditional compilation; golden fixtures.
 - [x] T3-03 VBA parser: modules, classes, forms, procedures, properties, types, enums, With blocks, error recovery; AST fixtures.
 - [x] T3-04 Language service façade: versioned analysis, debounce, cancellation, buffer-version gating, marker integration.
-- [ ] T3-05 Completion, hover, signature help.
+- [x] T3-05 Completion, hover, signature help.
 - [ ] T3-06 Workspace indexer: procedure/module discovery, definitions, references; bounded sweeps.
 - [ ] T3-07 Diagnostics pipeline: stale-result rejection, bounded counts, real-window tests.
 - [ ] T3-08 CorelDRAW API metadata: version-selected, provenance-tagged, generated files.
