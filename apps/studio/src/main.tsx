@@ -620,9 +620,9 @@ function Workbench() {
       addOutputEntry("warn", "save skipped: tab state missing");
       return;
     }
+    const content = docModel.model.getValue();
     setBusy(true);
     try {
-      const content = docModel.model.getValue();
       // Encoding-aware save: re-encode with the document's own encoding. An
       // unrepresentable character refuses the save instead of being replaced.
       const encoded = encodeText(content, tab.encoding);
