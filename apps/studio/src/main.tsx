@@ -647,8 +647,25 @@ function Workbench() {
       );
       addOutputEntry("info", `Saved ${docModel.relativePath} (${tab.encoding}).`);
     } catch (error) {
-      setError(String(error));
-      addOutputEntry("error", `Save failed: ${String(error).slice(0, 160)}`);
+      const message = String(error);
+      setError(message);
+      addOutputEntry("error", `Save failed: ${message.slice(0, 160)}`);
+      if (message.includes("changed on disk")) {
+        // Open the actionable conflict view with the fresh disk content.
+        try {
+          const read = await adapter.readDocument(docModel.relativePath);
+          const disk = decodeBytes(read.bytes, tab.encoding);
+          setConflict({
+            relativePath: docModel.relativePath,
+            editorContent: content,
+            diskContent: disk.text,
+            diskRevision: read.revision,
+            reason: "The document changed on disk since your last read. Your unsaved content is on the left; the disk version is on the right.",
+          });
+        } catch {
+          // The document disappeared; the redacted alert above is the report.
+        }
+      }
     } finally {
       setBusy(false);
     }
