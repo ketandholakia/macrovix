@@ -55,11 +55,15 @@ no VBA execution, no laboratory GMS modification occurred during Phase 2.
   production Tauri build, three desktop smokes, fmt/clippy `-D warnings`,
   workspace tests, 10 live cross-process IPC fail-closed tests.
 - Clean checkout: **`scripts/clean-checkout-verify.ps1` PASS (exit 0)** — fresh
-  clone of commit `5420a1ab1feec90ea196c79ffcca6895605142e7` into a temporary
-  directory, doctor PASS, complete pipeline exit 0 (frontend 9+17, C# fixtures,
-  three desktop smokes, workspace tests as above, 10 live cross-process IPC
-  tests), and **no unexpected tracked modifications** after verification
-  (`CLEAN_CHECKOUT_EXIT=0`).
+  clone of commit `49de4b3ec82798cdfae5dff2e618060cf39da834` (the final code
+  commit; later commits are documentation only) into a temporary directory,
+  doctor PASS, complete pipeline exit 0 (frontend protocol 9/9 + studio vitest
+  22/22, PowerShell fixtures PASS, locked .NET build 0 warnings + C# fixtures
+  PASS, three desktop smokes PASS, workspace tests database 5 / ipc-client 10
+  live + 1 evidence / platform-core 14 / protocol 5 / security 4 / studio 13 /
+  workbench 52), and **no unexpected tracked modifications** after
+  verification (`CLEAN_CHECKOUT_EXIT=0`). Final HEAD:
+  `1f2fb61db6f8a5621cd76ea2afd2e25b75e26264`.
 
 ## Remaining items (not marked complete)
 
