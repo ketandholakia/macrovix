@@ -253,6 +253,97 @@ public sealed record HoverResult
     public required string Provenance { get; init; }
 }
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record SignatureParameter
+{
+    [JsonPropertyName("label")]
+    public required string Label { get; init; }
+
+    [JsonPropertyName("name")]
+    public required string Name { get; init; }
+
+    [JsonPropertyName("byRef")]
+    public required bool ByRef { get; init; }
+
+    [JsonPropertyName("isOptional")]
+    public required bool IsOptional { get; init; }
+
+    [JsonPropertyName("isParamArray")]
+    public required bool IsParamArray { get; init; }
+
+    [JsonPropertyName("isArray")]
+    public required bool IsArray { get; init; }
+
+    [JsonPropertyName("typeText")]
+    public string? TypeText { get; init; }
+
+    [JsonPropertyName("defaultValue")]
+    public string? DefaultValue { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record SignatureInformation
+{
+    [JsonPropertyName("name")]
+    public required string Name { get; init; }
+
+    [JsonPropertyName("kind")]
+    public required string Kind { get; init; }
+
+    [JsonPropertyName("label")]
+    public required string Label { get; init; }
+
+    [JsonPropertyName("parameters")]
+    public required IReadOnlyList<SignatureParameter> Parameters { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record SignatureHelpRequest
+{
+    [JsonPropertyName("requestId")]
+    public required string RequestId { get; init; }
+
+    [JsonPropertyName("documentKey")]
+    public required string DocumentKey { get; init; }
+
+    [JsonPropertyName("bufferVersion")]
+    public required uint BufferVersion { get; init; }
+
+    [JsonPropertyName("text")]
+    public required string Text { get; init; }
+
+    [JsonPropertyName("line")]
+    public required uint Line { get; init; }
+
+    [JsonPropertyName("column")]
+    public required uint Column { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record SignatureHelpResult
+{
+    [JsonPropertyName("requestId")]
+    public required string RequestId { get; init; }
+
+    [JsonPropertyName("bufferVersion")]
+    public required uint BufferVersion { get; init; }
+
+    [JsonPropertyName("signatures")]
+    public required IReadOnlyList<SignatureInformation> Signatures { get; init; }
+
+    [JsonPropertyName("activeSignature")]
+    public required uint ActiveSignature { get; init; }
+
+    [JsonPropertyName("activeParameter")]
+    public required uint ActiveParameter { get; init; }
+
+    [JsonPropertyName("ambiguous")]
+    public required bool Ambiguous { get; init; }
+
+    [JsonPropertyName("provenance")]
+    public required string Provenance { get; init; }
+}
+
 public static class LanguageTypes
 {
     public static readonly string[] TypeNames = new[]
@@ -276,6 +367,11 @@ public static class LanguageTypes
         "CompletionResult",
         "HoverRequest",
         "HoverResult",
+        "ParameterIndex",
+        "SignatureParameter",
+        "SignatureInformation",
+        "SignatureHelpRequest",
+        "SignatureHelpResult",
     };
 
     public static bool IsKnown(string type) => TypeNames.Contains(type);
@@ -303,6 +399,11 @@ public static class LanguageTypes
             "CompletionResult" => Try<CompletionResult>(value, BoundsCompletionResult),
             "HoverRequest" => Try<HoverRequest>(value, BoundsHoverRequest),
             "HoverResult" => Try<HoverResult>(value, BoundsHoverResult),
+            "ParameterIndex" => CheckParameterIndex(value),
+            "SignatureParameter" => Try<SignatureParameter>(value, BoundsSignatureParameter),
+            "SignatureInformation" => Try<SignatureInformation>(value, BoundsSignatureInformation),
+            "SignatureHelpRequest" => Try<SignatureHelpRequest>(value, BoundsSignatureHelpRequest),
+            "SignatureHelpResult" => Try<SignatureHelpResult>(value, BoundsSignatureHelpResult),
             _ => false
         };
     }
@@ -409,6 +510,12 @@ public static class LanguageTypes
         return number >= 0 && number <= 100000;
     }
 
+    private static bool CheckParameterIndex(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.Number || !value.TryGetUInt32(out var number)) return false;
+        return number >= 0 && number <= 255;
+    }
+
     private static bool BoundsSourceSpan(SourceSpan value) => (value.StartLine >= 1 && value.StartLine <= 1000000) && (value.StartColumn <= 100000) && (value.EndLine >= 1 && value.EndLine <= 1000000) && (value.EndColumn <= 100000);
 
     private static bool BoundsDiagnostic(Diagnostic value) => (value.Code.EnumerateRunes().Count() >= 1 && value.Code.EnumerateRunes().Count() <= 32) && (value.Message.EnumerateRunes().Count() >= 1 && value.Message.EnumerateRunes().Count() <= 512) && (BoundsSourceSpan(value.Span));
@@ -428,4 +535,12 @@ public static class LanguageTypes
     private static bool BoundsHoverRequest(HoverRequest value) => (value.RequestId.EnumerateRunes().Count() >= 1 && value.RequestId.EnumerateRunes().Count() <= 64) && (value.DocumentKey.EnumerateRunes().Count() >= 1 && value.DocumentKey.EnumerateRunes().Count() <= 260) && (value.BufferVersion <= 4294967295) && (value.Text.EnumerateRunes().Count() <= 2097152) && (value.Line >= 1 && value.Line <= 1000000) && (value.Column <= 100000);
 
     private static bool BoundsHoverResult(HoverResult value) => (value.RequestId.EnumerateRunes().Count() >= 1 && value.RequestId.EnumerateRunes().Count() <= 64) && (value.BufferVersion <= 4294967295) && (value.Contents.EnumerateRunes().Count() <= 2048);
+
+    private static bool BoundsSignatureParameter(SignatureParameter value) => (value.Label.EnumerateRunes().Count() >= 1 && value.Label.EnumerateRunes().Count() <= 255) && (value.Name.EnumerateRunes().Count() >= 1 && value.Name.EnumerateRunes().Count() <= 255) && (value.TypeText is null || (value.TypeText.EnumerateRunes().Count() <= 255)) && (value.DefaultValue is null || (value.DefaultValue.EnumerateRunes().Count() <= 255));
+
+    private static bool BoundsSignatureInformation(SignatureInformation value) => (value.Name.EnumerateRunes().Count() >= 1 && value.Name.EnumerateRunes().Count() <= 255) && (value.Kind.EnumerateRunes().Count() >= 1 && value.Kind.EnumerateRunes().Count() <= 32) && (value.Label.EnumerateRunes().Count() >= 1 && value.Label.EnumerateRunes().Count() <= 512) && (value.Parameters.All(BoundsSignatureParameter));
+
+    private static bool BoundsSignatureHelpRequest(SignatureHelpRequest value) => (value.RequestId.EnumerateRunes().Count() >= 1 && value.RequestId.EnumerateRunes().Count() <= 64) && (value.DocumentKey.EnumerateRunes().Count() >= 1 && value.DocumentKey.EnumerateRunes().Count() <= 260) && (value.BufferVersion <= 4294967295) && (value.Text.EnumerateRunes().Count() <= 2097152) && (value.Line >= 1 && value.Line <= 1000000) && (value.Column <= 100000);
+
+    private static bool BoundsSignatureHelpResult(SignatureHelpResult value) => (value.RequestId.EnumerateRunes().Count() >= 1 && value.RequestId.EnumerateRunes().Count() <= 64) && (value.BufferVersion <= 4294967295) && (value.Signatures.All(BoundsSignatureInformation)) && (value.ActiveSignature <= 255) && (value.ActiveParameter <= 255);
 }

@@ -172,6 +172,55 @@ pub struct HoverResult {
     pub provenance: String,
 }
 
+pub type ParameterIndex = u32;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SignatureParameter {
+    pub label: String,
+    pub name: String,
+    pub by_ref: bool,
+    pub is_optional: bool,
+    pub is_param_array: bool,
+    pub is_array: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub type_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_value: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SignatureInformation {
+    pub name: String,
+    pub kind: String,
+    pub label: String,
+    pub parameters: Vec<SignatureParameter>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SignatureHelpRequest {
+    pub request_id: String,
+    pub document_key: String,
+    pub buffer_version: u32,
+    pub text: String,
+    pub line: u32,
+    pub column: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SignatureHelpResult {
+    pub request_id: String,
+    pub buffer_version: u32,
+    pub signatures: Vec<SignatureInformation>,
+    pub active_signature: u32,
+    pub active_parameter: u32,
+    pub ambiguous: bool,
+    pub provenance: String,
+}
+
 pub const LANGUAGE_TYPES: &[&str] = &[
     "DocumentKey",
     "RelativePath",
@@ -192,6 +241,11 @@ pub const LANGUAGE_TYPES: &[&str] = &[
     "CompletionResult",
     "HoverRequest",
     "HoverResult",
+    "ParameterIndex",
+    "SignatureParameter",
+    "SignatureInformation",
+    "SignatureHelpRequest",
+    "SignatureHelpResult",
 ];
 
 pub fn is_known_language_type(type_: &str) -> bool {
@@ -260,6 +314,25 @@ pub fn check_language_value(type_: &str, value: &serde_json::Value) -> Result<()
         "HoverResult" => {
             let parsed = object::<HoverResult>(value)?;
             bounds_hover_result(&parsed)
+        }
+        "ParameterIndex" => parse::<u32>(value)
+            .and_then(|parsed| bounded_u32(parsed, 0, 255))
+            .map(drop),
+        "SignatureParameter" => {
+            let parsed = object::<SignatureParameter>(value)?;
+            bounds_signature_parameter(&parsed)
+        }
+        "SignatureInformation" => {
+            let parsed = object::<SignatureInformation>(value)?;
+            bounds_signature_information(&parsed)
+        }
+        "SignatureHelpRequest" => {
+            let parsed = object::<SignatureHelpRequest>(value)?;
+            bounds_signature_help_request(&parsed)
+        }
+        "SignatureHelpResult" => {
+            let parsed = object::<SignatureHelpResult>(value)?;
+            bounds_signature_help_result(&parsed)
         }
         _ => Err("unknown workbench type"),
     }
@@ -410,5 +483,48 @@ fn bounds_hover_result(value: &HoverResult) -> Result<(), &'static str> {
     bounded(&value.request_id, 1, 64)?;
     bounded_u32(value.buffer_version, 0, 4294967295)?;
     bounded(&value.contents, 0, 2048)?;
+    Ok(())
+}
+
+fn bounds_signature_parameter(value: &SignatureParameter) -> Result<(), &'static str> {
+    bounded(&value.label, 1, 255)?;
+    bounded(&value.name, 1, 255)?;
+    if let Some(item) = &value.type_text {
+        bounded(item, 0, 255)?;
+    }
+    if let Some(item) = &value.default_value {
+        bounded(item, 0, 255)?;
+    }
+    Ok(())
+}
+
+fn bounds_signature_information(value: &SignatureInformation) -> Result<(), &'static str> {
+    bounded(&value.name, 1, 255)?;
+    bounded(&value.kind, 1, 32)?;
+    bounded(&value.label, 1, 512)?;
+    for item in &value.parameters {
+        bounds_signature_parameter(item)?;
+    }
+    Ok(())
+}
+
+fn bounds_signature_help_request(value: &SignatureHelpRequest) -> Result<(), &'static str> {
+    bounded(&value.request_id, 1, 64)?;
+    bounded(&value.document_key, 1, 260)?;
+    bounded_u32(value.buffer_version, 0, 4294967295)?;
+    bounded(&value.text, 0, 2097152)?;
+    bounded_u32(value.line, 1, 1000000)?;
+    bounded_u32(value.column, 0, 100000)?;
+    Ok(())
+}
+
+fn bounds_signature_help_result(value: &SignatureHelpResult) -> Result<(), &'static str> {
+    bounded(&value.request_id, 1, 64)?;
+    bounded_u32(value.buffer_version, 0, 4294967295)?;
+    for item in &value.signatures {
+        bounds_signature_information(item)?;
+    }
+    bounded_u32(value.active_signature, 0, 255)?;
+    bounded_u32(value.active_parameter, 0, 255)?;
     Ok(())
 }

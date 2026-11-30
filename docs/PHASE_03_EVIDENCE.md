@@ -14,3 +14,20 @@ Phase 3 dependencies installed; no CorelDRAW activation.
 | Version semantics | Disk identity = Phase 2 `mvxrev-` revision tokens (unchanged). Editor buffers carry a separate monotonic `bufferVersion` so stale analysis results cannot overwrite newer diagnostics; tested in T3-07. |
 | Metadata provenance | Static API metadata derived from the Phase 0 recorded type-library extraction, compiled in as versioned data files (23.5.0.506 first), rendered with explicit provenance; unknown versions fall back to the nearest qualified baseline with a marker; no proprietary binaries redistributed; no live CorelDRAW required. |
 | Planning deliverables | [PHASE_03_PLAN.md](PHASE_03_PLAN.md), [PHASE_03_CHECKLIST.md](PHASE_03_CHECKLIST.md), this log. Phase 3 marked PLANNING in the roadmap; implementation awaits authorization. |
+
+## Implementation evidence
+
+**2026-12-01:** T3-01..T3-04 implemented on the Phase 2 baseline (commits
+`0e6cfa6`, `362d85f`). No new runtime dependencies (lexer/parser: `serde` and
+`serde_json` only); no LSP process; no VBA execution during analysis; no
+CorelDRAW activation or metadata publication; no permission changes.
+
+| Slice | Actual result |
+|---|---|
+| T3-01 contracts | `contracts/language.schema.json` (19 defs; `SymbolKind` extended with `event`), `tools/codegen/language.mjs` emitting `LanguageProtocol`/`LanguageTypes`/`LANGUAGE_*` identifiers, `pnpm generate:language` wired into `pnpm lint`. Generated TS/Rust/C# outputs committed; contract shapes match the language spec (1-based lines, 0-based UTF-16 columns). |
+| T3-02 lexer | `crates/vba-language/src/lexer.rs`: deterministic hand-written lexer — keywords (case-insensitive), identifiers, numeric literals (decimal/hex/octal/floats, type suffixes `$ % & ! @ #`), strings with doubled-quote escapes, `'` and `REM` comments, `:` separators, `_` line continuations, conditional-compilation tokens, `Attribute` tokens, error tokens with spans; guaranteed forward progress. 10 unit tests in-crate. |
+| T3-03 parser | `crates/vba-language/src/parser.rs`: recursive-descent parser with recovery (statement-boundary synchronization), serializable serde AST (`Module`/`ModuleMember`/`Symbol`), bounded diagnostics (≤ 200), bounded recursion (depth 64), `truncated` flag; local `Dim`/`Const` declarations collected with their enclosing procedure as container. 12 unit tests (`parser_tests.rs`); crate total 22 passed, 0 failed (`cargo test --locked -p macrovix-vba-language`). |
+| T3-04 façade | `crates/workbench/src/language.rs`: size validation (2 MiB cap, refused before parsing), buffer-version tagging on every result, bounded diagnostics/symbols/completions (200/400/100) with truncation reported, UTF-16 word extraction, no filesystem access, stateless per request. 6 unit tests (`cargo test --locked -p macrovix-workbench --lib language`). |
+| Contract plumbing | `macrovix_protocol::language` namespace added in `crates/protocol/src/lib.rs` (language-specific `DocumentKey`/`RelativePath` bounds stay distinct from the Phase 2 workbench types). `Language.Generated.cs` regenerated with `event` symbol kind. |
+| Gates at slice close | `cargo clippy --locked --workspace --all-targets -- -D warnings` exit 0; `cargo test --locked` protocol 5 / vba-language 22 / workbench 58 (incl. 6 language) passed; `pnpm lint`, `pnpm typecheck`, `pnpm test` exit 0 (studio 22/22, protocol suite fail 0); `Test-Phase01Contracts.ps1` PASS; `dotnet build native/MacroVix.sln -warnaserror` exit 0; `dotnet run --project native/tests/MacroVix.Protocol.Tests` PASS (protocol/bridge/workbench fixtures). |
+| Pending | Full `scripts/verify.ps1` + clean-checkout verification running at slice close; results recorded below when complete. |

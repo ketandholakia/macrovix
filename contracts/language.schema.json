@@ -174,6 +174,71 @@
       },
       "required": ["requestId", "bufferVersion", "contents", "provenance"],
       "additionalProperties": false
+    },
+    "ParameterIndex": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 255,
+      "description": "Index into a signature's parameter list (activeSignature/activeParameter in Monaco signature help). Values are clamped by the service so ParamArray tails map into the last declared parameter."
+    },
+    "SignatureParameter": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "description": "Deterministic display text including modifiers, e.g. \"ByVal count As Long\", \"Optional caption As String = \"\"Untitled\"\"\", \"ParamArray values()\"."
+        },
+        "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "byRef": { "type": "boolean", "description": "True only when ByRef is written explicitly (VBA's unwritten default is ByRef; the flag records the source text, not a semantic inference)." },
+        "isOptional": { "type": "boolean" },
+        "isParamArray": { "type": "boolean" },
+        "isArray": { "type": "boolean" },
+        "typeText": { "type": "string", "minLength": 0, "maxLength": 255 },
+        "defaultValue": { "type": "string", "minLength": 0, "maxLength": 255 }
+      },
+      "required": ["label", "name", "byRef", "isOptional", "isParamArray", "isArray"],
+      "additionalProperties": false
+    },
+    "SignatureInformation": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "kind": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "parameters": { "type": "array", "items": { "$ref": "#/$defs/SignatureParameter" } }
+      },
+      "required": ["name", "kind", "label", "parameters"],
+      "additionalProperties": false,
+      "description": "One callable candidate. Ambiguous names produce every candidate in deterministic declaration order with the result's ambiguous flag set; the service never silently picks one."
+    },
+    "SignatureHelpRequest": {
+      "type": "object",
+      "properties": {
+        "requestId": { "$ref": "#/$defs/RequestId" },
+        "documentKey": { "$ref": "#/$defs/DocumentKey" },
+        "bufferVersion": { "$ref": "#/$defs/BufferVersion" },
+        "text": { "type": "string", "minLength": 0, "maxLength": 2097152 },
+        "line": { "$ref": "#/$defs/Line" },
+        "column": { "$ref": "#/$defs/Column" }
+      },
+      "required": ["requestId", "documentKey", "bufferVersion", "text", "line", "column"],
+      "additionalProperties": false
+    },
+    "SignatureHelpResult": {
+      "type": "object",
+      "properties": {
+        "requestId": { "$ref": "#/$defs/RequestId" },
+        "bufferVersion": { "$ref": "#/$defs/BufferVersion" },
+        "signatures": { "type": "array", "items": { "$ref": "#/$defs/SignatureInformation" } },
+        "activeSignature": { "$ref": "#/$defs/ParameterIndex" },
+        "activeParameter": { "$ref": "#/$defs/ParameterIndex" },
+        "ambiguous": { "type": "boolean" },
+        "provenance": { "$ref": "#/$defs/Provenance" }
+      },
+      "required": ["requestId", "bufferVersion", "signatures", "activeSignature", "activeParameter", "ambiguous", "provenance"],
+      "additionalProperties": false
     }
   },
   "x-types": [
@@ -195,6 +260,11 @@
     "CompletionRequest",
     "CompletionResult",
     "HoverRequest",
-    "HoverResult"
+    "HoverResult",
+    "ParameterIndex",
+    "SignatureParameter",
+    "SignatureInformation",
+    "SignatureHelpRequest",
+    "SignatureHelpResult"
   ]
 }

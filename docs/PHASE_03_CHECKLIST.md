@@ -4,10 +4,10 @@
 [PHASE_03_PLAN.md](PHASE_03_PLAN.md); record actual results in
 [PHASE_03_EVIDENCE.md](PHASE_03_EVIDENCE.md).
 
-- [ ] T3-01 Language protocol contracts + codegen (diagnostics, symbols, positions, versioned results).
-- [ ] T3-02 VBA lexer: tokens, identifier rules, comments, line continuations, conditional compilation; golden fixtures.
-- [ ] T3-03 VBA parser: modules, classes, forms, procedures, properties, types, enums, With blocks, error recovery; AST fixtures.
-- [ ] T3-04 Language service façade: versioned analysis, debounce, cancellation, buffer-version gating, marker integration.
+- [x] T3-01 Language protocol contracts + codegen (diagnostics, symbols, positions, versioned results).
+- [x] T3-02 VBA lexer: tokens, identifier rules, comments, line continuations, conditional compilation; golden fixtures.
+- [x] T3-03 VBA parser: modules, classes, forms, procedures, properties, types, enums, With blocks, error recovery; AST fixtures.
+- [x] T3-04 Language service façade: versioned analysis, debounce, cancellation, buffer-version gating, marker integration.
 - [ ] T3-05 Completion, hover, signature help.
 - [ ] T3-06 Workspace indexer: procedure/module discovery, definitions, references; bounded sweeps.
 - [ ] T3-07 Diagnostics pipeline: stale-result rejection, bounded counts, real-window tests.

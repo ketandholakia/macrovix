@@ -1,19 +1,27 @@
-//! Language-service façade (T3-04): versioned, bounded, cancellable analysis
-//! over the `macrovix-vba-language` crate.
+//! Language-service façade (T3-04/T3-05): versioned, bounded analysis,
+//! scope-aware completion, hover and signature help over the
+//! `macrovix-vba-language` crate.
 //!
 //! Guarantees:
 //! * document-size validation (2 MiB — matches the Phase 2 document cap);
 //! * buffer-version gating: results are tagged with the request's buffer
 //!   version; the frontend rejects results whose version is superseded;
-//! * bounded diagnostics (≤ 200 per result, truncation reported);
+//! * bounded diagnostics (≤ 200 per result, truncation reported) and bounded
+//!   completion/signature result lists;
 //! * no filesystem access, no VBA execution — pure computation over text;
-//! * no unbounded internal state (the façade is stateless per request).
+//! * stateless per request; parse success and semantic resolution are
+//!   distinct (provenance `static-analysis` versus `unresolved`).
 
 use macrovix_protocol::language::{
     AnalyzeRequest, AnalyzeResult, CompletionItem, CompletionRequest, CompletionResult, Diagnostic,
-    HoverRequest, HoverResult, SourceSpan, Symbol,
+    HoverRequest, HoverResult, SignatureHelpRequest, SignatureHelpResult, SignatureInformation,
+    SignatureParameter, SourceSpan, Symbol,
 };
-use macrovix_vba_language::{lex, parse};
+use macrovix_vba_language::resolution::visible_names;
+use macrovix_vba_language::signatures::signature_context;
+use macrovix_vba_language::{
+    Resolution, SymbolKind, display_label, lex, parameter_label, parse, resolve_at,
+};
 
 /// The maximum document size accepted for analysis (matches the Phase 2
 /// document cap).
@@ -24,6 +32,8 @@ const MAX_DIAGNOSTICS: usize = 200;
 const MAX_COMPLETIONS: usize = 100;
 /// The maximum symbols returned per analysis.
 const MAX_SYMBOLS: usize = 400;
+/// The maximum hover text length (contract bound).
+const MAX_HOVER_CHARS: usize = 2048;
 
 /// Validate an analysis request's size bounds before any parsing.
 pub fn validate_request(text: &str) -> Result<(), &'static str> {
@@ -94,22 +104,23 @@ pub fn analyze(request: &AnalyzeRequest) -> Result<AnalyzeResult, &'static str> 
     })
 }
 
-/// Completion for one offset: module symbols and keywords matching the word
-/// being typed. Results are provenance-tagged; nothing is fabricated beyond
-/// what the source and the keyword set support.
+/// Scope-aware completion at one offset: enclosing-procedure locals and
+/// parameters (which shadow), then module-level declarations, then keywords
+/// matching the word being typed. Provenance is `static-analysis` when any
+/// analysis-backed item is produced, `unresolved` for an empty result.
 pub fn complete(request: &CompletionRequest) -> Result<CompletionResult, &'static str> {
     validate_request(&request.text)?;
     let parsed = parse(&lex(&request.text));
 
     let mut items: Vec<CompletionItem> = Vec::new();
-    for symbol in &parsed.symbols {
+    for symbol in visible_names(&parsed, request.line) {
         if items.len() >= MAX_COMPLETIONS {
             break;
         }
         items.push(CompletionItem {
             label: symbol.name.clone(),
             kind: symbol_kind_text(symbol.kind),
-            detail: None,
+            detail: Some(display_label(&symbol, 128)),
             insert_text: symbol.name.clone(),
         });
     }
@@ -126,52 +137,161 @@ pub fn complete(request: &CompletionRequest) -> Result<CompletionResult, &'stati
             }
         }
     }
-    items.truncate(MAX_COMPLETIONS);
     let truncated = items.len() >= MAX_COMPLETIONS;
+    let provenance = if items.is_empty() {
+        String::from("unresolved")
+    } else {
+        String::from("static-analysis")
+    };
 
     Ok(CompletionResult {
         request_id: request.request_id.clone(),
         buffer_version: request.buffer_version,
         items,
-        provenance: String::from("static-analysis"),
+        provenance,
         truncated,
     })
 }
 
-/// Hover for one offset: the containing symbol's signature or declaration.
+/// Scope-aware hover for one offset. Resolution distinguishes locals,
+/// parameters and module-level declarations (case-insensitively) and reports
+/// ambiguity explicitly; unresolved names fall back to keyword descriptions.
 pub fn hover(request: &HoverRequest) -> Result<HoverResult, &'static str> {
     validate_request(&request.text)?;
-    let parsed = parse(&lex(&request.text));
+    let tokens = lex(&request.text);
+    let parsed = parse(&tokens);
     let word = current_word(&request.text, request.line, request.column);
     if word.is_empty() {
         return Ok(empty_hover(request));
     }
-    for symbol in &parsed.symbols {
-        if symbol.name.eq_ignore_ascii_case(&word) {
-            return Ok(HoverResult {
-                request_id: request.request_id.clone(),
-                buffer_version: request.buffer_version,
-                contents: format!(
-                    "{} {} (declared at line {})",
-                    symbol_kind_text(symbol.kind),
-                    symbol.name,
-                    symbol.start_line
-                ),
-                provenance: String::from("static-analysis"),
-            });
-        }
-    }
-    // Keywords are documented by kind; unresolved names are explicit.
-    let folded = word.to_ascii_lowercase();
-    if macrovix_vba_language::lexer::KEYWORDS.contains(&folded.as_str()) {
-        return Ok(HoverResult {
+    match resolve_at(&parsed, request.line, &word) {
+        Resolution::Resolved(symbol) => Ok(HoverResult {
             request_id: request.request_id.clone(),
             buffer_version: request.buffer_version,
-            contents: format!("VBA keyword: {word}"),
+            contents: describe(&symbol),
             provenance: String::from("static-analysis"),
-        });
+        }),
+        Resolution::Ambiguous(candidates) => Ok(HoverResult {
+            request_id: request.request_id.clone(),
+            buffer_version: request.buffer_version,
+            contents: describe_ambiguous(&candidates),
+            provenance: String::from("static-analysis"),
+        }),
+        Resolution::Unresolved => {
+            let folded = word.to_ascii_lowercase();
+            if macrovix_vba_language::lexer::KEYWORDS.contains(&folded.as_str()) {
+                return Ok(HoverResult {
+                    request_id: request.request_id.clone(),
+                    buffer_version: request.buffer_version,
+                    contents: truncate_chars(&format!("VBA keyword: {word}"), MAX_HOVER_CHARS),
+                    provenance: String::from("static-analysis"),
+                });
+            }
+            Ok(empty_hover(request))
+        }
     }
-    Ok(empty_hover(request))
+}
+
+/// Signature help at one offset. Token-aware context extraction finds the
+/// call; the authoritative resolver resolves the callee (case-insensitively,
+/// scope-aware). Ambiguous callees produce every candidate with the
+/// `ambiguous` flag — never a silent first pick. Unresolved callees produce
+/// an empty, `unresolved` result.
+pub fn signature(request: &SignatureHelpRequest) -> Result<SignatureHelpResult, &'static str> {
+    validate_request(&request.text)?;
+    let tokens = lex(&request.text);
+    let parsed = parse(&tokens);
+    let empty = SignatureHelpResult {
+        request_id: request.request_id.clone(),
+        buffer_version: request.buffer_version,
+        signatures: Vec::new(),
+        active_signature: 0,
+        active_parameter: 0,
+        ambiguous: false,
+        provenance: String::from("unresolved"),
+    };
+    let Some(context) = signature_context(&request.text, &tokens, request.line, request.column)
+    else {
+        return Ok(empty);
+    };
+    let resolution = resolve_at(&parsed, context.callee_line, &context.callee);
+    let candidates = match resolution {
+        Resolution::Resolved(symbol) => vec![symbol],
+        Resolution::Ambiguous(candidates) => candidates,
+        Resolution::Unresolved => return Ok(empty),
+    };
+    let callables: Vec<_> = candidates
+        .into_iter()
+        .filter(|symbol| {
+            matches!(
+                symbol.kind,
+                SymbolKind::Procedure
+                    | SymbolKind::Function
+                    | SymbolKind::PropertyGet
+                    | SymbolKind::PropertyLet
+                    | SymbolKind::PropertySet
+                    | SymbolKind::Event
+            )
+        })
+        .collect();
+    if callables.is_empty() {
+        return Ok(empty);
+    }
+    let signatures: Vec<SignatureInformation> = callables
+        .iter()
+        .map(|symbol| SignatureInformation {
+            name: symbol.name.clone(),
+            kind: symbol_kind_text(symbol.kind),
+            label: display_label(symbol, 512),
+            parameters: symbol
+                .parameters
+                .iter()
+                .map(|parameter| SignatureParameter {
+                    label: truncate_chars(&parameter_label(parameter), 255),
+                    name: truncate_chars(&parameter.name, 255),
+                    by_ref: parameter.is_byref,
+                    is_optional: parameter.is_optional,
+                    is_param_array: parameter.is_param_array,
+                    is_array: parameter.is_array,
+                    type_text: parameter
+                        .type_text
+                        .as_ref()
+                        .map(|text| truncate_chars(text, 255)),
+                    default_value: parameter
+                        .default_text
+                        .as_ref()
+                        .map(|text| truncate_chars(text, 255)),
+                })
+                .collect(),
+        })
+        .collect();
+    // Active parameter: a named argument resolves by folded name against the
+    // active signature; otherwise the depth-0 comma index. Extra arguments
+    // clamp into the last declared parameter (a ParamArray tail) and never
+    // exceed the contract bound.
+    let mut active_parameter = context.comma_index as u32;
+    if let Some(index) = context.named_argument.as_deref().and_then(|named| {
+        signatures[0]
+            .parameters
+            .iter()
+            .position(|parameter| parameter.name.eq_ignore_ascii_case(named))
+    }) {
+        active_parameter = index as u32;
+    }
+    if let Some(last) = signatures[0].parameters.len().checked_sub(1) {
+        active_parameter = active_parameter.min(last as u32).min(255);
+    } else {
+        active_parameter = 0;
+    }
+    Ok(SignatureHelpResult {
+        request_id: request.request_id.clone(),
+        buffer_version: request.buffer_version,
+        active_signature: 0,
+        active_parameter,
+        ambiguous: signatures.len() > 1,
+        provenance: String::from("static-analysis"),
+        signatures,
+    })
 }
 
 fn empty_hover(request: &HoverRequest) -> HoverResult {
@@ -181,6 +301,35 @@ fn empty_hover(request: &HoverRequest) -> HoverResult {
         contents: String::new(),
         provenance: String::from("unresolved"),
     }
+}
+
+/// Hover text: the deterministic display label plus a scope note for
+/// procedure-local symbols.
+fn describe(symbol: &macrovix_vba_language::ResolvedSymbol) -> String {
+    let mut text = display_label(symbol, 512);
+    if symbol.is_local {
+        if let Some(container) = &symbol.container {
+            text.push_str(" — local to ");
+            text.push_str(container);
+        }
+    } else if symbol.container.is_some() {
+        text.push_str(" — module-level");
+    }
+    truncate_chars(&text, MAX_HOVER_CHARS)
+}
+
+fn describe_ambiguous(candidates: &[macrovix_vba_language::ResolvedSymbol]) -> String {
+    let mut text = format!("Ambiguous name ({} declarations): ", candidates.len());
+    for (index, symbol) in candidates.iter().enumerate().take(3) {
+        if index > 0 {
+            text.push_str("; ");
+        }
+        text.push_str(&display_label(symbol, 128));
+    }
+    if candidates.len() > 3 {
+        text.push_str("; …");
+    }
+    truncate_chars(&text, MAX_HOVER_CHARS)
 }
 
 /// The identifier being completed/hovered at a 1-based line and 0-based
@@ -236,16 +385,26 @@ fn map_symbol_kind(kind: macrovix_vba_language::SymbolKind) -> String {
     }
 }
 
-fn symbol_kind_text(kind: macrovix_vba_language::SymbolKind) -> String {
-    use macrovix_vba_language::SymbolKind as Source;
+fn symbol_kind_text(kind: SymbolKind) -> String {
     match kind {
-        Source::Procedure | Source::Function => String::from("procedure"),
-        Source::Variable | Source::Constant | Source::Parameter => String::from("variable"),
-        Source::PropertyGet | Source::PropertyLet | Source::PropertySet => String::from("property"),
-        Source::Type | Source::Enum | Source::EnumMember => String::from("type"),
-        Source::Event => String::from("event"),
-        Source::Module | Source::Class => String::from("module"),
+        SymbolKind::Procedure | SymbolKind::Function => String::from("procedure"),
+        SymbolKind::Variable => String::from("variable"),
+        SymbolKind::Constant => String::from("constant"),
+        SymbolKind::Parameter => String::from("parameter"),
+        SymbolKind::PropertyGet | SymbolKind::PropertyLet | SymbolKind::PropertySet => {
+            String::from("property")
+        }
+        SymbolKind::Type | SymbolKind::Enum | SymbolKind::EnumMember => String::from("type"),
+        SymbolKind::Event => String::from("event"),
+        SymbolKind::Module | SymbolKind::Class => String::from("module"),
     }
+}
+
+fn truncate_chars(text: &str, maximum: usize) -> String {
+    if text.chars().count() <= maximum {
+        return text.to_string();
+    }
+    text.chars().take(maximum).collect()
 }
 
 fn span(start_line: u32, start_column: u32, end_line: u32, end_column: u32) -> SourceSpan {
@@ -299,21 +458,48 @@ mod tests {
     }
 
     #[test]
-    fn completion_suggests_symbols_then_keywords() {
+    fn completion_is_scope_aware_with_shadowing() {
         let request = CompletionRequest {
             request_id: String::from("req-2"),
             document_key: String::from("src/main.bas"),
             buffer_version: 3,
-            text: String::from("Sub Main()\r\nDim count As Long\r\nEnd Sub\r\ncou"),
-            line: 4,
+            text: String::from(
+                "Dim count As Long\r\nSub Main()\r\nDim count As Long\r\nEnd Sub\r\ncou",
+            ),
+            line: 5,
             column: 3,
         };
         let result = complete(&request).unwrap();
+        // Line 5 is outside Main: only the module-level variable is visible.
+        let count_items: Vec<_> = result
+            .items
+            .iter()
+            .filter(|item| item.label == "count")
+            .collect();
+        assert_eq!(count_items.len(), 1, "{:?}", result.items);
+        assert_eq!(count_items[0].kind, "variable");
+
+        // Inside Main the local shadows the module variable. The caret sits
+        // on the local declaration's own identifier.
+        let inside = CompletionRequest {
+            line: 3,
+            column: 12,
+            ..request
+        };
+        let result = complete(&inside).unwrap();
+        let count_items: Vec<_> = result
+            .items
+            .iter()
+            .filter(|item| item.label == "count")
+            .collect();
+        assert_eq!(count_items.len(), 1, "{:?}", result.items);
         assert!(
-            result
-                .items
-                .iter()
-                .any(|item| item.label == "count" && item.kind == "variable")
+            count_items[0]
+                .detail
+                .as_deref()
+                .is_some_and(|detail| detail.contains("Dim count")),
+            "{:?}",
+            count_items[0]
         );
         assert!(
             result
@@ -325,21 +511,47 @@ mod tests {
     }
 
     #[test]
-    fn hover_resolves_declared_names_and_reports_unresolved() {
+    fn completion_reports_unresolved_provenance_when_nothing_matches() {
+        let request = CompletionRequest {
+            request_id: String::from("req-2b"),
+            document_key: String::from("src/main.bas"),
+            buffer_version: 3,
+            text: String::from("\r\n"),
+            line: 2,
+            column: 0,
+        };
+        let result = complete(&request).unwrap();
+        assert!(result.items.is_empty());
+        assert_eq!(result.provenance, "unresolved");
+    }
+
+    #[test]
+    fn hover_resolves_scope_aware_symbols_and_reports_unresolved() {
         let request = HoverRequest {
             request_id: String::from("req-3"),
             document_key: String::from("src/main.bas"),
             buffer_version: 1,
-            text: String::from("Sub Main()\r\nEnd Sub\r\n"),
-            line: 1,
+            text: String::from(
+                "Dim count As Long\r\nSub Main()\r\nDim count As String\r\nx = count\r\nEnd Sub\r\n",
+            ),
+            line: 4,
             column: 6,
         };
         let result = hover(&request).unwrap();
-        assert!(result.contents.contains("Main"));
         assert_eq!(result.provenance, "static-analysis");
+        assert!(
+            result.contents.contains("Dim count As String"),
+            "{}",
+            result.contents
+        );
+        assert!(
+            result.contents.contains("local to Main"),
+            "{}",
+            result.contents
+        );
 
-        // Hovering an undeclared identifier resolves to nothing and reports
-        // the explicit unresolved provenance.
+        // An undeclared identifier resolves to nothing and reports the
+        // explicit unresolved provenance.
         let undeclared = HoverRequest {
             request_id: String::from("req-3b"),
             text: String::from("Sub Main()\r\nEnd Sub\r\nxyz\r\n"),
@@ -350,6 +562,119 @@ mod tests {
         let empty = hover(&undeclared).unwrap();
         assert!(empty.contents.is_empty());
         assert_eq!(empty.provenance, "unresolved");
+    }
+
+    #[test]
+    fn hover_reports_ambiguity_instead_of_picking() {
+        let request = HoverRequest {
+            request_id: String::from("req-3c"),
+            document_key: String::from("src/main.bas"),
+            buffer_version: 1,
+            text: String::from("Sub Foo()\r\nEnd Sub\r\nSub Foo()\r\nEnd Sub\r\nFoo\r\n"),
+            line: 5,
+            column: 1,
+        };
+        let result = hover(&request).unwrap();
+        assert_eq!(result.provenance, "static-analysis");
+        assert!(result.contents.contains("Ambiguous"), "{}", result.contents);
+    }
+
+    #[test]
+    fn signature_help_resolves_the_callee_and_active_parameter() {
+        let request = SignatureHelpRequest {
+            request_id: String::from("req-4"),
+            document_key: String::from("src/main.bas"),
+            buffer_version: 1,
+            text: String::from(
+                "Sub DoThing(ByVal count As Long, Optional caption As String = \"x\")\r\nEnd Sub\r\nSub Main()\r\nDoThing(1, cap\r\nEnd Sub\r\n",
+            ),
+            line: 4,
+            column: 12,
+        };
+        let result = signature(&request).unwrap();
+        assert_eq!(result.provenance, "static-analysis");
+        assert!(!result.ambiguous);
+        assert_eq!(result.signatures.len(), 1);
+        let signature = &result.signatures[0];
+        assert_eq!(signature.name, "DoThing");
+        assert_eq!(
+            signature.label,
+            "Sub DoThing(ByVal count As Long, Optional caption As String = \"x\")"
+        );
+        assert_eq!(signature.parameters.len(), 2);
+        assert!(signature.parameters[0].label.starts_with("ByVal count"));
+        assert!(signature.parameters[1].is_optional);
+        assert_eq!(
+            signature.parameters[1].default_value.as_deref(),
+            Some("\"x\"")
+        );
+        assert_eq!(result.active_parameter, 1);
+    }
+
+    #[test]
+    fn signature_help_resolves_named_arguments_by_name() {
+        let request = SignatureHelpRequest {
+            request_id: String::from("req-4b"),
+            document_key: String::from("src/main.bas"),
+            buffer_version: 1,
+            text: String::from(
+                "Sub DoThing(ByVal count As Long, ByVal caption As String)\r\nEnd Sub\r\nSub Main()\r\nDoThing(count:=1, caption:=\"x\"\r\nEnd Sub\r\n",
+            ),
+            line: 4,
+            column: 9,
+        };
+        let result = signature(&request).unwrap();
+        assert_eq!(result.active_parameter, 0, "{:?}", result.signatures);
+    }
+
+    #[test]
+    fn signature_help_lists_ambiguous_candidates() {
+        let request = SignatureHelpRequest {
+            request_id: String::from("req-4c"),
+            document_key: String::from("src/main.bas"),
+            buffer_version: 1,
+            text: String::from(
+                "Sub Foo(a As Long)\r\nEnd Sub\r\nSub Foo(b As String)\r\nEnd Sub\r\nSub Main()\r\nFoo(1, \r\nEnd Sub\r\n",
+            ),
+            line: 6,
+            column: 7,
+        };
+        let result = signature(&request).unwrap();
+        assert_eq!(result.provenance, "static-analysis");
+        assert!(result.ambiguous);
+        assert_eq!(result.signatures.len(), 2);
+        assert!(result.signatures[0].label.contains("a As Long"));
+        assert!(result.signatures[1].label.contains("b As String"));
+    }
+
+    #[test]
+    fn signature_help_reports_unresolved_callees() {
+        let request = SignatureHelpRequest {
+            request_id: String::from("req-4d"),
+            document_key: String::from("src/main.bas"),
+            buffer_version: 1,
+            text: String::from("Sub Main()\r\nMissing(1, \r\nEnd Sub\r\n"),
+            line: 2,
+            column: 12,
+        };
+        let result = signature(&request).unwrap();
+        assert_eq!(result.provenance, "unresolved");
+        assert!(result.signatures.is_empty());
+        assert!(!result.ambiguous);
+    }
+
+    #[test]
+    fn signature_help_ignores_non_calls() {
+        let request = SignatureHelpRequest {
+            request_id: String::from("req-4e"),
+            document_key: String::from("src/main.bas"),
+            buffer_version: 1,
+            text: String::from("Sub Main()\r\nx = 1\r\nEnd Sub\r\n"),
+            line: 2,
+            column: 5,
+        };
+        let result = signature(&request).unwrap();
+        assert_eq!(result.provenance, "unresolved");
     }
 
     #[test]
@@ -364,7 +689,7 @@ mod tests {
         // A multi-byte character before the word: UTF-16 column arithmetic must
         // still extract the identifier.
         let request = HoverRequest {
-            request_id: String::from("req-4"),
+            request_id: String::from("req-5"),
             document_key: String::from("src/main.bas"),
             buffer_version: 1,
             text: String::from("' \u{e9} \u{dc}n\u{ef}code\nSub Main\n"),

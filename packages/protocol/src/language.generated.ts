@@ -230,6 +230,93 @@ export function isHoverResult(value: unknown): value is HoverResult {
   return true;
 }
 
+export type ParameterIndex = number;
+export function isParameterIndex(value: unknown): value is ParameterIndex {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 255;
+}
+
+export interface SignatureParameter {
+  readonly label: string;
+  readonly name: string;
+  readonly byRef: boolean;
+  readonly isOptional: boolean;
+  readonly isParamArray: boolean;
+  readonly isArray: boolean;
+  readonly typeText?: string;
+  readonly defaultValue?: string;
+}
+export function isSignatureParameter(value: unknown): value is SignatureParameter {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["label","name","byRef","isOptional","isParamArray","isArray","typeText","defaultValue"].includes(key))) return false;
+  if (!(isStringLength(value.label, 1, 255))) return false;
+  if (!(isStringLength(value.name, 1, 255))) return false;
+  if (!(typeof value.byRef === "boolean")) return false;
+  if (!(typeof value.isOptional === "boolean")) return false;
+  if (!(typeof value.isParamArray === "boolean")) return false;
+  if (!(typeof value.isArray === "boolean")) return false;
+  if (value.typeText !== undefined && !(isStringLength(value.typeText, 0, 255))) return false;
+  if (value.defaultValue !== undefined && !(isStringLength(value.defaultValue, 0, 255))) return false;
+  return true;
+}
+
+export interface SignatureInformation {
+  readonly name: string;
+  readonly kind: string;
+  readonly label: string;
+  readonly parameters: readonly SignatureParameter[];
+}
+export function isSignatureInformation(value: unknown): value is SignatureInformation {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["name","kind","label","parameters"].includes(key))) return false;
+  if (!(isStringLength(value.name, 1, 255))) return false;
+  if (!(isStringLength(value.kind, 1, 32))) return false;
+  if (!(isStringLength(value.label, 1, 512))) return false;
+  if (!(Array.isArray(value.parameters) && value.parameters.every(isSignatureParameter))) return false;
+  return true;
+}
+
+export interface SignatureHelpRequest {
+  readonly requestId: RequestId;
+  readonly documentKey: DocumentKey;
+  readonly bufferVersion: BufferVersion;
+  readonly text: string;
+  readonly line: Line;
+  readonly column: Column;
+}
+export function isSignatureHelpRequest(value: unknown): value is SignatureHelpRequest {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["requestId","documentKey","bufferVersion","text","line","column"].includes(key))) return false;
+  if (!(isRequestId(value.requestId))) return false;
+  if (!(isDocumentKey(value.documentKey))) return false;
+  if (!(isBufferVersion(value.bufferVersion))) return false;
+  if (!(isStringLength(value.text, 0, 2097152))) return false;
+  if (!(isLine(value.line))) return false;
+  if (!(isColumn(value.column))) return false;
+  return true;
+}
+
+export interface SignatureHelpResult {
+  readonly requestId: RequestId;
+  readonly bufferVersion: BufferVersion;
+  readonly signatures: readonly SignatureInformation[];
+  readonly activeSignature: ParameterIndex;
+  readonly activeParameter: ParameterIndex;
+  readonly ambiguous: boolean;
+  readonly provenance: Provenance;
+}
+export function isSignatureHelpResult(value: unknown): value is SignatureHelpResult {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["requestId","bufferVersion","signatures","activeSignature","activeParameter","ambiguous","provenance"].includes(key))) return false;
+  if (!(isRequestId(value.requestId))) return false;
+  if (!(isBufferVersion(value.bufferVersion))) return false;
+  if (!(Array.isArray(value.signatures) && value.signatures.every(isSignatureInformation))) return false;
+  if (!(isParameterIndex(value.activeSignature))) return false;
+  if (!(isParameterIndex(value.activeParameter))) return false;
+  if (!(typeof value.ambiguous === "boolean")) return false;
+  if (!(isProvenance(value.provenance))) return false;
+  return true;
+}
+
 export const LANGUAGE_TYPES = [
   "DocumentKey",
   "RelativePath",
@@ -250,6 +337,11 @@ export const LANGUAGE_TYPES = [
   "CompletionResult",
   "HoverRequest",
   "HoverResult",
+  "ParameterIndex",
+  "SignatureParameter",
+  "SignatureInformation",
+  "SignatureHelpRequest",
+  "SignatureHelpResult",
 ] as const;
 
 export type LanguageType = (typeof LANGUAGE_TYPES)[number];
@@ -306,6 +398,11 @@ export function checkWorkbenchValue(type: LanguageType, value: unknown): boolean
     case "CompletionResult": return isCompletionResult(value);
     case "HoverRequest": return isHoverRequest(value);
     case "HoverResult": return isHoverResult(value);
+    case "ParameterIndex": return isParameterIndex(value);
+    case "SignatureParameter": return isSignatureParameter(value);
+    case "SignatureInformation": return isSignatureInformation(value);
+    case "SignatureHelpRequest": return isSignatureHelpRequest(value);
+    case "SignatureHelpResult": return isSignatureHelpResult(value);
     default: return false;
   }
 }
