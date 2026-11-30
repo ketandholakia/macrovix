@@ -213,6 +213,12 @@ impl Store {
     pub async fn close(self) {
         self.pool.close().await;
     }
+
+    /// A shared handle to the underlying pool for sibling persistence layers
+    /// (the workbench store runs on the same connection pool and migrations).
+    pub fn pool_handle(&self) -> &SqlitePool {
+        &self.pool
+    }
 }
 
 #[cfg(test)]

@@ -928,8 +928,17 @@ impl From<std::io::Error> for ProjectError {
 
 #[cfg(windows)]
 mod fs_security;
+mod store;
 #[cfg(test)]
 mod tests;
 
 #[cfg(test)]
 mod migration_tests;
+
+#[cfg(test)]
+mod store_tests;
+
+pub use store::{
+    MAX_RECENT_PROJECTS, MAX_RECOVERY_BUFFER_BYTES, MAX_RECOVERY_BUFFERS_PER_PROJECT,
+    MAX_RECOVERY_PROJECT_BYTES, RecentProject, RecoveryBufferRecord, WorkbenchStore,
+};
