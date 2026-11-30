@@ -96,3 +96,33 @@ A revoked or expired grant is refused on the very next command. A
 The frontend can only call commands the capability file grants, and even a
 granted mutation is refused unless the Rust-side gate (trust + grant) passes.
 Both gates fail closed; neither alone enables a filesystem write.
+
+## 6. PENDING operator decision — CSP `style-src` allowance for Monaco
+
+Real-window verification (section 8 evidence) captured Monaco 0.58.0 injecting
+four inline-style blocks, which the current CSP (`default-src 'self'`, no
+`unsafe-inline`) blocks:
+
+```
+sha256-1njxzdDs7AMcT/2CZuda5wck2AekNM0e8Fdhyugs+fs=
+sha256-YUkg6HxSpJ+QbxmPWihGnTSpnVZrlZ4hHiF4a917zb4=
+sha256-09uXW+0VzePVCer5PoYChriIfYeI2uu+oN6cW3rtwSU=
+sha256-rItPwDa7UW4lp9r8HtpJJ5j/SKhS+I1OImMaJ1tB4mI=
+```
+
+**No change has been applied.** Editing and saving work; the violations degrade
+Monaco's inline styling (decorations/measurement) and would be flagged by CSP
+auditing. The proposed minimal, hash-pinned allowance — strictly narrower than
+`unsafe-inline` — would be:
+
+```diff
+-  "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
++  "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; style-src 'self' 'sha256-1njxzdDs7AMcT/2CZuda5wck2AekNM0e8Fdhyugs+fs=' 'sha256-YUkg6HxSpJ+QbxmPWihGnTSpnVZrlZ4hHiF4a917zb4=' 'sha256-09uXW+0VzePVCer5PoYChriIfYeI2uu+oN6cW3rtwSU=' 'sha256-rItPwDa7UW4lp9r8HtpJJ5j/SKhS+I1OImMaJ1tB4mI='"
+```
+
+If verification shows Monaco also mutates inline `style` **attributes**
+(needing `unsafe-hashes` + the same hashes), that will be reported before any
+change. The hashes are pinned per Monaco 0.58.0 build and must be re-pinned on
+dependency upgrades (add to the upgrade checklist). This is presented
+separately per the standing CSP approval gate; editing functionality does not
+depend on it being applied.
