@@ -2033,6 +2033,7 @@ dependencies = [
  "macrovix-database",
  "macrovix-platform-core",
  "macrovix-protocol",
+ "macrovix-security",
  "serde",
  "serde_json",
  "sqlx",

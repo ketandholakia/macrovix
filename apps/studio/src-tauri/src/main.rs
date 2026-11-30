@@ -267,7 +267,13 @@ async fn request(
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
-            let directory = app.path().app_local_data_dir()?;
+            // Debug builds honor MACROVIX_DATA_DIR so acceptance tests can run
+            // against a disposable state directory; release builds always use
+            // the standard application data directory.
+            let directory = match (cfg!(debug_assertions), std::env::var("MACROVIX_DATA_DIR")) {
+                (true, Ok(override_directory)) => std::path::PathBuf::from(override_directory),
+                _ => app.path().app_local_data_dir()?,
+            };
             std::fs::create_dir_all(&directory)?;
             let store =
                 tauri::async_runtime::block_on(Store::open(&directory.join("studio.sqlite3")))
@@ -385,10 +391,17 @@ mod security_tests {
     /// operator-approved commands. The Phase 2 workbench commands are registered in
     /// the ACL manifest (so their typed permission artifacts exist for review) but
     /// are NOT granted: the proposed grant diff awaits operator approval.
+    /// The final exact-allowlist regression test (replaces the pre-activation
+    /// `workbench_mutation_commands_are_not_granted_yet` gate after operator
+    /// approval of the matching diff): the capability file grants exactly the
+    /// four operator-approved Phase 1 commands plus the fourteen reviewed
+    /// Phase 2 workbench permissions — main window only, no wildcards, no
+    /// shell, filesystem-plugin, HTTP, dialog or process permissions.
     #[test]
-    fn capability_grants_exactly_the_four_registered_commands() {
+    fn capability_grants_exactly_the_approved_allowlist() {
         let capabilities: Value =
             serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
+        assert_eq!(capabilities["windows"], json!(["main"]));
         let mut permissions: Vec<&str> = capabilities["permissions"]
             .as_array()
             .expect("capability permissions must be a list")
@@ -406,32 +419,75 @@ mod security_tests {
                 "allow-connect-mock",
                 "allow-disconnect-mock",
                 "allow-load-settings",
-                "allow-save-settings"
+                "allow-save-settings",
+                "allow-workbench-create-project",
+                "allow-workbench-delete-document",
+                "allow-workbench-discard-recovery-buffer",
+                "allow-workbench-export-document-pair",
+                "allow-workbench-import-document-pair",
+                "allow-workbench-list-directory",
+                "allow-workbench-list-projects",
+                "allow-workbench-project-state",
+                "allow-workbench-read-document",
+                "allow-workbench-rename-document",
+                "allow-workbench-save-document",
+                "allow-workbench-save-editor-session",
+                "allow-workbench-save-layout",
+                "allow-workbench-save-recovery-buffer",
             ]
         );
-        assert_eq!(capabilities["windows"], json!(["main"]));
+        for granted in &permissions {
+            assert!(
+                !granted.contains("shell") && !granted.contains("fs:") && !granted.contains("http"),
+                "{granted} must never appear in the allowlist"
+            );
+        }
     }
 
-    /// Every workbench mutation command is registered for the reviewable
-    /// permission artifacts but must NOT be granted until the operator approves
-    /// the diff — the frontend-side gate alone is never sufficient.
+    /// Every registered workbench command has exactly one matching allow grant —
+    /// no command can be invoked without an explicit reviewed permission, and no
+    /// grant exists without a registered command.
     #[test]
-    fn workbench_mutation_commands_are_not_granted_yet() {
+    fn every_workbench_command_is_individually_granted() {
         let capabilities: Value =
             serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
-        let granted = capabilities["permissions"].as_array().unwrap();
-        for mutation in [
+        let granted: Vec<String> = capabilities["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| {
+                value
+                    .as_str()
+                    .unwrap()
+                    .trim_start_matches("allow-")
+                    .to_string()
+            })
+            .collect();
+        let build: &str = include_str!("../build.rs");
+        for command in [
+            "workbench_list_projects",
+            "workbench_project_state",
+            "workbench_list_directory",
+            "workbench_read_document",
+            "workbench_export_document_pair",
             "workbench_create_project",
             "workbench_save_document",
             "workbench_rename_document",
             "workbench_delete_document",
             "workbench_import_document_pair",
+            "workbench_save_editor_session",
+            "workbench_save_layout",
+            "workbench_save_recovery_buffer",
+            "workbench_discard_recovery_buffer",
         ] {
+            let identifier = command.replace('_', "-");
             assert!(
-                !granted
-                    .iter()
-                    .any(|value| value.as_str() == Some(&format!("allow-{mutation}"))),
-                "{mutation} must not be granted before operator approval"
+                granted.iter().any(|value| value == &identifier),
+                "{command} must be individually granted"
+            );
+            assert!(
+                build.contains(&format!(r#""{command}""#)),
+                "{command} must be registered"
             );
         }
     }

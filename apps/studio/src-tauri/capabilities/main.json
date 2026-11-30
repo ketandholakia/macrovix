@@ -1,6 +1,25 @@
 {
   "identifier": "main",
-  "description": "Local workbench settings and simulated bridge only.",
+  "description": "Local workbench, settings and simulated bridge only.",
   "windows": ["main"],
-  "permissions": ["allow-load-settings", "allow-save-settings", "allow-connect-mock", "allow-disconnect-mock"]
+  "permissions": [
+    "allow-load-settings",
+    "allow-save-settings",
+    "allow-connect-mock",
+    "allow-disconnect-mock",
+    "allow-workbench-list-projects",
+    "allow-workbench-project-state",
+    "allow-workbench-list-directory",
+    "allow-workbench-read-document",
+    "allow-workbench-export-document-pair",
+    "allow-workbench-create-project",
+    "allow-workbench-save-document",
+    "allow-workbench-rename-document",
+    "allow-workbench-delete-document",
+    "allow-workbench-import-document-pair",
+    "allow-workbench-save-editor-session",
+    "allow-workbench-save-layout",
+    "allow-workbench-save-recovery-buffer",
+    "allow-workbench-discard-recovery-buffer"
+  ]
 }

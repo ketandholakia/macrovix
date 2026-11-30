@@ -8,6 +8,7 @@ rust-version.workspace = true
 macrovix-protocol = { path = "../protocol" }
 macrovix-database = { path = "../database" }
 macrovix-platform-core = { path = "../platform-core" }
+macrovix-security = { path = "../security" }
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true

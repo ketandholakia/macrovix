@@ -6,6 +6,7 @@ import {
   type ActivityView, type EditorTab, type MockSession, type OutputEntry, type Settings, type Theme,
 } from "./bridge";
 import { MockWorkbenchAdapter } from "./mock-adapter";
+import { ProductionWorkbenchAdapter } from "./workbench-api";
 import { ModelRegistry, VBA_LANGUAGE_CONFIG, VBA_MONARCH_LANGUAGE } from "./editor";
 import * as monaco from "monaco-editor";
 import "./styles.css";
@@ -19,7 +20,12 @@ monaco.languages.register({ id: "vba" });
 monaco.languages.setLanguageConfiguration("vba", VBA_LANGUAGE_CONFIG);
 monaco.languages.setMonarchTokensProvider("vba", VBA_MONARCH_LANGUAGE);
 
-const adapter = new MockWorkbenchAdapter();
+// Production services are authoritative: the real adapter drives the typed,
+// authorized Tauri commands. The in-memory mock adapter remains for isolated
+// frontend unit tests only and is never used to fake production responses.
+const adapter = import.meta.env.VITE_MOCK_WORKBENCH === "1"
+  ? new MockWorkbenchAdapter()
+  : new ProductionWorkbenchAdapter();
 
 type DirEntries = { relativePath: string; isDirectory: boolean }[];
 
