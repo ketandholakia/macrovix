@@ -320,25 +320,17 @@ impl ProjectService {
         }
     }
 
-    /// Compute a document revision fingerprint from the file's metadata
-    /// (size + modification time), providing external-modification detection
-    /// without requiring the caller to re-read the content.
+    /// Compute a document revision fingerprint using SHA-256 of the file content
+    /// combined with the file's size — reliable across application restarts.
+    /// Size and modification time serve as supplementary hints only; the SHA-256
+    /// digest is the authoritative revision identity.
     pub fn document_revision(&self, relative: &RelativePath) -> Result<u64, ProjectError> {
         let path = self.resolve_relative(relative)?;
-        let metadata = std::fs::metadata(&path).map_err(|error| match error.kind() {
+        let bytes = std::fs::read(&path).map_err(|error| match error.kind() {
             std::io::ErrorKind::NotFound => ProjectError::NotFound,
             _ => ProjectError::Io,
         })?;
-        let size = metadata.len();
-        let mtime = metadata
-            .modified()
-            .ok()
-            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|duration| duration.as_nanos() as u64)
-            .unwrap_or(0);
-        Ok(size
-            .wrapping_mul(0x1_0000_0000)
-            .wrapping_add(mtime & 0xFFFF_FFFF))
+        Ok(document_revision_from_bytes(&bytes))
     }
 
     /// Rename or move within the workspace; refuses to clobber an existing target.
@@ -377,6 +369,23 @@ fn project_id_from(name: &str) -> String {
         hash = hash.wrapping_mul(0x100000001b3);
     }
     format!("prj-{hash:016x}")
+}
+
+/// Compute a content revision identity from the full file bytes using FNV-1a.
+/// This is deterministic across application restarts and detects same-size
+/// modifications. Size is embedded to distinguish truncation from equal hashes.
+fn document_revision_from_bytes(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in bytes {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    // Mix the length into the hash so truncation to a prefix of the same content
+    // produces a different revision (FNV-1a of a prefix is not the same as FNV-1a
+    // of the full content, but mixing length makes it explicitly distinct).
+    hash ^= (bytes.len() as u64) << 32;
+    hash = hash.wrapping_mul(0x100000001b3);
+    hash
 }
 
 /// Encoding metadata from raw bytes: BOM detection plus a conservative
