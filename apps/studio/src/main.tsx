@@ -278,17 +278,9 @@ function Workbench() {
     return () => window.clearTimeout(handle);
   }, [adapter, tabs]);
 
-  // A successful save removes the now-redundant recovery buffer.
-  useEffect(() => {
-    if (adapter instanceof MockWorkbenchAdapter) return;
-    if (!adapter.currentProjectId) return;
-    for (const tab of tabs) {
-      if (tab.dirty) continue;
-      void adapter
-        .discardRecovery(tab.documentKey.slice(0, 64))
-        .catch(() => undefined);
-    }
-  }, [adapter, tabs]);
+  // A successful save removes the now-redundant recovery buffer (done in the
+  // save path, not on every tab change — the startup restore must never delete
+  // recovery data for documents whose disk content lacks the unsaved edits).
 
   // Debounced editor-session persistence (tabs + active document).
   useEffect(() => {
@@ -708,11 +700,18 @@ function Workbench() {
     lineEnding: LineEndingKind,
   ) {
     const key = relativePath.toLowerCase();
-    modelRegistry.getOrCreate(key, relativePath, content, lineEnding);
+    const model = modelRegistry.getOrCreate(key, relativePath, content, lineEnding);
+    // The model may already exist (startup restore opened the disk version):
+    // applying the recovered content must win over the disk text.
+    model.model.setValue(content);
     modelRegistry.markUnsaved(key);
     setTabs((prev) =>
       prev.some((tab) => tab.documentKey === key)
-        ? prev
+        ? prev.map((tab) =>
+            tab.documentKey === key
+              ? { ...tab, content, dirty: true, encoding, lineEnding }
+              : tab,
+          )
         : [...prev, {
             documentKey: key,
             relativePath,
@@ -910,8 +909,13 @@ function Workbench() {
       }
       const subscription = docModel.model.onDidChangeContent(() => {
         const dirty = modelRegistry.isDirty(activeKey);
+        // Keep tab.content in sync so recovery snapshots and the session
+        // persistence always carry the current unsaved text.
+        const content = docModel.model.getValue();
         setTabs((prev) =>
-          prev.map((tab) => (tab.documentKey === activeKey ? { ...tab, dirty } : tab)),
+          prev.map((tab) =>
+            tab.documentKey === activeKey ? { ...tab, dirty, content } : tab,
+          ),
         );
       });
       const cursorSubscription = editor.onDidChangeCursorPosition(() => {
@@ -1010,6 +1014,10 @@ function Workbench() {
       setTabs((prev) =>
         prev.map((entry) => (entry.documentKey === activeTabKey ? { ...entry, dirty: false, content } : entry)),
       );
+      // The content is now on disk: the recovery buffer is redundant.
+      if (!(adapter instanceof MockWorkbenchAdapter)) {
+        void adapter.discardRecovery(activeTabKey.slice(0, 64)).catch(() => undefined);
+      }
       addOutputEntry("info", `Saved ${docModel.relativePath} (${tab.encoding}).`);
     } catch (error) {
       const message = String(error);

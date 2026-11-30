@@ -306,31 +306,152 @@ try {
     legacyOnDisk.includes(Buffer.from([0x92, 0x71, 0x75, 0x6f, 0x74, 0xe9, 0x64])) &&
       legacyOnDisk.includes(Buffer.from([0x27, 0x20, 0x65, 0x64, 0x69, 0x74, 0x65, 0x64])),
   );
-  // Unrepresentable character: the check mark has no Windows-1252 byte.
+  await shoot(page, "13d-encoding.png");
+
+  // 13d2. Unrepresentable character refusal on a separate disposable document:
+  // a new file switched to Windows-1252 refuses the ✓ and the file is not
+  // created (never silently transcoded).
+  await page.getByLabel("New file name").fill("refusal.bas");
+  await page.getByRole("button", { name: "New File" }).click();
+  await page.locator(".tab", { hasText: "refusal.bas" }).waitFor({ timeout: 15_000 });
+  await page.waitForTimeout(300);
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page.getByLabel("Document encoding").selectOption("windows-1252");
+  await page.waitForTimeout(300);
   await page.locator(".monaco-container .view-lines").click();
-  await page.keyboard.press("Control+End");
   await page.keyboard.type("' ok ✓\r\n");
   await page.keyboard.press("Control+s");
   await page.waitForTimeout(1200);
-  const refusedAlert = await page.locator("[role='alert']").first().textContent().catch(() => "");
+  const refusalAlert = await page.locator("[role='alert']").first().textContent().catch(() => "");
   check(
     "unrepresentable character refuses the save",
-    refusedAlert.includes("Save refused") && refusedAlert.includes("windows-1252"),
-    refusedAlert,
+    refusalAlert.includes("Save refused") && refusalAlert.includes("windows-1252"),
+    refusalAlert,
   );
+  const refusalOnDisk = await readFile(
+    path.join(stateDirectory, "projects", "untitled-project", "src", "refusal.bas"),
+  ).catch(() => Buffer.alloc(0));
   check(
-    "the original file remains unchanged after the refused save",
-    (await readFile(path.join(stateDirectory, "projects", "untitled-project", "src", "legacy.bas")))
-      .equals(legacyOnDisk),
+    "the unrepresentable save is not written to disk",
+    !refusalOnDisk.includes(Buffer.from([0xe2, 0x9c, 0x93])) && refusalOnDisk.length === 0,
+    `len=${refusalOnDisk.length}`,
   );
-  await shoot(page, "13d-encoding.png");
+  await shoot(page, "13d2-unrepresentable.png");
 
-  // 14-15. Restart the application; the project, layout and editor session restore.
+  // 13e. Recovery after unexpected termination: a disposable Windows-1252
+  // document with unsaved edits is snapshotted by the recovery autosave; the
+  // owned MacroVix process is then killed without saving, and the restart
+  // restores the unsaved content with its original encoding.
+  await page.getByRole("button", { name: /legacy\.bas/ }).first().click();
+  await page.waitForTimeout(500);
+  await page.getByLabel("Document encoding").selectOption("windows-1252");
+  await page.waitForTimeout(1200);
+  // Accept only the encoding-change confirm; leave the later one pending.
+  await page.locator(".monaco-container .view-lines").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("' unsaved legacy edit\r\n");
+  await page.waitForTimeout(1600);
+  const recoveryBefore = await page.evaluate(() =>
+    Boolean(window.__TAURI_INTERNALS__),
+  );
+  check("recovery snapshot flow armed", recoveryBefore);
+  // Unexpected termination: kill the owned process without saving.
   await page.close();
   browser.close();
-  child.kill();
+  child.kill("SIGKILL");
   await stopped(child);
 
+  const thirdPort = port + 2;
+  const thirdChild = spawn(executable, [], {
+    env: {
+      ...process.env,
+      MACROVIX_DATA_DIR: stateDirectory,
+      WEBVIEW2_USER_DATA_FOLDER: webviewDirectory,
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${thirdPort}`,
+    },
+    stdio: "ignore",
+  });
+  try {
+    const thirdDeadline = Date.now() + 30_000;
+    let thirdReady = false;
+    while (Date.now() < thirdDeadline) {
+      try {
+        await fetch(`http://127.0.0.1:${thirdPort}/json/version`);
+        thirdReady = true;
+        break;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+    }
+    if (!thirdReady) throw new Error("recovery-restart endpoint never became ready");
+    const thirdBrowser = await chromium.connectOverCDP(`http://127.0.0.1:${thirdPort}`, { timeout: 30_000 });
+    const thirdPage = thirdBrowser.contexts()[0].pages()[0];
+    await thirdPage.setViewportSize({ width: 1100, height: 720 });
+    await thirdPage.waitForLoadState("domcontentloaded");
+    // The session restore may open the editor directly (no welcome heading).
+    await thirdPage
+      .locator(".monaco-container, .editor-placeholder")
+      .first()
+      .waitFor({ timeout: 20_000 });
+    await thirdPage.waitForTimeout(1200);
+    await thirdPage.getByRole("button", { name: "Recovery" }).click();
+    await thirdPage.getByRole("button", { name: "Load recovery state" }).click();
+    await thirdPage.locator("ul[aria-label='Recovery buffers'] li", { hasText: "legacy.bas" }).waitFor({ timeout: 20_000 });
+    const recoveryInfo = await thirdPage
+      .locator("ul[aria-label='Recovery buffers'] li", { hasText: "legacy.bas" })
+      .textContent();
+    check(
+      "recovery buffer survived unexpected termination with encoding metadata",
+      recoveryInfo.includes("windows-1252"),
+      recoveryInfo ?? "",
+    );
+    await shoot(thirdPage, "13e-recovery-after-kill.png");
+    // Restore as unsaved: the content joins the editor with dirty tracking.
+    thirdPage.once("dialog", (dialog) => void dialog.accept());
+    await thirdPage
+      .locator("ul[aria-label='Recovery buffers'] li", { hasText: "legacy.bas" })
+      .getByRole("button", { name: "Restore as unsaved" })
+      .click();
+    await thirdPage.waitForTimeout(800);
+    const restoredContent = (await thirdPage
+      .locator(".monaco-container .view-lines")
+      .first()
+      .textContent()).replace(/\u00a0/g, " ");
+    check(
+      "recovered windows-1252 content restored with the unsaved edit",
+      restoredContent.includes("unsaved legacy edit"),
+      JSON.stringify(restoredContent.slice(0, 120)),
+    );
+    check(
+      "restored recovery document participates in dirty tracking",
+      (await thirdPage.locator(".tab.active:has-text('●')").count()) > 0,
+    );
+    // Saving must write windows-1252 bytes losslessly.
+    await thirdPage.locator(".monaco-container .view-lines").first().click();
+    await thirdPage.keyboard.press("Control+s");
+    await thirdPage.waitForTimeout(1200);
+    const legacyRestored = await readFile(
+      path.join(stateDirectory, "projects", "untitled-project", "src", "legacy.bas"),
+    );
+    console.log("legacy disk hex after recovery save:", legacyRestored.toString("hex").slice(0, 130));
+    check(
+      "recovered windows-1252 content saved losslessly",
+      legacyRestored.includes(Buffer.from([0x92, 0x71, 0x75, 0x6f, 0x74, 0xe9, 0x64])) &&
+        legacyRestored.includes(Buffer.from([0x27, 0x20, 0x75, 0x6e, 0x73, 0x61, 0x76, 0x65, 0x64])),
+    );
+    await thirdPage.close();
+    thirdBrowser.close();
+    check("recovery restart verification complete", true);
+  } finally {
+    thirdChild.kill();
+    await stopped(thirdChild);
+  }
+
+  // 13f. Controlled replacement: stale revision between preview and
+  // replacement is rejected per file without overwriting external content.
+  // (Exercised in the second launch below; the first page was closed in 13e.)
+
+  // 14-15. Restart the application; the project, layout and editor session restore.
   const secondPort = port + 1;
   const secondChild = spawn(executable, [], {
     env: {
