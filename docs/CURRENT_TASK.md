@@ -1,12 +1,12 @@
-# Current task - Phase 2 (acceptance gates passed; exit review prepared)
+# Current task - Phase 2 (final implementation round; clean-checkout verification pending)
 
-**Phase 0 COMPLETE. Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)). Phase 2 IN PROGRESS — all operator-approved gates passed this round.**
+**Phase 0 COMPLETE. Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)). Phase 2 IN PROGRESS — final functional round complete except the listed remainders.**
 
-This round: migration 0005 verified transactionally (3 isolated-DB tests); filesystem final security gate closed ([ADR-035](adr/ADR-035.md) — pinned root/ancestor/target identities, handle-relative commits, reparse refusal, marker-verified interrupted-replacement recovery, 53-bit JS-safe revision tokens; 48 workbench tests); WorkbenchWrite authorization tested (unknown workspace, wrong scope, expiry, revocation, trust removal); FRM/FRX explicit-reference integrity guard; **the reviewed permission diff activated** (exact-allowlist regression tests); production adapter wired to the React workbench; the 21-check real-window acceptance workflow passes (evidence screenshots in `docs/evidence/phase-02/`); **full `scripts/verify.ps1` = exit 0** with all suites green.
+This round: migration 0005 verified; filesystem final gate closed ([ADR-035](adr/ADR-035.md)); WorkbenchWrite authorization tested; FRM/FRX reference-integrity guard; **full opaque revision tokens** (`mvxrev-` + 64-hex SHA-256; contracts/codegen/service/store/migration 0006; concurrency, invalid-token, new-file-conflict and restart tests); **command registry, palette, application menus, context menus** (verified in the real window); **cursor/selection persistence** (contract `EditorPosition`); **native status panel** with the recorded-evidence distinction; acceptance suite extended to **24/24 real-window checks**. The CSP four-hash change was **BLOCKED** (non-deterministic inline-style attributes; CSP unchanged) and reported.
 
-**Open operator decision:** the pending CSP `style-src` hash allowance for Monaco's four inline-style blocks ([PHASE_02_PERMISSION_DIFF.md](PHASE_02_PERMISSION_DIFF.md) §6) — no change applied; editing works without it.
+**Explicitly NOT implemented** (listed for operator decision, not deferred): editor groups/split editors; encoding-aware save UI; conflict compare/merge interface; controlled-replacement UI; recovery restore/compare/discard UI; live qualified-native connection state (gated on the operator-issued native grant).
 
-**Remaining Phase 2 work:** T2-05 remainder (editor groups/splits, command palette, menus, focus audit), T2-07 remainder (encoding-aware save UI, conflict compare/merge, FRM/FRX dialogs), T2-08 remainder (cursor/selection/scroll restoration, recovery restore/compare/discard UI), T2-09 remainder (command registry, controlled replacement), T2-10 remainder (qualified read-only native state UI), clean-checkout verification (T2-12). Exit review: [PHASE_02_EXIT_REVIEW.md](PHASE_02_EXIT_REVIEW.md).
+**Open item:** clean-checkout verification (T2-12) — fresh clone + doctor + full pipeline; then finalize [PHASE_02_EXIT_REVIEW.md](PHASE_02_EXIT_REVIEW.md).
 
 ## Historical Phase 0 milestones
 
