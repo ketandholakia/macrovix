@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workbench-import-document-pair"
+description = "Enables the workbench_import_document_pair command without any pre-configured scope."
+commands.allow = ["workbench_import_document_pair"]
+
+[[permission]]
+identifier = "deny-workbench-import-document-pair"
+description = "Denies the workbench_import_document_pair command without any pre-configured scope."
+commands.deny = ["workbench_import_document_pair"]

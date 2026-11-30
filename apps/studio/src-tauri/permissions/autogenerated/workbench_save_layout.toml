@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workbench-save-layout"
+description = "Enables the workbench_save_layout command without any pre-configured scope."
+commands.allow = ["workbench_save_layout"]
+
+[[permission]]
+identifier = "deny-workbench-save-layout"
+description = "Denies the workbench_save_layout command without any pre-configured scope."
+commands.deny = ["workbench_save_layout"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workbench-save-recovery-buffer"
+description = "Enables the workbench_save_recovery_buffer command without any pre-configured scope."
+commands.allow = ["workbench_save_recovery_buffer"]
+
+[[permission]]
+identifier = "deny-workbench-save-recovery-buffer"
+description = "Denies the workbench_save_recovery_buffer command without any pre-configured scope."
+commands.deny = ["workbench_save_recovery_buffer"]

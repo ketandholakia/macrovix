@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
+#[derive(Clone)]
 pub struct ProjectService {
     root: PathBuf,
 }

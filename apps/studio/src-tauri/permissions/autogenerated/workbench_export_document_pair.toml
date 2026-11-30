@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workbench-export-document-pair"
+description = "Enables the workbench_export_document_pair command without any pre-configured scope."
+commands.allow = ["workbench_export_document_pair"]
+
+[[permission]]
+identifier = "deny-workbench-export-document-pair"
+description = "Denies the workbench_export_document_pair command without any pre-configured scope."
+commands.deny = ["workbench_export_document_pair"]

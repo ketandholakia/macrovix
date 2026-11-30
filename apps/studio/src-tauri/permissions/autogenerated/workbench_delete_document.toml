@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workbench-delete-document"
+description = "Enables the workbench_delete_document command without any pre-configured scope."
+commands.allow = ["workbench_delete_document"]
+
+[[permission]]
+identifier = "deny-workbench-delete-document"
+description = "Denies the workbench_delete_document command without any pre-configured scope."
+commands.deny = ["workbench_delete_document"]

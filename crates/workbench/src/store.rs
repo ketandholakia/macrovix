@@ -23,7 +23,8 @@ pub const MAX_RECOVERY_BUFFERS_PER_PROJECT: usize = 50;
 pub const MAX_RECENT_PROJECTS: usize = 10;
 
 /// One recovery buffer record; mirrors `editor_recovery_buffers`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RecoveryBufferRecord {
     pub buffer_id: String,
     pub relative_path: String,
@@ -40,7 +41,8 @@ pub struct RecoveryBufferRecord {
 }
 
 /// One registered project row.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ProjectRegistration {
     pub project_id: String,
     pub name: String,
@@ -49,7 +51,8 @@ pub struct ProjectRegistration {
 }
 
 /// One recent-history entry.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RecentProject {
     pub project_id: String,
     pub name: String,

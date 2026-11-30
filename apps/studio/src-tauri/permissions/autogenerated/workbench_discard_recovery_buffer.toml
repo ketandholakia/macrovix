@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workbench-discard-recovery-buffer"
+description = "Enables the workbench_discard_recovery_buffer command without any pre-configured scope."
+commands.allow = ["workbench_discard_recovery_buffer"]
+
+[[permission]]
+identifier = "deny-workbench-discard-recovery-buffer"
+description = "Denies the workbench_discard_recovery_buffer command without any pre-configured scope."
+commands.deny = ["workbench_discard_recovery_buffer"]

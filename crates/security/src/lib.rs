@@ -9,12 +9,17 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
     ConnectReadOnly,
+    /// Local workbench filesystem/persistence mutations for the Studio's own
+    /// registered workspace (project create, document save/rename/delete,
+    /// session, layout and recovery writes). Issued only by operator action.
+    WorkbenchWrite,
 }
 
 impl Scope {
     pub fn as_str(self) -> &'static str {
         match self {
             Scope::ConnectReadOnly => "connect_read_only",
+            Scope::WorkbenchWrite => "workbench_write",
         }
     }
 }

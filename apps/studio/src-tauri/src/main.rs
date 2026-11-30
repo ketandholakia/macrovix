@@ -12,6 +12,8 @@ use std::time::SystemTime;
 use tauri::{Manager, State, Url, WebviewWindowBuilder};
 use tokio::sync::Mutex;
 
+mod workbench_commands;
+
 const MOCK_INSTALLATION: &str = "mock-coreldraw";
 /// The single Phase 1 workspace identity. It is registered at startup as restricted;
 /// elevation to trusted plus an operator-issued grant is required for native connects.
@@ -26,6 +28,10 @@ struct Studio {
     /// Generation-bound capability evidence; every admitted entry is default-deny
     /// until provenance, state and generation all match.
     capabilities: Mutex<CapabilityRegistry>,
+    /// Registered workbench project services, keyed by project id; the mapping
+    /// is derived server-side from database registrations only.
+    workbench_services:
+        Mutex<std::collections::HashMap<String, macrovix_workbench::ProjectService>>,
     /// Persisted record of trust-gate denials (redacted, bounded, rotated).
     gate_log: Option<std::sync::Arc<macrovix_platform_core::FileSink>>,
     gate_sequence: std::sync::atomic::AtomicU64,
@@ -275,6 +281,7 @@ fn main() {
                 data_directory: directory.clone(),
                 mock: Mutex::new(None),
                 capabilities: Mutex::new(CapabilityRegistry::new()),
+                workbench_services: Mutex::new(std::collections::HashMap::new()),
                 gate_log: macrovix_platform_core::FileSink::create(
                     &directory.join("diagnostics"),
                     "gate",
@@ -302,7 +309,21 @@ fn main() {
             load_settings,
             save_settings,
             connect_mock,
-            disconnect_mock
+            disconnect_mock,
+            workbench_commands::workbench_list_projects,
+            workbench_commands::workbench_project_state,
+            workbench_commands::workbench_list_directory,
+            workbench_commands::workbench_read_document,
+            workbench_commands::workbench_export_document_pair,
+            workbench_commands::workbench_create_project,
+            workbench_commands::workbench_save_document,
+            workbench_commands::workbench_rename_document,
+            workbench_commands::workbench_delete_document,
+            workbench_commands::workbench_import_document_pair,
+            workbench_commands::workbench_save_editor_session,
+            workbench_commands::workbench_save_layout,
+            workbench_commands::workbench_save_recovery_buffer,
+            workbench_commands::workbench_discard_recovery_buffer,
         ])
         .run(tauri::generate_context!())
         .expect("Studio desktop runtime");
@@ -360,9 +381,10 @@ mod security_tests {
         );
     }
 
-    /// The static permission boundary: the capability file must grant exactly the four
-    /// registered commands and nothing else — no shell, filesystem, http or plugin
-    /// permissions, and no wildcards.
+    /// The static permission boundary: the capability file grants exactly the four
+    /// operator-approved commands. The Phase 2 workbench commands are registered in
+    /// the ACL manifest (so their typed permission artifacts exist for review) but
+    /// are NOT granted: the proposed grant diff awaits operator approval.
     #[test]
     fn capability_grants_exactly_the_four_registered_commands() {
         let capabilities: Value =
@@ -388,6 +410,30 @@ mod security_tests {
             ]
         );
         assert_eq!(capabilities["windows"], json!(["main"]));
+    }
+
+    /// Every workbench mutation command is registered for the reviewable
+    /// permission artifacts but must NOT be granted until the operator approves
+    /// the diff — the frontend-side gate alone is never sufficient.
+    #[test]
+    fn workbench_mutation_commands_are_not_granted_yet() {
+        let capabilities: Value =
+            serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
+        let granted = capabilities["permissions"].as_array().unwrap();
+        for mutation in [
+            "workbench_create_project",
+            "workbench_save_document",
+            "workbench_rename_document",
+            "workbench_delete_document",
+            "workbench_import_document_pair",
+        ] {
+            assert!(
+                !granted
+                    .iter()
+                    .any(|value| value.as_str() == Some(&format!("allow-{mutation}"))),
+                "{mutation} must not be granted before operator approval"
+            );
+        }
     }
 
     /// The content security policy must not weaken the default: no unsafe inline or
@@ -428,6 +474,20 @@ mod security_tests {
             "save_settings",
             "connect_mock",
             "disconnect_mock",
+            "workbench_list_projects",
+            "workbench_project_state",
+            "workbench_list_directory",
+            "workbench_read_document",
+            "workbench_export_document_pair",
+            "workbench_create_project",
+            "workbench_save_document",
+            "workbench_rename_document",
+            "workbench_delete_document",
+            "workbench_import_document_pair",
+            "workbench_save_editor_session",
+            "workbench_save_layout",
+            "workbench_save_recovery_buffer",
+            "workbench_discard_recovery_buffer",
         ] {
             assert!(
                 build.contains(&format!(r#""{command}""#)),

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workbench-list-projects"
+description = "Enables the workbench_list_projects command without any pre-configured scope."
+commands.allow = ["workbench_list_projects"]
+
+[[permission]]
+identifier = "deny-workbench-list-projects"
+description = "Denies the workbench_list_projects command without any pre-configured scope."
+commands.deny = ["workbench_list_projects"]
