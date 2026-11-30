@@ -194,7 +194,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isStringLength(value: unknown, minimum: number, maximum: number): boolean {
+function isStringLength(value: unknown, minimum: number, maximum: number): value is string {
   if (typeof value !== "string") return false;
   // JSON Schema string lengths count code points, not UTF-16 units.
   const length = [...value].length;
