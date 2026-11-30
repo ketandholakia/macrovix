@@ -52,18 +52,9 @@ Status: FINAL - Phase 2 COMPLETE (closed 2026-11-30, [ADR-036](adr/ADR-036.md)).
   (×2), PowerShell fixtures, locked .NET build 0 warnings + C# fixtures,
   production Tauri build, three desktop smokes, fmt/clippy `-D warnings`,
   workspace tests, 10 live cross-process IPC fail-closed tests.
-- Clean checkout: **`scripts/clean-checkout-verify.ps1` PASS (exit 0)** — fresh
-  clone of commit `49de4b3ec82798cdfae5dff2e618060cf39da834` (the final code
-  commit; later commits are documentation only) into a temporary directory,
-  doctor PASS, complete pipeline exit 0 (frontend protocol 9/9 + studio vitest
-  22/22, PowerShell fixtures PASS, locked .NET build 0 warnings + C# fixtures
-  PASS, three desktop smokes PASS, workspace tests database 5 / ipc-client 10
-  live + 1 evidence / platform-core 14 / protocol 5 / security 4 / studio 13 /
-  workbench 52), and **no unexpected tracked modifications** after
-  verification (`CLEAN_CHECKOUT_EXIT=0`). Final HEAD:
-  `1f2fb61db6f8a5621cd76ea2afd2e25b75e26264`.
+- Clean checkout: **PASS (exit 0)** — fresh clones of 49de4b3ec82798cdfae5dff2e618060cf39da834 (pre-mandatory round) and of d99050881f1e8a9d76b91cc4b7723addc12e967 (the final code commit with every mandatory feature), each with doctor PASS, full pipeline exit 0 and zero unexpected tracked modifications. Final HEAD after documentation: see the final report.
 
-## Remaining items (not marked complete)
+## Remaining items (accepted, tracked)
 
 1. **CSP `style-src-elem`/`style-src-attr` decision (operator gate)** — the
    SecurityPolicyViolationEvent investigation traced every violation to
