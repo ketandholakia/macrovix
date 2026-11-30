@@ -124,9 +124,26 @@ export class ProductionWorkbenchAdapter {
     };
   }
 
+  /** The adapter's last-read disk revision for a document (recovery snapshots
+   * use it as the authoritative disk fingerprint). */
+  diskRevisionOf(documentKey: string): string {
+    return this.revisions.get(documentKey) ?? this.zeroRevision;
+  }
+
+  private readonly zeroRevision = "mvxrev-0000000000000000000000000000000000000000000000000000000000000000";
+
   async saveDocument(relativePath: string, bytes: Uint8Array): Promise<string> {
+    return this.saveDocumentWithRevision(
+      relativePath,
+      bytes,
+      this.revisions.get(relativePath.toLowerCase()) ?? this.zeroRevision,
+    );
+  }
+
+  /** Save with an explicit expected revision (used by controlled replacement:
+   * the revision captured at preview time, never a fresh re-read). */
+  async saveDocumentWithRevision(relativePath: string, bytes: Uint8Array, expectedRevision: string): Promise<string> {
     const key = relativePath.toLowerCase();
-    const expectedRevision = this.revisions.get(key) ?? ZERO_REVISION;
     const result = await invoke<{ revision: string }>("workbench_save_document", {
       args: {
         projectId: this.requireProjectId(),
@@ -191,6 +208,23 @@ export class ProductionWorkbenchAdapter {
   async discardRecovery(bufferId: string): Promise<void> {
     await invoke("workbench_discard_recovery_buffer", {
       args: { projectId: this.requireProjectId(), bufferId },
+    });
+  }
+
+  async saveRecoveryBuffer(buffer: {
+    bufferId: string;
+    relativePath: string;
+    isNewDocument: boolean;
+    revision: string;
+    sourceSha256: string;
+    encoding: string;
+    hasBom: boolean;
+    lineEnding: string;
+    content: string;
+    savedUtc: string;
+  }): Promise<void> {
+    await invoke("workbench_save_recovery_buffer", {
+      args: { projectId: this.requireProjectId(), buffer },
     });
   }
 

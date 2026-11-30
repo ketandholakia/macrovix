@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
 import {
   bridgeLabel, decodeBytes, encodeText, endMock, lineEndingOf, loadSettings, saveSettings, startMock,
-  type ActivityView, type EditorTab, type EncodingKind, type MockSession, type OutputEntry,
+  type ActivityView, type EditorTab, type EncodingKind, type LineEndingKind, type MockSession, type OutputEntry,
   type Settings, type Theme,
 } from "./bridge";
 import { commandsForMenu, getCommand, searchCommands, type WorkbenchActions } from "./commands";
@@ -58,6 +58,10 @@ function Workbench() {
   const [newFileName, setNewFileName] = useState("");
   const [searchPattern, setSearchPattern] = useState("");
   const [searchResults, setSearchResults] = useState<{ relativePath: string; line: number; text: string }[]>([]);
+  /** Preview-time content, encoding and revision per file: replacement uses
+   * exactly these, so any file that changed after the preview is rejected by
+   * the authorized save (stale revision), never overwritten. */
+  const searchPreviewRef = useRef<Map<string, { content: string; encoding: EncodingKind; revision: string }>>(new Map());
   const [replacePattern, setReplacePattern] = useState("");
   const [replacementProgress, setReplacementProgress] = useState<string>();
   const modelRegistry = useMemo(() => new ModelRegistry(), []);
@@ -83,7 +87,15 @@ function Workbench() {
     { kind: "explorer" | "tab"; relativePath: string; documentKey: string; x: number; y: number } | undefined
   >();
   const [recoveryEntries, setRecoveryEntries] = useState<
-    { bufferId: string; relativePath: string; savedUtc: string; content: string; diskChanged: boolean | null }[]
+    {
+      bufferId: string;
+      relativePath: string;
+      savedUtc: string;
+      content: string;
+      encoding: string;
+      lineEnding: string;
+      diskChanged: boolean | null;
+    }[]
   >([]);
   const [conflict, setConflict] = useState<
     | { relativePath: string; editorContent: string; diskContent: string; diskRevision: string; reason: string }
@@ -230,6 +242,54 @@ function Workbench() {
     })();
   }, [busy, adapter, modelRegistry]);
 
+  // Debounced recovery snapshots for unsaved documents: every dirty document
+  // persists its content + encoding + disk revision so an unexpected
+  // termination can restore it. A successful save deletes the buffer (the
+  // content is on disk); closing a project never deletes recovery data.
+  useEffect(() => {
+    if (adapter instanceof MockWorkbenchAdapter) return;
+    if (!adapter.currentProjectId) return;
+    const handle = window.setTimeout(() => {
+      void (async () => {
+        for (const tab of tabs) {
+          if (!tab.dirty) continue;
+          const diskRevision = adapter.diskRevisionOf(tab.documentKey);
+          const fingerprint = diskRevision.startsWith("mvxrev-") ? diskRevision.slice(7) : "0".repeat(64);
+          const isNew = diskRevision === "mvxrev-0000000000000000000000000000000000000000000000000000000000000000";
+          try {
+            await adapter.saveRecoveryBuffer({
+              bufferId: tab.documentKey.slice(0, 64),
+              relativePath: tab.relativePath,
+              isNewDocument: isNew,
+              revision: diskRevision,
+              sourceSha256: fingerprint,
+              encoding: tab.encoding,
+              hasBom: tab.encoding === "utf-8-bom",
+              lineEnding: tab.lineEnding,
+              content: tab.content,
+              savedUtc: new Date().toISOString(),
+            });
+          } catch {
+            addOutputEntry("warn", `Recovery snapshot for ${tab.relativePath} could not be persisted.`);
+          }
+        }
+      })();
+    }, 800);
+    return () => window.clearTimeout(handle);
+  }, [adapter, tabs]);
+
+  // A successful save removes the now-redundant recovery buffer.
+  useEffect(() => {
+    if (adapter instanceof MockWorkbenchAdapter) return;
+    if (!adapter.currentProjectId) return;
+    for (const tab of tabs) {
+      if (tab.dirty) continue;
+      void adapter
+        .discardRecovery(tab.documentKey.slice(0, 64))
+        .catch(() => undefined);
+    }
+  }, [adapter, tabs]);
+
   // Debounced editor-session persistence (tabs + active document).
   useEffect(() => {
     if (adapter instanceof MockWorkbenchAdapter) return;
@@ -317,6 +377,7 @@ function Workbench() {
     setBusy(true);
     setError("");
     setSearchResults([]);
+    searchPreviewRef.current.clear();
     try {
       const MAX_FILES = 64;
       const MAX_BYTES = 256 * 1024;
@@ -338,6 +399,11 @@ function Workbench() {
           const read = await adapter.readDocument(entry.relativePath);
           if (read.bytes.length > MAX_BYTES) continue;
           const text = new TextDecoder().decode(read.bytes);
+          searchPreviewRef.current.set(entry.relativePath, {
+            content: text,
+            encoding: read.encoding,
+            revision: read.revision,
+          });
           const lines = text.split(/\r\n|\n|\r/);
           for (let index = 0; index < lines.length; index += 1) {
             const line = lines[index];
@@ -362,15 +428,18 @@ function Workbench() {
     }
   }
 
-  /** Controlled replacement: per-file read → transform → authorized save with
-   * the freshly read revision. Binary resources (.frx) are excluded. Each file
-   * is an independent atomic, revision-checked operation; partial outcomes are
-   * reported individually (no workspace-wide transaction is claimed). */
+  /** Controlled replacement: transform the PREVIEW content and save with the
+   * PREVIEW revision through the authorized service. Any file that changed
+   * after the preview fails with a stale-revision conflict — a fresh re-read
+   * is never substituted for the preview revision. Binary resources (.frx)
+   * are excluded. Each file is an independent atomic, revision-checked
+   * operation; partial outcomes are reported individually (no workspace-wide
+   * transaction is claimed). */
   async function runReplacement() {
     const pattern = searchPattern;
     if (!pattern) return;
     const confirmed = window.confirm(
-      `Replace "${pattern}" with "${replacePattern}" in the matched files? Each file is saved independently with revision validation; failures are reported per file.`,
+      `Replace "${pattern}" with "${replacePattern}" in the matched files? Each file is saved independently with the revision captured at search time; files modified since the preview are rejected and reported.`,
     );
     if (!confirmed) {
       setReplacementProgress("Replacement cancelled.");
@@ -388,28 +457,32 @@ function Workbench() {
           results.push(`${relativePath}: skipped (binary resource)`);
           continue;
         }
+        const preview = searchPreviewRef.current.get(relativePath);
+        if (!preview) {
+          results.push(`${relativePath}: skipped (no preview content)`);
+          refused += 1;
+          continue;
+        }
         try {
-          const read = await adapter.readDocument(relativePath);
-          const decoded = decodeBytes(read.bytes, read.encoding);
-          if (!decoded.text.toLowerCase().includes(pattern.toLowerCase())) {
+          if (!preview.content.toLowerCase().includes(pattern.toLowerCase())) {
             results.push(`${relativePath}: skipped (changed since preview)`);
             refused += 1;
             continue;
           }
-          const updated = decoded.text.replaceAll(pattern, replacePattern);
-          const encoded = encodeText(updated, read.encoding);
+          const updated = preview.content.replaceAll(pattern, replacePattern);
+          const encoded = encodeText(updated, preview.encoding);
           if (encoded.unrepresentable.length > 0) {
-            results.push(`${relativePath}: FAILED (unrepresentable characters for ${read.encoding})`);
+            results.push(`${relativePath}: FAILED (unrepresentable characters for ${preview.encoding})`);
             refused += 1;
             continue;
           }
-          await adapter.saveDocument(relativePath, encoded.bytes);
+          await (adapter instanceof MockWorkbenchAdapter ? adapter.saveDocument(relativePath, encoded.bytes) : adapter.saveDocumentWithRevision(relativePath, encoded.bytes, preview.revision));
           results.push(`${relativePath}: replaced`);
           replaced += 1;
         } catch (error) {
           const message = String(error);
           if (message.includes("changed on disk")) {
-            results.push(`${relativePath}: FAILED (stale revision — the file changed externally)`);
+            results.push(`${relativePath}: FAILED (stale revision — the file changed after the preview; external content preserved)`);
           } else if (message.includes("authorization")) {
             results.push(`${relativePath}: FAILED (workbench write authorization not active)`);
           } else {
@@ -591,7 +664,15 @@ function Workbench() {
     }
     try {
       const state = await adapter.projectState(adapter.currentProjectId);
-      const entries: { bufferId: string; relativePath: string; savedUtc: string; content: string; diskChanged: boolean | null }[] = [];
+      const entries: {
+        bufferId: string;
+        relativePath: string;
+        savedUtc: string;
+        content: string;
+        encoding: string;
+        lineEnding: string;
+        diskChanged: boolean | null;
+      }[] = [];
       for (const buffer of state.recoveryBuffers) {
         let diskChanged: boolean | null = null;
         try {
@@ -607,6 +688,8 @@ function Workbench() {
           relativePath: buffer.relativePath,
           savedUtc: buffer.savedUtc,
           content: buffer.content,
+          encoding: buffer.encoding,
+          lineEnding: buffer.lineEnding,
           diskChanged,
         });
       }
@@ -617,17 +700,33 @@ function Workbench() {
     }
   }
 
-  function restoreRecovery(bufferId: string, relativePath: string, content: string, encoding: EncodingKind) {
+  function restoreRecovery(
+    bufferId: string,
+    relativePath: string,
+    content: string,
+    encoding: EncodingKind,
+    lineEnding: LineEndingKind,
+  ) {
     const key = relativePath.toLowerCase();
-    modelRegistry.getOrCreate(key, relativePath, content, "lf");
+    modelRegistry.getOrCreate(key, relativePath, content, lineEnding);
     modelRegistry.markUnsaved(key);
     setTabs((prev) =>
       prev.some((tab) => tab.documentKey === key)
         ? prev
-        : [...prev, { documentKey: key, relativePath, content, dirty: true, encoding, lineEnding: "lf" }],
+        : [...prev, {
+            documentKey: key,
+            relativePath,
+            content,
+            dirty: true,
+            encoding,
+            lineEnding,
+          }],
     );
     setActiveTabKey(key);
-    addOutputEntry("info", `Restored recovery buffer for ${relativePath} as unsaved editor content.`);
+    addOutputEntry(
+      "info",
+      `Restored recovery buffer for ${relativePath} as unsaved ${encoding} content (saving writes ${encoding} bytes).`,
+    );
   }
 
   async function discardRecovery(bufferId: string, relativePath: string) {
@@ -1214,6 +1313,7 @@ function Workbench() {
                 <li key={entry.bufferId} className="recovery-entry">
                   <strong>{entry.relativePath}</strong>
                   <span> · saved {entry.savedUtc}</span>
+                  <span> · {entry.encoding}{entry.encoding === "utf-8-bom" ? " (BOM)" : ""} · {entry.lineEnding}</span>
                   <span>
                     {" "}· {entry.diskChanged === null
                       ? "document no longer on disk"
@@ -1223,7 +1323,15 @@ function Workbench() {
                   </span>
                   <div className="recovery-actions">
                     <button
-                      onClick={() => void restoreRecovery(entry.bufferId, entry.relativePath, entry.content, "utf-8")}
+                      onClick={() =>
+                        void restoreRecovery(
+                          entry.bufferId,
+                          entry.relativePath,
+                          entry.content,
+                          (entry.encoding ?? "utf-8") as EncodingKind,
+                          (entry.lineEnding ?? "lf") as LineEndingKind,
+                        )
+                      }
                     >
                       Restore as unsaved
                     </button>

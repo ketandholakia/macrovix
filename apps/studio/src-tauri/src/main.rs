@@ -492,16 +492,29 @@ mod security_tests {
         }
     }
 
-    /// The content security policy must not weaken the default: no unsafe inline or
-    /// eval allowances, no remote connect targets beyond the IPC bridge, and packaging
-    /// stays disabled until an approved installer exists.
+    /// The content security policy stays minimal: the only allowance is the
+    /// operator-approved `style-src-attr 'unsafe-inline'` (dynamic inline style
+    /// ATTRIBUTES required by the approved Monaco integration — Monaco's
+    /// attribute styles are layout-dependent and cannot be hash-pinned).
+    /// Script, network, object and frame restrictions are untouched: no script
+    /// unsafe-inline/eval, no remote origins, no object/frame expansion, and
+    /// stylesheet-ELEMENT injections remain governed by `default-src 'self'`.
     #[test]
     fn security_configuration_stays_minimal() {
         let config: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         let csp = config["app"]["security"]["csp"].as_str().unwrap();
-        assert!(!csp.contains("unsafe-inline") && !csp.contains("unsafe-eval"));
+        // The single approved allowance, scoped to style attributes only.
+        assert!(csp.contains("style-src-attr 'unsafe-inline'"));
+        // No broader style allowance, no script allowance, no eval, no remote.
+        assert!(!csp.contains("style-src 'unsafe-inline'"));
+        assert!(!csp.contains("style-src-elem"));
+        assert!(!csp.contains("script-src 'unsafe-inline'"));
+        assert!(!csp.contains("unsafe-eval"));
+        assert!(!csp.contains("http://") || csp.contains("connect-src ipc: http://ipc.localhost"));
         assert!(csp.contains("default-src 'self'"));
         assert!(csp.contains("object-src 'none'"));
+        assert!(csp.contains("base-uri 'none'"));
+        assert!(csp.contains("frame-ancestors 'none'"));
         assert_eq!(config["app"]["security"]["capabilities"], json!(["main"]));
         assert_eq!(config["bundle"]["active"], json!(false));
         // Redaction: every user-facing failure is a fixed literal; none embeds a path.
