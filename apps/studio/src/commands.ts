@@ -192,11 +192,13 @@ export function commandsForMenu(menu: CommandMenu): WorkbenchCommand[] {
   return COMMANDS.filter((command) => command.menus.includes(menu));
 }
 
-/** Palette search: case-insensitive substring over "category: title". */
+/** Palette search: case-insensitive word-wise match over "category: title"
+ * (every query word must appear, in any position). */
 export function searchCommands(query: string): WorkbenchCommand[] {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return [...COMMANDS];
-  return COMMANDS.filter((command) =>
-    `${command.category}: ${command.title}`.toLowerCase().includes(needle),
-  );
+  const words = query.trim().toLowerCase().split(/\s+/).filter((word) => word.length > 0);
+  if (words.length === 0) return [...COMMANDS];
+  return COMMANDS.filter((command) => {
+    const haystack = `${command.category}: ${command.title}`.toLowerCase();
+    return words.every((word) => haystack.includes(word));
+  });
 }

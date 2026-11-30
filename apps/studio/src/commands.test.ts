@@ -71,6 +71,9 @@ describe("command registry", () => {
     const all = searchCommands("");
     expect(all.length).toBe(COMMAND_IDS.length);
     expect(searchCommands("save").map((command) => command.id)).toEqual(["workbench.document.save"]);
+    expect(searchCommands("close group").map((command) => command.id)).toEqual([
+      "workbench.view.closeGroup",
+    ]);
     expect(searchCommands("VIEW: show").map((command) => command.id)).toContain("workbench.view.explorer");
     expect(searchCommands("zzz")).toEqual([]);
   });

@@ -26,12 +26,35 @@ try {
   }
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
   const page = browser.contexts()[0].pages()[0];
+  page.on("pageerror", (error) => console.log("pageerror:", String(error).slice(0, 200)));
+  page.on("console", (message) => {
+    if (message.type() === "error") console.log("console.error:", message.text().slice(0, 200));
+  });
   await page.waitForLoadState("domcontentloaded");
   await page.getByRole("button", { name: "New Project" }).click();
   await page.locator("ul[aria-label='Project files']").waitFor({ timeout: 20_000 });
   await page.getByRole("button", { name: /main\.bas/ }).first().click();
   await page.locator(".monaco-container").waitFor({ timeout: 20_000 });
+  await page.locator(".monaco-container .view-lines").click();
+  await page.keyboard.press("Control+Backslash");
+  await page.waitForTimeout(1200);
   await page.waitForTimeout(1000);
+
+  // Palette "close group" behavior probe.
+  await page.keyboard.press("Control+Shift+P");
+  await page.locator(".palette").waitFor({ timeout: 10_000 });
+  await page.getByLabel("Command search").fill("close group");
+  await page.waitForTimeout(400);
+  const paletteItems = await page.locator(".palette-item").allTextContents();
+  console.log("palette items:", JSON.stringify(paletteItems));
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(900);
+  const after = await page.evaluate(() => ({
+    groups: document.querySelectorAll(".editor-group").length,
+    overlay: document.querySelectorAll(".palette-overlay").length,
+    items: [...document.querySelectorAll(".palette-item")].length,
+  }));
+  console.log("after enter:", JSON.stringify(after));
   const state = await page.evaluate(() => ({
     groups: document.querySelectorAll(".editor-group").length,
     strips: document.querySelectorAll(".tab-strip").length,
@@ -40,6 +63,8 @@ try {
     monacoEditors: document.querySelectorAll(".monaco-editor").length,
     viewLines: document.querySelectorAll(".view-lines").length,
     tabs: [...document.querySelectorAll(".tab")].map((tab) => tab.textContent?.trim()), debugGroup: document.querySelector(".editor-group")?.getAttribute("data-debug-group"), debugTabkeys: document.querySelector(".editor-group")?.getAttribute("data-debug-tabkeys"),
+    secondGroupActive: document.querySelectorAll(".editor-group")[1]?.getAttribute("class"),
+    secondGroupTabkeys: document.querySelectorAll(".editor-group")[1]?.getAttribute("data-debug-tabkeys"),
   }));
   console.log(JSON.stringify(state, null, 2));
   await page.close();

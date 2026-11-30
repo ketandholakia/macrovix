@@ -39,6 +39,9 @@ export interface EditorTab {
   /** The encoding the bytes were decoded with; saving re-encodes with it. */
   encoding: EncodingKind;
   lineEnding: LineEndingKind;
+  /** Original bytes held in memory so an explicit encoding change can re-decode
+   * losslessly instead of transcoding the already-decoded text. */
+  originalBytes?: Uint8Array;
 }
 
 export type ActivityView = "explorer" | "search" | "settings" | "welcome" | "recovery";

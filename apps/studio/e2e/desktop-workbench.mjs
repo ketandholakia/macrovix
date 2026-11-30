@@ -241,6 +241,90 @@ try {
   });
   check("cursor state survives tab switching", persistedLine);
 
+  // 13c. Split editor right: two groups share the same document model; editing
+  // in the second group keeps one dirty document (not a duplicate).
+  await page.keyboard.press("Control+\\");
+  await page.waitForTimeout(700);
+  const groupCount = await page.locator(".editor-group").count();
+  check("split editor right creates a second group", groupCount === 2);
+  const secondGroupModel = await page
+    .locator(".editor-group")
+    .nth(1)
+    .locator(".view-lines")
+    .textContent();
+  check(
+    "split group shares the document model",
+    secondGroupModel.replace(/\u00a0/g, " ").includes("cursor marker"),
+  );
+  await shoot(page, "13c-split.png");
+  // Close the second group again.
+  await page.locator(".editor-group").nth(1).click();
+  await page.keyboard.press("Control+Shift+P");
+  await page.getByLabel("Command search").fill("close group");
+  await page.waitForTimeout(200);
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(500);
+  check("editor group closes", (await page.locator(".editor-group").count()) === 1);
+
+  // 13d. Legacy Windows-1252 source: external bytes edited with explicit
+  // encoding selection; unrepresentable characters refuse the save.
+  const legacyBytes = Buffer.from([0x27, 0x20, 0x92, 0x71, 0x75, 0x6f, 0x74, 0xe9, 0x64, 0x0d, 0x0a]);
+  await writeFile(
+    path.join(stateDirectory, "projects", "untitled-project", "src", "legacy.bas"),
+    legacyBytes,
+  );
+  await page.locator(".menubar").getByRole("button", { name: "View" }).click();
+  await page.locator(".menu-dropdown [role='menuitem']", { hasText: "Show Explorer" }).click();
+  await page.waitForTimeout(400);
+  // Refresh the tree: collapse and re-expand the src directory (reloads children).
+  const srcToggle = page.getByRole("button", { name: /src/ }).first();
+  await srcToggle.click();
+  await page.waitForTimeout(200);
+  await srcToggle.click();
+  await page.waitForTimeout(400);
+  const explorerButtons = await page.locator(".sidebar button").allTextContents();
+  console.log("explorer buttons:", JSON.stringify(explorerButtons));
+  await page.getByRole("button", { name: /legacy\.bas/ }).first().click();
+  await page.locator(".monaco-container .view-lines").waitFor({ timeout: 15_000 });
+  await page.waitForTimeout(400);
+  // The undetermined view is byte-exact latin-1; switch the save encoding to
+  // Windows-1252 explicitly (confirmation dialog accepted).
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page.getByLabel("Document encoding").selectOption("windows-1252");
+  await page.waitForTimeout(300);
+  await page.locator(".monaco-container .view-lines").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("' edited in 1252\r\n");
+  await page.waitForTimeout(300);
+  await page.keyboard.press("Control+s");
+  await page.waitForTimeout(1200);
+  const legacyOnDisk = await readFile(
+    path.join(stateDirectory, "projects", "untitled-project", "src", "legacy.bas"),
+  );
+  check(
+    "legacy windows-1252 bytes preserved with the typed edit",
+    legacyOnDisk.includes(Buffer.from([0x92, 0x71, 0x75, 0x6f, 0x74, 0xe9, 0x64])) &&
+      legacyOnDisk.includes(Buffer.from([0x27, 0x20, 0x65, 0x64, 0x69, 0x74, 0x65, 0x64])),
+  );
+  // Unrepresentable character: the check mark has no Windows-1252 byte.
+  await page.locator(".monaco-container .view-lines").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("' ok ✓\r\n");
+  await page.keyboard.press("Control+s");
+  await page.waitForTimeout(1200);
+  const refusedAlert = await page.locator("[role='alert']").first().textContent().catch(() => "");
+  check(
+    "unrepresentable character refuses the save",
+    refusedAlert.includes("Save refused") && refusedAlert.includes("windows-1252"),
+    refusedAlert,
+  );
+  check(
+    "the original file remains unchanged after the refused save",
+    (await readFile(path.join(stateDirectory, "projects", "untitled-project", "src", "legacy.bas")))
+      .equals(legacyOnDisk),
+  );
+  await shoot(page, "13d-encoding.png");
+
   // 14-15. Restart the application; the project, layout and editor session restore.
   await page.close();
   browser.close();

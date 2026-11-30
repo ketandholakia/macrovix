@@ -2,7 +2,7 @@ import { StrictMode, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
 import {
-  bridgeLabel, decodeBytes, encodeText, endMock, loadSettings, saveSettings, startMock,
+  bridgeLabel, decodeBytes, encodeText, endMock, lineEndingOf, loadSettings, saveSettings, startMock,
   type ActivityView, type EditorTab, type EncodingKind, type MockSession, type OutputEntry,
   type Settings, type Theme,
 } from "./bridge";
@@ -209,6 +209,7 @@ function Workbench() {
                 dirty: false,
                 encoding: read.encoding,
                 lineEnding: read.lineEnding,
+                originalBytes: read.bytes,
               });
             } catch {
               // The file no longer exists; the session entry is skipped.
@@ -482,7 +483,7 @@ function Workbench() {
     setGroupDirection(direction);
     setGroups((prev) => [
       ...prev,
-      { id: newId, tabKeys: activeTabKey ? [activeTabKey] : [] },
+      { id: newId, tabKeys: activeTabKey ? [activeTabKey] : [], ...(activeTabKey ? { activeTabKey } : {}) },
     ]);
     if (activeTabKey) setActiveTabKey(activeTabKey);
     setActiveGroupId(newId);
@@ -676,7 +677,7 @@ function Workbench() {
       },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [projectName, activeTabKey, tabs],
+    [projectName, activeTabKey, tabs, activeGroupId, groups, groupDirection],
   );
 
   async function openFile(relativePath: string, forceEncoding?: EncodingKind, targetGroupId?: string) {
@@ -696,6 +697,7 @@ function Workbench() {
               dirty: false,
               encoding,
               lineEnding: read.lineEnding,
+              originalBytes: read.bytes,
             }],
       );
       const groupId = targetGroupId ?? activeGroupId;
@@ -938,6 +940,11 @@ function Workbench() {
   // Ctrl+S / Cmd+S saves the active document; Ctrl+Shift+P opens the palette.
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && event.key === "\\") {
+        event.preventDefault();
+        splitEditor("row");
+        return;
+      }
       if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "p") {
         event.preventDefault();
         setPalette({ open: true, query: "", index: 0 });
@@ -1018,7 +1025,8 @@ function Workbench() {
       else next.add(dir);
       return next;
     });
-    if (!tree[dir]) void loadChildren(dir);
+    // Expanding always reloads the directory so externally created files appear.
+    void loadChildren(dir);
   }
 
   function renderTree(dir: string, depth: number): React.ReactNode {
@@ -1394,15 +1402,35 @@ function Workbench() {
                 const next = event.currentTarget.value as EncodingKind;
                 if (next === activeTab.encoding) return;
                 const confirmed = window.confirm(
-                  `Changing the encoding to ${next} changes the bytes written on save. Existing ${activeTab.encoding} bytes are not converted until you save. Continue?`,
+                  `Change the document encoding to ${next}? The content is re-decoded from the original bytes with ${next}; saving then writes ${next} bytes.`,
                 );
                 if (!confirmed) return;
                 setTabs((prev) =>
-                  prev.map((entry) =>
-                    entry.documentKey === activeTabKey ? { ...entry, encoding: next } : entry,
-                  ),
+                  prev.map((entry) => {
+                    if (entry.documentKey !== activeTabKey) return entry;
+                    // Re-decode from the original bytes so the text matches the
+                    // newly selected encoding (no transcode of the already-
+                    // decoded text; disk bytes are untouched until a save).
+                    if (!entry.originalBytes) return { ...entry, encoding: next };
+                    const reDecoded = decodeBytes(entry.originalBytes, next);
+                    const model = modelRegistry.get(entry.documentKey);
+                    if (model) {
+                      model.model.setValue(reDecoded.text);
+                      model.savedContent = reDecoded.text;
+                    }
+                    addOutputEntry(
+                      "info",
+                      `${entry.relativePath}: re-decoded with ${next}; save will write ${next} bytes.`,
+                    );
+                    return {
+                      ...entry,
+                      encoding: next,
+                      content: reDecoded.text,
+                      dirty: false,
+                      lineEnding: lineEndingOf(reDecoded.text),
+                    };
+                  }),
                 );
-                addOutputEntry("warn", `${activeTab.relativePath}: save encoding set to ${next}.`);
               }}
             >
               <option value="utf-8">UTF-8</option>
