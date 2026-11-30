@@ -1,8 +1,12 @@
-# Current task — Phase 2 implementation (T2-05/T2-06 active)
+# Current task - Phase 2 (stopped at the Tauri permission review gate)
 
-**Phase 0 COMPLETE. Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)). Phase 2 IMPLEMENTATION AUTHORIZED.** Completed: T2-01 contracts (25 typed definitions, 58 fixtures in three languages), T2-02 migration integrated (`0003_workbench.sql` with SHA-256 GLOB, integrity CHECKs, BOM/encoding consistency — 15 isolated-DB tests), T2-03/T2-04 core services with SHA-256 content-based revision identity (17 tests), T2-06 Monaco 0.58.0 installed with zero-advisory audit.
+**Phase 0 COMPLETE. Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)). Phase 2 IN PROGRESS.**
 
-**Active:** T2-05 workbench shell UI on the existing desktop shell, T2-06 Monaco editor integration (dependency installed). The Tauri capability/permission diff will be presented at the section-15 gate before activation.
+Completed this round: T2-04 filesystem security reconciliation (handle-relative commit operations — pinned mutation targets with READ-only sharing, workspace-root identity guard, reparse-point refusal, FRM/FRX paired rename/delete with rollback, stale-aside crash-recovery refusal; 33 workbench tests), T2-03 persistence layer (project registration, bounded recent history, validated session/layout snapshots, recovery quotas that refuse instead of discarding, workspace preferences via additive migration 0004; 39 workbench tests), typed workbench Tauri commands with two-gated authorization (13 studio tests), additive migration 0005 widening the grants scope CHECK.
+
+**Stopped for operator review: the exact Tauri capability permission diff** in [PHASE_02_PERMISSION_DIFF.md](PHASE_02_PERMISSION_DIFF.md). Production grants are NOT activated; the static test `workbench_mutation_commands_are_not_granted_yet` enforces the pre-approval state. Review items bundled with the diff: migration 0005 (grants scope CHECK rebuild), the `Scope::WorkbenchWrite` authorization gate, and the CSP status (unchanged — no weakening proposed).
+
+Remaining Phase 2 work after the gate: T2-05 checklist reconciliation (editor groups/splits, command palette, menus, focus management, persistent layout), T2-07 file/document management UI, T2-08 editor session restoration, T2-09 command registry/palette/search, T2-10 native status integration, Monaco real-window verification with screenshots, and the full `scripts/verify.ps1` pipeline.
 
 ## Historical Phase 0 milestones
 

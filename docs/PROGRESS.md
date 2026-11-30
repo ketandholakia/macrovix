@@ -1,6 +1,6 @@
 # MacroVix implementation progress
 
-**Phase 0: COMPLETE. Phase 1: COMPLETE (closed 2026-11-30, [ADR-034](adr/ADR-034.md)). Phase 2: PLANNING.** The prerequisite gate passed. See [ADR-031](adr/ADR-031.md) and the [foundation plan](PHASE_01_PLAN.md).
+**Phase 0: COMPLETE. Phase 1: COMPLETE (closed 2026-11-30, [ADR-034](adr/ADR-034.md)). Phase 2: IN PROGRESS.** See [ADR-031](adr/ADR-031.md), the [foundation plan](PHASE_01_PLAN.md) and the [Phase 2 checklist](PHASE_02_CHECKLIST.md).
 
 | Date | Task | Result |
 |---|---|---|
@@ -18,6 +18,7 @@
 | 2026-11-28 | Three authorized read-only sessions | All three fresh local-server sessions passed process/build verification, application reads, empty document enumeration and normal cleanup. No new CorelDRAW process appeared. Pages/layers were not exercised; no documents were open. |
 | 2026-11-28 | Disposable artwork feasibility | Added the guarded rectangle harness, bounded runner and VBA source fixture. One authorized activation created a disposable document and read one page and two layers. The mm case stopped at the layer-to-page COM identity check before rectangle dispatch. Owned document closed; inventory restored; inches, points, live negative cases and VBA skipped. |
 | 2026-11-28 | Native object identity | Two read-only diagnostic activations reproduced distinct COM pages for the same corroborated logical page. The corrected selector verified the owned document and normal layer through four page paths. First cleanup restored inventory; second cleanup was rejected and remains unconfirmed. All 105 checks passed. |
+| 2026-11-30 | Phase 2 slices T2-04→T2-03 | Filesystem security reconciliation (pinned targets, handle-relative commit, root identity guard, reparse refusal, FRM/FRX pairing with rollback, stale-aside recovery; 33 tests), persistence layer with refusing recovery quotas (39 tests), typed two-gated workbench commands (13 tests), permission-diff proposal prepared — NOT activated. See [PHASE_02_EVIDENCE.md](PHASE_02_EVIDENCE.md). |
 | 2026-11-28 | Cleanup recovery and resilience | Implemented per-member COM evidence, read-only callback retries and the persistent disposable gate. One live read-only activation found one document against baseline zero; cross-session ownership could not be verified. No close or rectangle was attempted. All 120 automated checks passed. |
 | 2026-11-28 | Corrected rectangle validation | Operator reported the Welcome Screen; COM verified zero documents on the fresh process. All three single-page disposable cases passed: maximum edge error `1.4210854715202004e-14 mm`, 30 rejected requests made zero mutations, and all three inventories restored to zero. Four activations; all 120 automated checks passed. |
 | 2026-11-28 | Known-source VBA preflight | Verified the pinned source and VGCore 23.5 signatures, built the gated fixture runner and passed 135 automated checks (120 retained). One read-only activation found zero loaded GMS projects and zero documents. The lab project must be prepared manually; no invocation. |
