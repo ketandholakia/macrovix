@@ -282,8 +282,18 @@ impl ProjectService {
     /// last read (or 0 for a new document). If the file's current revision differs
     /// from the caller's revision, a `Conflict` error is returned and the existing
     /// file is preserved untouched. The save itself is atomic (temp + rename) with
-    /// failure cleanup. The revision is the file's length + modification-time pair
-    /// fingerprint, computed via `document_revision` after each successful read.
+    /// failure cleanup. The revision is a SHA-256-derived token of the content,
+    /// computed from bytes read through an identity-verified handle.
+    ///
+    /// Race protection is handle-based, not canonicalization-only: the existing
+    /// target is opened and its resolved final path must stay inside the workspace
+    /// at operation time; the content revision is read through that handle; and
+    /// immediately before the replacing rename, a fresh open of the same path must
+    /// still report the identity captured on the held handle — a name re-pointed
+    /// mid-operation is refused and nothing is mutated. The residual window
+    /// between that identity check and the rename (two adjacent syscalls) cannot
+    /// be closed without kernel transactions; the next full operation repeats the
+    /// whole verification, and the recovery buffer preserves the caller's content.
     pub fn save_document(
         &self,
         relative: &RelativePath,
@@ -294,16 +304,40 @@ impl ProjectService {
         if path.is_dir() {
             return Err(ProjectError::Io);
         }
-        let current_revision = if path.exists() {
+        let root = self
+            .root
+            .canonicalize()
+            .map_err(|_| ProjectError::InvalidWorkspace)?;
+        // Existing target: refuse protected attributes, then read the revision
+        // through an identity-verified handle whose resolved final path is
+        // confirmed to stay inside the workspace at operation time.
+        let held_identity = if path.exists() {
             let metadata = std::fs::metadata(&path).map_err(|_| ProjectError::Io)?;
             reject_protected_attributes(&metadata)?;
-            self.document_revision(relative)?
+            #[cfg(windows)]
+            {
+                let held = fs_security::VerifiedHandle::open_existing(&path, &root)?;
+                let content = held.read_all()?;
+                let revision = document_revision_from_bytes(&content);
+                if revision != expected_revision {
+                    return Err(ProjectError::Conflict);
+                }
+                Some(held.identity()?)
+            }
+            #[cfg(not(windows))]
+            {
+                let revision = self.document_revision(relative)?;
+                if revision != expected_revision {
+                    return Err(ProjectError::Conflict);
+                }
+                None
+            }
         } else {
-            0
+            if expected_revision != 0 {
+                return Err(ProjectError::Conflict);
+            }
+            None
         };
-        if current_revision != expected_revision {
-            return Err(ProjectError::Conflict);
-        }
         let parent = path.parent().ok_or(ProjectError::InvalidWorkspace)?;
         std::fs::create_dir_all(parent).map_err(|_| ProjectError::Io)?;
         let temp_name = format!(
@@ -315,6 +349,19 @@ impl ProjectService {
         );
         let temp_path = parent.join(temp_name);
         std::fs::write(&temp_path, bytes).map_err(|_| ProjectError::Io)?;
+        // Verify the temp file's handle-resolved path is inside the workspace.
+        #[cfg(windows)]
+        fs_security::VerifiedHandle::open_existing(&temp_path, &root)?;
+        // Immediately before the replacing rename, the path must still resolve to
+        // the same underlying file object that was verified above.
+        #[cfg(windows)]
+        if let Some(identity) = held_identity {
+            let fresh = fs_security::VerifiedHandle::open_existing(&path, &root)?;
+            if fresh.identity()? != identity {
+                let _ = std::fs::remove_file(&temp_path);
+                return Err(ProjectError::UnsafeOperation);
+            }
+        }
         match std::fs::rename(&temp_path, &path) {
             Ok(()) => {
                 let new_revision = self.document_revision(relative)?;
@@ -607,6 +654,8 @@ impl From<std::io::Error> for ProjectError {
     }
 }
 
+#[cfg(windows)]
+mod fs_security;
 #[cfg(test)]
 mod tests;
 

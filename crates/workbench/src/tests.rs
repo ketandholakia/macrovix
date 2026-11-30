@@ -626,3 +626,85 @@ fn round_trip_preserves_cls_and_frm_frx_binary_pair() {
     );
     assert!(service.read_document(&path("src/Renamed.frm")).is_ok());
 }
+
+#[cfg(windows)]
+mod handle_security {
+    use super::*;
+    use crate::fs_security::VerifiedHandle;
+
+    fn open_in(dir: &Path, name: &str) -> VerifiedHandle {
+        let root = dir.canonicalize().unwrap();
+        VerifiedHandle::open_existing(&dir.join(name), &root).unwrap()
+    }
+
+    #[test]
+    fn handle_verification_refuses_a_junction_escaped_target() {
+        let (service, dir) = service("handle-junction");
+        service
+            .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+            .unwrap();
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let outside = std::env::temp_dir().join(format!(
+            "macrovix-workbench-outside-{}-handle-junction",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("secret.txt"), b"outside").unwrap();
+
+        let created = std::os::windows::fs::symlink_dir(&outside, dir.join("src/link")).is_ok();
+        if created {
+            let root = dir.canonicalize().unwrap();
+            match VerifiedHandle::open_existing(&dir.join("src/link/secret.txt"), &root) {
+                Err(ProjectError::InvalidWorkspace) => {}
+                Err(other) => panic!("unexpected error: {other:?}"),
+                Ok(_) => panic!("an operation-time junction escape was accepted"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn handle_identity_distinguishes_files_with_identical_content() {
+        let (service, dir) = service("handle-identity");
+        service
+            .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+            .unwrap();
+        let identical = b"Attribute VB_Name = \"twin\"\r\n";
+        std::fs::write(dir.join("src/twin1.bas"), identical).unwrap();
+        std::fs::write(dir.join("src/twin2.bas"), identical).unwrap();
+        let first = open_in(&dir, "src/twin1.bas");
+        let second = open_in(&dir, "src/twin2.bas");
+        assert_ne!(
+            first.identity().unwrap(),
+            second.identity().unwrap(),
+            "two distinct file objects must never share an identity, even byte-for-byte"
+        );
+    }
+
+    #[test]
+    fn identity_recheck_detects_a_repointed_path() {
+        let (service, dir) = service("handle-repoint");
+        service
+            .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+            .unwrap();
+        let target = dir.join("src/main.bas");
+        let content = b"Attribute VB_Name = \"main\"\r\n";
+        std::fs::write(&target, content).unwrap();
+        let root = dir.canonicalize().unwrap();
+
+        let held = VerifiedHandle::open_existing(&target, &root).unwrap();
+        let held_identity = held.identity().unwrap();
+        // Simulate the race: the name is deleted and re-created — the object the
+        // held handle refers to is no longer what the name resolves to.
+        std::fs::remove_file(&target).unwrap();
+        std::fs::write(&target, content).unwrap();
+
+        let fresh = VerifiedHandle::open_existing(&target, &root).unwrap();
+        assert_ne!(
+            fresh.identity().unwrap(),
+            held_identity,
+            "the pre-rename identity re-check must detect that the path was re-pointed mid-operation"
+        );
+    }
+}
