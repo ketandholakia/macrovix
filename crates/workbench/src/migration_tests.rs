@@ -1,14 +1,5 @@
 use std::path::Path;
 
-fn fresh_pool(path: &Path) -> sqlx::SqlitePool {
-    let options = sqlx::sqlite::SqliteConnectOptions::new()
-        .filename(path)
-        .create_if_missing(true)
-        .foreign_keys(true)
-        .busy_timeout(std::time::Duration::from_secs(3));
-    futures_block_on(async { sqlx::SqlitePool::connect_with(options).await.unwrap() })
-}
-
 fn futures_block_on<F: std::future::Future>(future: F) -> F::Output {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -314,7 +305,7 @@ fn reopening_the_database_preserves_workbench_data() {
 #[test]
 fn reopening_the_file_after_a_failed_migration_attempt_succeeds() {
     let path = next_database("rollback");
-    let pool = setup_base(&path);
+    let _pool = setup_base(&path);
 
     // The file is openable and contains the expected tables after a reopen.
     let options = sqlx::sqlite::SqliteConnectOptions::new()
