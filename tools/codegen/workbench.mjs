@@ -40,8 +40,16 @@ const parseFn = (name) => kind(name) === "array" ? "array" : "object";
 for (const name of types) {
   const def = defs[name];
   if (!def) throw new Error(`x-types references missing definition ${name}`);
-  if (kind(name) === "string" && def.pattern) throw new Error("Regex validation is not portable; use length bounds only");
+  if (kind(name) === "string" && def.pattern) throw new Error("Regex validation is not portable; use length bounds and the portable prefix/tailCharset shape keywords only");
 }
+
+// Portable string-shape primitive: a fixed prefix plus a fixed allowed charset
+// for the remainder. Both are plain loops in every generated language — no
+// regex, no locale-dependent behavior.
+const shapeOf = (s) => (s.prefix !== undefined || s.tailCharset !== undefined)
+  ? { prefix: s.prefix ?? "", tailCharset: s.tailCharset ?? "" }
+  : null;
+const needsShape = (s) => shapeOf(s) !== null;
 
 function needsBounds(name, seen = new Set()) {
   if (seen.has(name)) return false;
@@ -54,9 +62,16 @@ function needsBounds(name, seen = new Set()) {
       }
       if (prop.type === "string") {
         const { min, max } = strRange(prop);
-        return min > 0 || max !== Number.POSITIVE_INFINITY;
+        return min > 0 || max !== Number.POSITIVE_INFINITY || needsShape(prop);
       }
-      if (prop.$ref) return needsBounds(refName(prop.$ref), new Set(seen));
+      if (prop.$ref) {
+        const refDef = defs[refName(prop.$ref)];
+        if (refDef.type === "string") {
+          const { min, max } = strRange(refDef);
+          return min > 0 || max !== Number.POSITIVE_INFINITY || needsShape(refDef);
+        }
+        return needsBounds(refName(prop.$ref), new Set(seen));
+      }
       if (prop.type === "array" && prop.items.$ref) return needsBounds(refName(prop.items.$ref), new Set(seen));
       return false;
     });
@@ -64,7 +79,7 @@ function needsBounds(name, seen = new Set()) {
   if (kind(name) === "array" && defs[name].items.$ref) return needsBounds(refName(defs[name].items.$ref), seen);
   if (kind(name) === "string") {
     const { min, max } = strRange(defs[name]);
-    return min > 0 || max !== Number.POSITIVE_INFINITY;
+    return min > 0 || max !== Number.POSITIVE_INFINITY || needsShape(defs[name]);
   }
   if (kind(name) === "integer") {
     // u64-backed defs (max beyond u32) must enforce the JSON Schema maximum because
@@ -90,6 +105,10 @@ function tsCheck(prop, access) {
   if (prop.$ref) return `is${refName(prop.$ref)}(${access})`;
   if (prop.type === "string") {
     const { min, max } = strRange(prop);
+    const shape = shapeOf(prop);
+    if (shape) {
+      return `isShapedString(${access}, ${min}, ${max}, ${JSON.stringify(shape.prefix)}, ${JSON.stringify(shape.tailCharset)})`;
+    }
     return `isStringLength(${access}, ${min}, ${max})`;
   }
   if (prop.type === "integer") {
@@ -142,7 +161,14 @@ function ts() {
       out.push("  if (typeof value !== \"string\") return false;");
       out.push("  // JSON Schema string lengths count code points, not UTF-16 units.");
       out.push("  const length = [...value].length;");
-      out.push(`  return length >= ${min} && length <= ${max};`);
+      const shape = shapeOf(def);
+      if (shape) {
+        out.push(`  if (length < ${min} || length > ${max}) return false;`);
+        out.push(`  if (!value.startsWith(${JSON.stringify(shape.prefix)})) return false;`);
+        out.push(`  return [...value.slice(${JSON.stringify(shape.prefix)}.length)].every((character) => ${JSON.stringify(shape.tailCharset)}.includes(character));`);
+      } else {
+        out.push(`  return length >= ${min} && length <= ${max};`);
+      }
       out.push("}\n");
     } else if (k === "integer") {
       const { min, max } = range(def);
@@ -173,6 +199,18 @@ function isStringLength(value: unknown, minimum: number, maximum: number): boole
   // JSON Schema string lengths count code points, not UTF-16 units.
   const length = [...value].length;
   return length >= minimum && length <= maximum;
+}
+
+function isShapedString(
+  value: unknown,
+  minimum: number,
+  maximum: number,
+  prefix: string,
+  tailCharset: string,
+): boolean {
+  if (!isStringLength(value, minimum, maximum)) return false;
+  if (!value.startsWith(prefix)) return false;
+  return [...value.slice(prefix.length)].every((character) => tailCharset.includes(character));
 }
 
 function isIntegerIn(value: unknown, minimum: number, maximum: number): boolean {
@@ -259,8 +297,9 @@ pub fn check_workbench_value(type_: &str, value: &serde_json::Value) -> Result<(
     if (kind(name) === "string") {
       const { min, max } = strRange(defs[name]);
       const maxLiteral = max === Number.POSITIVE_INFINITY ? "usize::MAX" : max;
+      const shape = shapeOf(defs[name]) ?? { prefix: "", tailCharset: "" };
       out.push(`        ${JSON.stringify(name)} => parse::<String>(value)`);
-      out.push(`            .and_then(|parsed| bounded(&parsed, ${min}, ${maxLiteral}))`);
+      out.push(`            .and_then(|parsed| shaped(&parsed, ${min}, ${maxLiteral}, ${JSON.stringify(shape.prefix)}, ${JSON.stringify(shape.tailCharset)}))`);
       out.push("            .map(drop),");
       continue;
     }
@@ -306,6 +345,26 @@ fn bounded(value: &str, minimum: usize, maximum: usize) -> Result<(), &'static s
     Ok(())
 }
 
+fn shaped(
+    value: &str,
+    minimum: usize,
+    maximum: usize,
+    prefix: &str,
+    tail_charset: &str,
+) -> Result<(), &'static str> {
+    bounded(value, minimum, maximum)?;
+    if !value.starts_with(prefix) {
+        return Err("contract violation");
+    }
+    // An empty charset means "no constraint" (only used by unshaped strings).
+    if !tail_charset.is_empty()
+        && !value[prefix.len()..].chars().all(|character| tail_charset.contains(character))
+    {
+        return Err("contract violation");
+    }
+    Ok(())
+}
+
 fn bounded_u64(value: u64, minimum: u64, maximum: u64) -> Result<(), &'static str> {
     if value < minimum || value > maximum {
         return Err("contract violation");
@@ -337,14 +396,18 @@ fn bounded_u32(value: u32, minimum: u32, maximum: u32) -> Result<(), &'static st
       const optional = !required(defs[name], key);
       if (prop.type === "string") {
         const { min, max } = strRange(prop);
-        if (min === 0 && max === Number.POSITIVE_INFINITY) continue;
+        if (min === 0 && max === Number.POSITIVE_INFINITY && !needsShape(prop)) continue;
         const maxLiteral = max === Number.POSITIVE_INFINITY ? "usize::MAX" : max;
+        const shape = shapeOf(prop);
+        const call = shape
+          ? `shaped(&value.${field}, ${min}, ${maxLiteral}, ${JSON.stringify(shape.prefix)}, ${JSON.stringify(shape.tailCharset)})?;`
+          : `bounded(&value.${field}, ${min}, ${maxLiteral})?;`;
         if (optional) {
-          out.push(`    if let Some(item) = &value.${field} {`);
-          out.push(`        bounded(item, ${min}, ${maxLiteral})?;`);
+          out.push("    if let Some(item) = &value." + field + " {");
+          out.push("        " + call.replace("&value." + field, "item"));
           out.push("    }");
         } else {
-          out.push(`    bounded(&value.${field}, ${min}, ${maxLiteral})?;`);
+          out.push("    " + call);
         }
       } else if (prop.type === "integer") {
         const { min, max } = range(prop);
@@ -361,14 +424,18 @@ fn bounded_u32(value: u32, minimum: u32, maximum: u32) -> Result<(), &'static st
         const refDef = defs[refName(prop.$ref)];
         if (refDef.type === "string") {
           const { min, max } = strRange(refDef);
-          if (min === 0 && max === Number.POSITIVE_INFINITY) continue;
+          if (min === 0 && max === Number.POSITIVE_INFINITY && !needsShape(refDef)) continue;
           const maxLiteral = max === Number.POSITIVE_INFINITY ? "usize::MAX" : max;
+          const shape = shapeOf(refDef);
+          const call = shape
+            ? `shaped(item, ${min}, ${maxLiteral}, ${JSON.stringify(shape.prefix)}, ${JSON.stringify(shape.tailCharset)})?;`
+            : `bounded(item, ${min}, ${maxLiteral})?;`;
           if (optional) {
             out.push(`    if let Some(item) = &value.${field} {`);
-            out.push(`        bounded(item, ${min}, ${maxLiteral})?;`);
+            out.push(`        ${call}`);
             out.push("    }");
           } else {
-            out.push(`    bounded(&value.${field}, ${min}, ${maxLiteral})?;`);
+            out.push(`    ${call.replace("item", `&value.${field}`)}`);
           }
         } else if (refDef.type === "integer") {
           const { min, max } = range(refDef);
@@ -424,6 +491,21 @@ function csType(prop) {
   throw new Error(`Unsupported property ${JSON.stringify(prop)}`);
 }
 
+function csShapeHelper(prop, refDef, field, optional) {
+  const s = shapeOf(refDef);
+  if (!s) return null;
+  const { min, max } = strRange(refDef);
+  const maxLiteral = max === Number.POSITIVE_INFINITY ? "int.MaxValue" : max;
+  const shapeCheck =
+    `${field}.StartsWith(${JSON.stringify(s.prefix)}, System.StringComparison.Ordinal)` +
+    ` && ${field}.Substring(${JSON.stringify(s.prefix)}.Length).All(character => ${JSON.stringify(s.tailCharset)}.Contains(character))`;
+  const lengthCheck =
+    `${field}.EnumerateRunes().Count() >= ${min}` +
+    (max !== Number.POSITIVE_INFINITY ? ` && ${field}.EnumerateRunes().Count() <= ${maxLiteral}` : "");
+  const check = `${lengthCheck} && ${shapeCheck}`;
+  return optional ? `${field} is null || (${check})` : check;
+}
+
 function csBounds(name) {
   const def = defs[name];
   const parts = [];
@@ -440,12 +522,24 @@ function csBounds(name) {
       const checks = [];
       if (min > 0) checks.push(`${field}.EnumerateRunes().Count() >= ${min}`);
       if (max !== Number.POSITIVE_INFINITY) checks.push(`${field}.EnumerateRunes().Count() <= ${max}`);
+      const shape = shapeOf(prop);
+      if (shape) {
+        checks.push(
+          `${field}.StartsWith(${JSON.stringify(shape.prefix)}, System.StringComparison.Ordinal)` +
+          ` && ${field}.Substring(${JSON.stringify(shape.prefix)}.Length).All(character => ${JSON.stringify(shape.tailCharset)}.Contains(character))`,
+        );
+      }
       if (checks.length === 0) continue;
       const check = checks.join(" && ");
       parts.push(optional ? `${field} is null || (${check})` : check);
     } else if (prop.$ref) {
       const refDef = defs[refName(prop.$ref)];
       if (refDef.type === "string") {
+        const shapeCheck = csShapeHelper(prop, refDef, field, optional);
+        if (shapeCheck !== null) {
+          parts.push(shapeCheck);
+          continue;
+        }
         const { min, max } = strRange(refDef);
         const checks = [];
         if (min > 0) checks.push(`${field}.EnumerateRunes().Count() >= ${min}`);
@@ -578,12 +672,20 @@ function cs() {
     if (kind(name) !== "string") continue;
     const { min, max } = strRange(defs[name]);
     const maxLiteral = max === Number.POSITIVE_INFINITY ? "int.MaxValue" : max;
+    const shape = shapeOf(defs[name]);
     out.push(`\n    private static bool Check${name}(ref JsonElement value)
     {
         if (value.ValueKind != JsonValueKind.String) return false;
-        var length = value.GetString()!.EnumerateRunes().Count();
-        return length >= ${min} && length <= ${maxLiteral};
-    }`);
+        var text = value.GetString()!;
+        var length = text.EnumerateRunes().Count();
+        if (length < ${min} || length > ${maxLiteral}) return false;`);
+    if (shape) {
+      out.push(`        if (!text.StartsWith(${JSON.stringify(shape.prefix)}, System.StringComparison.Ordinal)) return false;
+        return text.Substring(${JSON.stringify(shape.prefix)}.Length).All(character => ${JSON.stringify(shape.tailCharset)}.Contains(character));`);
+    } else {
+      out.push("        return true;");
+    }
+    out.push("    }");
   }
 
   for (const name of Object.keys(defs)) {

@@ -29,7 +29,9 @@ pub struct RecoveryBufferRecord {
     pub buffer_id: String,
     pub relative_path: String,
     pub is_new_document: bool,
-    pub revision: u64,
+    /// Versioned opaque revision token (`mvxrev-` + 64 lowercase hex); the
+    /// zero token (`mvxrev-` + 64 zeros) for new documents never saved.
+    pub revision: String,
     /// Full 64-character lowercase SHA-256 hex fingerprint of the on-disk
     /// source at snapshot time (all zeros for new documents not yet on disk).
     pub source_sha256: String,
@@ -333,14 +335,30 @@ impl WorkbenchStore {
             return Err("recovery relative path must be 1..=1024 characters".into());
         }
         let is_new: i64 = i64::from(record.is_new_document);
+        if !crate::is_valid_revision_token(&record.revision) {
+            return Err(
+                "recovery revision must be a versioned opaque token ('mvxrev-' + 64 lowercase hex)"
+                    .into(),
+            );
+        }
         if record.is_new_document {
-            if record.revision != 0 || record.source_sha256 != ZERO_SHA256 {
+            if record.revision != crate::ZERO_REVISION || record.source_sha256 != ZERO_SHA256 {
                 return Err(
-                    "a new recovery document must carry revision 0 and a zero fingerprint".into(),
+                    "a new recovery document must carry the zero revision token and a zero fingerprint"
+                        .into(),
                 );
             }
-        } else if record.source_sha256 == ZERO_SHA256 {
-            return Err("an existing recovery document must carry a nonzero fingerprint".into());
+        } else {
+            if record.source_sha256 == ZERO_SHA256 {
+                return Err(
+                    "an existing recovery document must carry a nonzero fingerprint".into(),
+                );
+            }
+            // Fingerprint consistency: the revision token must be exactly the
+            // source fingerprint it claims to describe.
+            if record.revision != format!("mvxrev-{}", record.source_sha256) {
+                return Err("the recovery revision token must match the source fingerprint".into());
+            }
         }
         if !matches!(
             record.encoding.as_str(),
@@ -377,7 +395,7 @@ impl WorkbenchStore {
         .bind(&record.buffer_id)
         .bind(&record.relative_path)
         .bind(is_new)
-        .bind(record.revision as i64)
+        .bind(&record.revision)
         .bind(&record.source_sha256)
         .bind(&record.encoding)
         .bind(i64::from(record.has_bom))
@@ -399,7 +417,7 @@ impl WorkbenchStore {
                 String,
                 String,
                 i64,
-                i64,
+                String,
                 String,
                 String,
                 i64,
@@ -434,7 +452,7 @@ impl WorkbenchStore {
                         buffer_id,
                         relative_path,
                         is_new_document: is_new != 0,
-                        revision: revision.max(0) as u64,
+                        revision,
                         source_sha256,
                         encoding,
                         has_bom: has_bom != 0,

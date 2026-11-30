@@ -316,8 +316,13 @@ impl ProjectService {
         &self,
         relative: &RelativePath,
         bytes: &[u8],
-        expected_revision: u64,
-    ) -> Result<u64, ProjectError> {
+        expected_revision: &str,
+    ) -> Result<String, ProjectError> {
+        // Strict validation before any filesystem access: a malformed token is
+        // never a legitimate caller revision.
+        if !is_valid_revision_token(expected_revision) {
+            return Err(ProjectError::UnsafeOperation);
+        }
         let path = self.resolve_relative(relative)?;
         if path.is_dir() {
             return Err(ProjectError::Io);
@@ -333,8 +338,8 @@ impl ProjectService {
         &self,
         path: &Path,
         bytes: &[u8],
-        expected_revision: u64,
-    ) -> Result<u64, ProjectError> {
+        expected_revision: &str,
+    ) -> Result<String, ProjectError> {
         let root_canonical = self
             .root
             .canonicalize()
@@ -386,13 +391,13 @@ impl ProjectService {
         let held = if path.exists() {
             let held = fs_security::VerifiedHandle::open_pinned(path, guard.root())?;
             let content = held.read_all()?;
-            let revision = document_revision_from_bytes(&content);
+            let revision = revision_token_from_bytes(&content);
             if revision != expected_revision {
                 return Err(ProjectError::Conflict);
             }
             Some(held)
         } else {
-            if expected_revision != 0 {
+            if expected_revision != ZERO_REVISION {
                 return Err(ProjectError::Conflict);
             }
             None
@@ -445,7 +450,7 @@ impl ProjectService {
                     original_name: file_name.clone(),
                     aside_name: aside_name.clone(),
                     source_sha256: sha256_hex(bytes),
-                    revision: expected_revision,
+                    revision: expected_revision.to_string(),
                     started_utc: store::rfc3339_utc(std::time::SystemTime::now()),
                 };
                 let marker_written =
@@ -494,7 +499,7 @@ impl ProjectService {
         drop(held);
         drop(guard);
         outcome?;
-        Ok(document_revision_from_bytes(bytes))
+        Ok(revision_token_from_bytes(bytes))
     }
 
     #[cfg(not(windows))]
@@ -502,14 +507,14 @@ impl ProjectService {
         &self,
         path: &Path,
         bytes: &[u8],
-        expected_revision: u64,
-    ) -> Result<u64, ProjectError> {
+        expected_revision: &str,
+    ) -> Result<String, ProjectError> {
         let current_revision = if path.exists() {
             reject_protected_attributes(&std::fs::metadata(path).map_err(|_| ProjectError::Io)?)?;
             let content = std::fs::read(path).map_err(|_| ProjectError::Io)?;
-            document_revision_from_bytes(&content)
+            revision_token_from_bytes(&content)
         } else {
-            0
+            ZERO_REVISION.to_string()
         };
         if current_revision != expected_revision {
             return Err(ProjectError::Conflict);
@@ -526,7 +531,7 @@ impl ProjectService {
         ));
         std::fs::write(&temp_path, bytes).map_err(|_| ProjectError::Io)?;
         match std::fs::rename(&temp_path, path) {
-            Ok(()) => Ok(document_revision_from_bytes(bytes)),
+            Ok(()) => Ok(revision_token_from_bytes(bytes)),
             Err(error) => {
                 let _ = std::fs::remove_file(&temp_path);
                 Err(error.into())
@@ -534,17 +539,19 @@ impl ProjectService {
         }
     }
 
-    /// Compute a document revision fingerprint using SHA-256 of the file content
-    /// combined with the file's size — reliable across application restarts.
-    /// Size and modification time serve as supplementary hints only; the SHA-256
-    /// digest is the authoritative revision identity.
-    pub fn document_revision(&self, relative: &RelativePath) -> Result<u64, ProjectError> {
+    /// The document's current full revision token (`mvxrev-` + the complete
+    /// SHA-256 hex of the on-disk content), or the zero token for a document
+    /// that does not exist yet. Deterministic across application restarts.
+    pub fn document_revision(&self, relative: &RelativePath) -> Result<String, ProjectError> {
         let path = self.resolve_relative(relative)?;
+        if !path.exists() {
+            return Ok(ZERO_REVISION.to_string());
+        }
         let bytes = std::fs::read(&path).map_err(|error| match error.kind() {
             std::io::ErrorKind::NotFound => ProjectError::NotFound,
             _ => ProjectError::Io,
         })?;
-        Ok(document_revision_from_bytes(&bytes))
+        Ok(revision_token_from_bytes(&bytes))
     }
 
     /// Rename or move within the workspace. The move is performed through the
@@ -722,9 +729,10 @@ impl ProjectService {
         if path.exists() || companion.exists() {
             return Err(ProjectError::AlreadyExists);
         }
-        self.save_document(frm_relative, frm_bytes, 0)?;
+        self.save_document(frm_relative, frm_bytes, crate::ZERO_REVISION)?;
         let companion_relative = self.relative_text(&companion)?;
-        if let Err(error) = self.save_document(&companion_relative, frx_bytes, 0) {
+        if let Err(error) = self.save_document(&companion_relative, frx_bytes, crate::ZERO_REVISION)
+        {
             // Partial-failure recovery: remove the just-written FRM.
             let _ = self.delete(frm_relative);
             return Err(error);
@@ -883,87 +891,28 @@ fn project_id_from(name: &str) -> String {
     format!("prj-{hash:016x}")
 }
 
-/// Compute a document revision fingerprint from the full file bytes using SHA-256
-/// truncated to a u64 pairing (two u32 halves). This is deterministic across
-/// application restarts and detects same-size modifications, timestamp restoration
-/// and truncation. The full 256-bit digest is stored alongside the revision for
-/// maximum fidelity; the u64 pairing is the opaque revision token used for
-/// conflict detection.
-pub fn document_revision_from_bytes(bytes: &[u8]) -> u64 {
-    // SHA-256 constants and round function (FIPS 180-4, minimal implementation).
-    const K: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
-        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
-        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
-        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
-        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
-        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
-        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
-        0xc67178f2,
-    ];
-    let mut h: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-        0x5be0cd19,
-    ];
-    let bit_len = (bytes.len() as u64) * 8;
-    let mut padded = bytes.to_vec();
-    padded.push(0x80);
-    while padded.len() % 64 != 56 {
-        padded.push(0);
-    }
-    padded.extend_from_slice(&bit_len.to_be_bytes());
-    for chunk in padded.chunks(64) {
-        let mut w = [0u32; 64];
-        for (i, word) in chunk.chunks(4).enumerate() {
-            w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
-                .wrapping_add(s1);
-        }
-        let (mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh) =
-            (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
-        for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ ((!e) & g);
-            let t1 = hh
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(K[i])
-                .wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let t2 = s0.wrapping_add(maj);
-            hh = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(t1);
-            d = c;
-            c = b;
-            b = a;
-            a = t1.wrapping_add(t2);
-        }
-        h[0] = h[0].wrapping_add(a);
-        h[1] = h[1].wrapping_add(b);
-        h[2] = h[2].wrapping_add(c);
-        h[3] = h[3].wrapping_add(d);
-        h[4] = h[4].wrapping_add(e);
-        h[5] = h[5].wrapping_add(f);
-        h[6] = h[6].wrapping_add(g);
-        h[7] = h[7].wrapping_add(hh);
-    }
-    // Truncate to a 53-bit opaque token: the first and fifth u32 words of the
-    // digest, masked to the JS-safe integer range the generated contract
-    // defines for revisions (values above 2^53-1 would lose precision in JSON
-    // transport and corrupt conflict detection).
-    let token = ((h[0] as u64) << 32) | (h[4] as u64);
-    token & ((1u64 << 53) - 1)
+/// The versioned opaque revision token for content that has never been on
+/// disk: the `mvxrev-` prefix (the token-format version) plus the all-zero
+/// SHA-256 fingerprint.
+pub const ZERO_REVISION: &str =
+    "mvxrev-0000000000000000000000000000000000000000000000000000000000000000";
+
+/// Validate an opaque revision token: `mvxrev-` + exactly 64 lowercase hex.
+pub fn is_valid_revision_token(token: &str) -> bool {
+    let Some(fingerprint) = token.strip_prefix("mvxrev-") else {
+        return false;
+    };
+    fingerprint.len() == 64
+        && fingerprint
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// Compute the full opaque revision token from the content: `mvxrev-` + the
+/// complete lowercase SHA-256 hex fingerprint. Deterministic across restarts,
+/// no truncation to any numeric range.
+pub fn revision_token_from_bytes(bytes: &[u8]) -> String {
+    format!("mvxrev-{}", sha256_hex(bytes))
 }
 
 /// Full SHA-256 digest as 64 lowercase hex characters (for the recovery buffer).

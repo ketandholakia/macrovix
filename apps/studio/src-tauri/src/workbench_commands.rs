@@ -181,7 +181,9 @@ pub(crate) struct SaveDocumentArgs {
     pub project_id: String,
     pub relative_path: String,
     pub content: Vec<u8>,
-    pub expected_revision: u64,
+    /// The caller's full opaque revision token from the last read
+    /// (`mvxrev-` + 64 lowercase hex; the zero token for new documents).
+    pub expected_revision: String,
 }
 
 #[derive(Deserialize)]
@@ -312,7 +314,7 @@ pub(crate) async fn workbench_read_document(
         "encoding": encoding.encoding,
         "lineEnding": encoding.line_ending,
         "hasBom": encoding.has_bom,
-        "revision": macrovix_workbench::document_revision_from_bytes(&bytes),
+        "revision": macrovix_workbench::revision_token_from_bytes(&bytes),
     }))
 }
 
@@ -405,7 +407,7 @@ pub(crate) async fn workbench_save_document(
         .save_document(
             &macrovix_protocol::RelativePath::from(args.relative_path.as_str()),
             &args.content,
-            args.expected_revision,
+            &args.expected_revision,
         )
         .map_err(redact)?;
     Ok(json!({ "revision": revision }))

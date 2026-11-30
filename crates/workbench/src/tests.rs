@@ -181,19 +181,19 @@ fn save_is_atomic_and_preserves_content_on_failure() {
         .save_document(
             &file,
             b"Attribute VB_Name = \"main\"\n",
-            service.document_revision(&file).unwrap(),
+            service.document_revision(&file).unwrap().as_str(),
         )
         .unwrap();
-    assert!(revision > 0);
+    assert!(crate::is_valid_revision_token(&revision));
     assert_eq!(
         std::fs::read(dir.join("src/main.bas")).unwrap(),
         b"Attribute VB_Name = \"main\"\n"
     );
     // Second save replaces the content atomically.
     let revision = service
-        .save_document(&file, b"updated\n", revision)
+        .save_document(&file, b"updated\n", &revision)
         .unwrap();
-    assert!(revision > 0);
+    assert!(crate::is_valid_revision_token(&revision));
     assert_eq!(
         std::fs::read(dir.join("src/main.bas")).unwrap(),
         b"updated\n"
@@ -223,7 +223,7 @@ fn save_with_stale_revision_is_conflict_and_preserves_disk_content() {
         .save_document(
             &file,
             b"original\n",
-            service.document_revision(&file).unwrap(),
+            service.document_revision(&file).unwrap().as_str(),
         )
         .unwrap();
 
@@ -233,7 +233,7 @@ fn save_with_stale_revision_is_conflict_and_preserves_disk_content() {
     // The caller still holds the old revision → Conflict, disk preserved.
     assert_eq!(
         service
-            .save_document(&file, b"stale write\n", revision)
+            .save_document(&file, b"stale write\n", &revision)
             .unwrap_err(),
         ProjectError::Conflict
     );
@@ -245,9 +245,9 @@ fn save_with_stale_revision_is_conflict_and_preserves_disk_content() {
     // The caller must re-read and re-save with the fresh revision.
     let fresh_revision = service.document_revision(&file).unwrap();
     let new_revision = service
-        .save_document(&file, b"merged result\n", fresh_revision)
+        .save_document(&file, b"merged result\n", &fresh_revision)
         .unwrap();
-    assert!(new_revision > 0);
+    assert!(crate::is_valid_revision_token(&new_revision));
     assert_eq!(
         std::fs::read(dir.join("src/main.bas")).unwrap(),
         b"merged result\n"
@@ -306,7 +306,10 @@ fn rename_and_delete_respect_workspace_and_existing_targets() {
         .save_document(
             &path("src/main.bas"),
             b"x\n",
-            service.document_revision(&path("src/main.bas")).unwrap(),
+            service
+                .document_revision(&path("src/main.bas"))
+                .unwrap()
+                .as_str(),
         )
         .unwrap();
     // Rename within the workspace.
@@ -317,7 +320,7 @@ fn rename_and_delete_respect_workspace_and_existing_targets() {
     assert!(dir.join("src/renamed.bas").exists());
     // Refuse to clobber an existing target.
     service
-        .save_document(&path("src/other.bas"), b"y\n", 0)
+        .save_document(&path("src/other.bas"), b"y\n", crate::ZERO_REVISION)
         .unwrap();
     assert_eq!(
         service
@@ -429,7 +432,7 @@ fn save_refuses_readonly_targets_and_preserves_them() {
 
     let file = path("src/main.bas");
     let revision = service.document_revision(&file).unwrap();
-    let attempt = service.save_document(&file, b"overwrite\r\n", revision);
+    let attempt = service.save_document(&file, b"overwrite\r\n", &revision);
     assert!(
         matches!(attempt, Err(ProjectError::UnsafeOperation)),
         "read-only targets must be refused, got {attempt:?}"
@@ -474,7 +477,7 @@ fn save_refuses_hidden_targets_and_preserves_the_attribute() {
     let file = path("src/main.bas");
     let revision = service.document_revision(&file).unwrap();
     assert!(matches!(
-        service.save_document(&file, b"overwrite\r\n", revision),
+        service.save_document(&file, b"overwrite\r\n", &revision),
         Err(ProjectError::UnsafeOperation)
     ));
     let (bytes, _) = service.read_document(&file).unwrap();
@@ -560,7 +563,9 @@ fn round_trip_preserves_encodings_and_line_endings_verbatim() {
 
     for (name, bytes, encoding, line_ending, has_bom) in cases {
         let file = path(&format!("src/{name}.bas"));
-        let revision = service.save_document(&file, &bytes, 0).unwrap();
+        let revision = service
+            .save_document(&file, &bytes, crate::ZERO_REVISION)
+            .unwrap();
         let (read_back, metadata) = service.read_document(&file).unwrap();
         assert_eq!(
             read_back, bytes,
@@ -571,7 +576,7 @@ fn round_trip_preserves_encodings_and_line_endings_verbatim() {
         assert_eq!(metadata.has_bom, has_bom, "{name}");
         // A second save against the freshly-read revision keeps succeeding.
         assert_eq!(
-            service.save_document(&file, &bytes, revision).unwrap(),
+            service.save_document(&file, &bytes, &revision).unwrap(),
             revision
         );
     }
@@ -586,7 +591,9 @@ fn round_trip_preserves_cls_and_frm_frx_binary_pair() {
 
     let cls = b"VERSION 1.0 CLASS\r\nBEGIN\r\n  MultiUse = -1\r\nEND\r\nAttribute VB_Name = \"Sheet\"\r\n".to_vec();
     let cls_file = path("src/Sheet.cls");
-    service.save_document(&cls_file, &cls, 0).unwrap();
+    service
+        .save_document(&cls_file, &cls, crate::ZERO_REVISION)
+        .unwrap();
     let (read_back, metadata) = service.read_document(&cls_file).unwrap();
     assert_eq!(read_back, cls, ".cls bytes must round-trip verbatim");
     assert_eq!(metadata.line_ending.as_str(), "crlf");
@@ -600,8 +607,12 @@ fn round_trip_preserves_cls_and_frm_frx_binary_pair() {
         .collect();
     let frm_file = path("src/Form1.frm");
     let frx_file = path("src/Form1.frx");
-    service.save_document(&frm_file, &frm, 0).unwrap();
-    service.save_document(&frx_file, &frx, 0).unwrap();
+    service
+        .save_document(&frm_file, &frm, crate::ZERO_REVISION)
+        .unwrap();
+    service
+        .save_document(&frx_file, &frx, crate::ZERO_REVISION)
+        .unwrap();
     let (frm_back, _) = service.read_document(&frm_file).unwrap();
     let (frx_back, frx_metadata) = service.read_document(&frx_file).unwrap();
     assert_eq!(frm_back, frm);
@@ -639,7 +650,7 @@ fn rename_without_companion_moves_the_frm_alone() {
         .unwrap();
     let frm = b"VERSION 5.00\r\nBegin Form\r\nEnd\r\n".to_vec();
     service
-        .save_document(&path("src/Lone.frm"), &frm, 0)
+        .save_document(&path("src/Lone.frm"), &frm, crate::ZERO_REVISION)
         .unwrap();
     service
         .rename(&path("src/Lone.frm"), &path("src/Moved.frm"))
@@ -829,7 +840,7 @@ fn stale_aside_refuses_save_until_the_operator_recovers() {
     let revision = service.document_revision(&file).unwrap();
     assert_eq!(
         service
-            .save_document(&file, b"new content\r\n", revision)
+            .save_document(&file, b"new content\r\n", &revision)
             .unwrap_err(),
         ProjectError::UnsafeOperation,
         "a stale aside must refuse the save"
@@ -842,9 +853,9 @@ fn stale_aside_refuses_save_until_the_operator_recovers() {
     // Explicit operator recovery: remove the stale aside, then saving works.
     std::fs::remove_file(dir.join("src/main.bas.macrovix-old")).unwrap();
     let new_revision = service
-        .save_document(&file, b"new content\r\n", revision)
+        .save_document(&file, b"new content\r\n", &revision)
         .unwrap();
-    assert!(new_revision > 0);
+    assert!(crate::is_valid_revision_token(&new_revision));
 }
 
 #[test]
@@ -875,7 +886,7 @@ fn export_pair_is_verbatim_and_refuses_a_missing_companion() {
     // An orphaned FRM (companion missing) refuses the paired export explicitly;
     // the plain single-document read remains available.
     service
-        .save_document(&path("src/Lone.frm"), &frm, 0)
+        .save_document(&path("src/Lone.frm"), &frm, crate::ZERO_REVISION)
         .unwrap();
     assert_eq!(
         service
@@ -991,7 +1002,7 @@ fn interrupted_after_aside_move_recovers_with_metadata() {
         "originalName": "main.bas",
         "asideName": "main.bas.macrovix-old",
         "sourceSha256": sha256_hex(original),
-        "revision": 0,
+        "revision": "mvxrev-0000000000000000000000000000000000000000000000000000000000000000",
         "startedUtc": "2026-11-30T08:00:00Z"
     });
     std::fs::write(
@@ -1002,7 +1013,9 @@ fn interrupted_after_aside_move_recovers_with_metadata() {
 
     // The next save refuses with the explicit stale-recovery error.
     assert_eq!(
-        service.save_document(&file, b"new\r\n", 0).unwrap_err(),
+        service
+            .save_document(&file, b"new\r\n", crate::ZERO_REVISION)
+            .unwrap_err(),
         ProjectError::StaleRecoveryData,
         "an interrupted replacement with valid metadata must be reported as recoverable"
     );
@@ -1021,8 +1034,8 @@ fn interrupted_after_aside_move_recovers_with_metadata() {
     // After explicit recovery, saving proceeds normally (the template starter
     // occupies the destination, so its current revision applies).
     let current = service.document_revision(&file).unwrap();
-    let revision = service.save_document(&file, b"new\r\n", current).unwrap();
-    assert!(revision > 0);
+    let revision = service.save_document(&file, b"new\r\n", &current).unwrap();
+    assert!(crate::is_valid_revision_token(&revision));
 }
 
 #[test]
@@ -1042,7 +1055,7 @@ fn interruption_after_install_keeps_both_copies_for_recovery() {
         "originalName": "main.bas",
         "asideName": "main.bas.macrovix-old",
         "sourceSha256": sha256_hex(previous),
-        "revision": 5,
+        "revision": "mvxrev-aa00000000000000000000000000000000000000000000000000000000000000",
         "startedUtc": "2026-11-30T08:00:00Z"
     });
     std::fs::write(
@@ -1054,7 +1067,9 @@ fn interruption_after_install_keeps_both_copies_for_recovery() {
     // The destination is intact and the save refuses (stale recovery data) —
     // the operator keeps both copies and chooses.
     assert_eq!(
-        service.save_document(&file, b"another\r\n", 0).unwrap_err(),
+        service
+            .save_document(&file, b"another\r\n", crate::ZERO_REVISION)
+            .unwrap_err(),
         ProjectError::StaleRecoveryData
     );
     assert_eq!(
@@ -1137,7 +1152,7 @@ fn unknown_reserved_suffix_files_are_never_auto_deleted() {
     let revision = service.document_revision(&file).unwrap();
     assert_eq!(
         service
-            .save_document(&file, b"new\r\n", revision)
+            .save_document(&file, b"new\r\n", &revision)
             .unwrap_err(),
         ProjectError::UnsafeOperation
     );
@@ -1168,7 +1183,7 @@ fn recovery_after_external_modification_still_enforces_revision() {
         "originalName": "main.bas",
         "asideName": "main.bas.macrovix-old",
         "sourceSha256": sha256_hex(original),
-        "revision": 7,
+        "revision": "mvxrev-aa00000000000000000000000000000000000000000000000000000000000000",
         "startedUtc": "2026-11-30T08:00:00Z"
     });
     std::fs::write(
@@ -1188,7 +1203,10 @@ fn recovery_after_external_modification_still_enforces_revision() {
         .unwrap()
         .unwrap();
     assert_eq!(recovered, original);
-    assert_eq!(notice.revision, 7);
+    assert_eq!(
+        notice.revision,
+        "mvxrev-aa00000000000000000000000000000000000000000000000000000000000000"
+    );
     service
         .discard_stale_recovery(&path("src/main.bas"))
         .unwrap();
@@ -1201,7 +1219,7 @@ fn recovery_after_external_modification_still_enforces_revision() {
     let restored = original.to_vec();
     assert_eq!(
         service
-            .save_document(&path("src/main.bas"), &restored, 7)
+            .save_document(&path("src/main.bas"), &restored, &notice.revision)
             .unwrap_err(),
         ProjectError::Conflict,
         "the external modification must surface as a conflict"
@@ -1260,4 +1278,96 @@ fn paired_rename_refuses_an_explicit_companion_reference() {
         frx
     );
     assert!(service.read_document(&path("src/Plain.frx")).is_err());
+}
+
+#[test]
+fn concurrent_saves_conflict_deterministically() {
+    let (service, dir) = service("concurrent-saves");
+    service
+        .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+        .unwrap();
+    let file = path("src/main.bas");
+    // Two writers armed with the SAME caller revision race one another.
+    let caller_revision = service.document_revision(&file).unwrap();
+    let first = service.save_document(&file, b"writer one\r\n", &caller_revision);
+    let second = service.save_document(&file, b"writer two\r\n", &caller_revision);
+    // Exactly one commit wins; the loser is a Conflict with disk preserved.
+    assert!(
+        first.is_ok() ^ second.is_ok(),
+        "exactly one racing save may win"
+    );
+    if first.is_ok() {
+        assert_eq!(second.unwrap_err(), ProjectError::Conflict);
+        assert_eq!(
+            std::fs::read(dir.join("src/main.bas")).unwrap(),
+            b"writer one\r\n"
+        );
+    } else {
+        assert_eq!(
+            first.expect_err("the loser must fail"),
+            ProjectError::Conflict
+        );
+        assert_eq!(
+            std::fs::read(dir.join("src/main.bas")).unwrap(),
+            b"writer two\r\n"
+        );
+    }
+    // The winner's fresh revision lets a follow-up save succeed.
+    let winner_revision = service.document_revision(&file).unwrap();
+    let follow_up = service.save_document(&file, b"sequential\r\n", &winner_revision);
+    assert!(follow_up.is_ok());
+}
+
+#[test]
+fn invalid_revision_tokens_are_refused_before_any_filesystem_access() {
+    let (service, dir) = service("invalid-token");
+    service
+        .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+        .unwrap();
+    let file = path("src/main.bas");
+    for token in [
+        "",
+        "0",
+        "rev1-0000000000000000000000000000000000000000000000000000000000000000",
+        "mvxrev-000000000000000000000000000000000000000000000000000000000000000",
+        "MVXREV-0000000000000000000000000000000000000000000000000000000000000000",
+        "mvxrev-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+    ] {
+        assert_eq!(
+            service
+                .save_document(&file, b"overwrite\r\n", token)
+                .unwrap_err(),
+            ProjectError::UnsafeOperation,
+            "{token} must be refused before touching the filesystem"
+        );
+    }
+    // The document is untouched by every refused save.
+    assert_eq!(
+        std::fs::read(dir.join("src/main.bas")).unwrap(),
+        b"Attribute VB_Name = \"main\"\r\n"
+    );
+}
+
+#[test]
+fn new_file_conflict_refuses_an_unexpected_destination() {
+    let (service, dir) = service("new-file-conflict");
+    service
+        .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+        .unwrap();
+    let file = path("src/racing.bas");
+    // The zero token says "new document"; a concurrent creator makes the
+    // destination exist between validation and commit semantics.
+    std::fs::write(dir.join("src/racing.bas"), b"someone else created this\r\n").unwrap();
+    assert_eq!(
+        service
+            .save_document(&file, b"my new document\r\n", crate::ZERO_REVISION)
+            .unwrap_err(),
+        ProjectError::Conflict,
+        "a new-file save must conflict when the destination already exists"
+    );
+    assert_eq!(
+        std::fs::read(dir.join("src/racing.bas")).unwrap(),
+        b"someone else created this\r\n",
+        "the concurrent creator's content is preserved"
+    );
 }

@@ -124,7 +124,7 @@ public sealed record ConflictResult
     public required string Kind { get; init; }
 
     [JsonPropertyName("onDiskRevision")]
-    public ulong? OnDiskRevision { get; init; }
+    public string? OnDiskRevision { get; init; }
 
     [JsonPropertyName("detail")]
     public string? Detail { get; init; }
@@ -140,7 +140,7 @@ public sealed record RecoveryMetadata
     public required string RelativePath { get; init; }
 
     [JsonPropertyName("revision")]
-    public required ulong Revision { get; init; }
+    public required string Revision { get; init; }
 
     [JsonPropertyName("savedUtc")]
     public required string SavedUtc { get; init; }
@@ -298,7 +298,7 @@ public static class WorkbenchTypes
             "ProjectId" => CheckProjectId(ref value),
             "ProjectName" => CheckProjectName(ref value),
             "SchemaVersion" => CheckSchemaVersion(value),
-            "Revision" => CheckRevision(value),
+            "Revision" => CheckRevision(ref value),
             "UtcTimestamp" => CheckUtcTimestamp(ref value),
             "EncodingKind" => CheckEncodingKind(value),
             "LineEndingKind" => CheckLineEndingKind(value),
@@ -395,36 +395,56 @@ public static class WorkbenchTypes
     private static bool CheckRelativePath(ref JsonElement value)
     {
         if (value.ValueKind != JsonValueKind.String) return false;
-        var length = value.GetString()!.EnumerateRunes().Count();
-        return length >= 1 && length <= 260;
+        var text = value.GetString()!;
+        var length = text.EnumerateRunes().Count();
+        if (length < 1 || length > 260) return false;
+        return true;
     }
 
     private static bool CheckDocumentKey(ref JsonElement value)
     {
         if (value.ValueKind != JsonValueKind.String) return false;
-        var length = value.GetString()!.EnumerateRunes().Count();
-        return length >= 1 && length <= 260;
+        var text = value.GetString()!;
+        var length = text.EnumerateRunes().Count();
+        if (length < 1 || length > 260) return false;
+        return true;
     }
 
     private static bool CheckProjectId(ref JsonElement value)
     {
         if (value.ValueKind != JsonValueKind.String) return false;
-        var length = value.GetString()!.EnumerateRunes().Count();
-        return length >= 1 && length <= 64;
+        var text = value.GetString()!;
+        var length = text.EnumerateRunes().Count();
+        if (length < 1 || length > 64) return false;
+        return true;
     }
 
     private static bool CheckProjectName(ref JsonElement value)
     {
         if (value.ValueKind != JsonValueKind.String) return false;
-        var length = value.GetString()!.EnumerateRunes().Count();
-        return length >= 1 && length <= 128;
+        var text = value.GetString()!;
+        var length = text.EnumerateRunes().Count();
+        if (length < 1 || length > 128) return false;
+        return true;
+    }
+
+    private static bool CheckRevision(ref JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.String) return false;
+        var text = value.GetString()!;
+        var length = text.EnumerateRunes().Count();
+        if (length < 71 || length > 71) return false;
+        if (!text.StartsWith("mvxrev-", System.StringComparison.Ordinal)) return false;
+        return text.Substring("mvxrev-".Length).All(character => "0123456789abcdef".Contains(character));
     }
 
     private static bool CheckUtcTimestamp(ref JsonElement value)
     {
         if (value.ValueKind != JsonValueKind.String) return false;
-        var length = value.GetString()!.EnumerateRunes().Count();
-        return length >= 20 && length <= 64;
+        var text = value.GetString()!;
+        var length = text.EnumerateRunes().Count();
+        if (length < 20 || length > 64) return false;
+        return true;
     }
 
     private static bool CheckSchemaVersion(JsonElement value)
@@ -433,21 +453,15 @@ public static class WorkbenchTypes
         return number >= 1 && number <= 65535;
     }
 
-    private static bool CheckRevision(JsonElement value)
-    {
-        if (value.ValueKind != JsonValueKind.Number || !value.TryGetUInt64(out var number)) return false;
-        return number >= 0 && number <= 9007199254740991;
-    }
-
     private static bool BoundsProjectIdentity(ProjectIdentity value) => (value.ProjectId.EnumerateRunes().Count() >= 1 && value.ProjectId.EnumerateRunes().Count() <= 64) && (value.Name.EnumerateRunes().Count() >= 1 && value.Name.EnumerateRunes().Count() <= 128) && (value.SchemaVersion >= 1 && value.SchemaVersion <= 65535);
 
     private static bool BoundsDocumentIdentity(DocumentIdentity value) => (value.RelativePath.EnumerateRunes().Count() >= 1 && value.RelativePath.EnumerateRunes().Count() <= 260) && (value.DocumentKey.EnumerateRunes().Count() >= 1 && value.DocumentKey.EnumerateRunes().Count() <= 260);
 
     private static bool BoundsFileMetadata(FileMetadata value) => (value.RelativePath.EnumerateRunes().Count() >= 1 && value.RelativePath.EnumerateRunes().Count() <= 260) && (value.ModifiedUtc is null || (value.ModifiedUtc.EnumerateRunes().Count() >= 20 && value.ModifiedUtc.EnumerateRunes().Count() <= 64));
 
-    private static bool BoundsConflictResult(ConflictResult value) => (value.RelativePath.EnumerateRunes().Count() >= 1 && value.RelativePath.EnumerateRunes().Count() <= 260) && (value.Detail is null || (value.Detail.EnumerateRunes().Count() <= 512));
+    private static bool BoundsConflictResult(ConflictResult value) => (value.RelativePath.EnumerateRunes().Count() >= 1 && value.RelativePath.EnumerateRunes().Count() <= 260) && (value.OnDiskRevision is null || (value.OnDiskRevision.EnumerateRunes().Count() >= 71 && value.OnDiskRevision.EnumerateRunes().Count() <= 71 && value.OnDiskRevision.StartsWith("mvxrev-", System.StringComparison.Ordinal) && value.OnDiskRevision.Substring("mvxrev-".Length).All(character => "0123456789abcdef".Contains(character)))) && (value.Detail is null || (value.Detail.EnumerateRunes().Count() <= 512));
 
-    private static bool BoundsRecoveryMetadata(RecoveryMetadata value) => (value.BufferId.EnumerateRunes().Count() >= 1 && value.BufferId.EnumerateRunes().Count() <= 64) && (value.RelativePath.EnumerateRunes().Count() >= 1 && value.RelativePath.EnumerateRunes().Count() <= 260) && (value.SavedUtc.EnumerateRunes().Count() >= 20 && value.SavedUtc.EnumerateRunes().Count() <= 64);
+    private static bool BoundsRecoveryMetadata(RecoveryMetadata value) => (value.BufferId.EnumerateRunes().Count() >= 1 && value.BufferId.EnumerateRunes().Count() <= 64) && (value.RelativePath.EnumerateRunes().Count() >= 1 && value.RelativePath.EnumerateRunes().Count() <= 260) && (value.Revision.EnumerateRunes().Count() >= 71 && value.Revision.EnumerateRunes().Count() <= 71 && value.Revision.StartsWith("mvxrev-", System.StringComparison.Ordinal) && value.Revision.Substring("mvxrev-".Length).All(character => "0123456789abcdef".Contains(character))) && (value.SavedUtc.EnumerateRunes().Count() >= 20 && value.SavedUtc.EnumerateRunes().Count() <= 64);
 
     private static bool BoundsSearchRequest(SearchRequest value) => (value.Pattern.EnumerateRunes().Count() >= 1 && value.Pattern.EnumerateRunes().Count() <= 256) && (value.MaxResults >= 1 && value.MaxResults <= 10000) && (value.MaxFileBytes >= 1 && value.MaxFileBytes <= 1073741824);
 

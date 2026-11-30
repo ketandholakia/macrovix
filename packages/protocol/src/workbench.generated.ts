@@ -39,9 +39,14 @@ export function isSchemaVersion(value: unknown): value is SchemaVersion {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 65535;
 }
 
-export type Revision = number;
+export type Revision = string;
 export function isRevision(value: unknown): value is Revision {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 9007199254740991;
+  if (typeof value !== "string") return false;
+  // JSON Schema string lengths count code points, not UTF-16 units.
+  const length = [...value].length;
+  if (length < 71 || length > 71) return false;
+  if (!value.startsWith("mvxrev-")) return false;
+  return [...value.slice("mvxrev-".length)].every((character) => "0123456789abcdef".includes(character));
 }
 
 export type UtcTimestamp = string;
@@ -321,6 +326,18 @@ function isStringLength(value: unknown, minimum: number, maximum: number): boole
   // JSON Schema string lengths count code points, not UTF-16 units.
   const length = [...value].length;
   return length >= minimum && length <= maximum;
+}
+
+function isShapedString(
+  value: unknown,
+  minimum: number,
+  maximum: number,
+  prefix: string,
+  tailCharset: string,
+): boolean {
+  if (!isStringLength(value, minimum, maximum)) return false;
+  if (!value.startsWith(prefix)) return false;
+  return [...value.slice(prefix.length)].every((character) => tailCharset.includes(character));
 }
 
 function isIntegerIn(value: unknown, minimum: number, maximum: number): boolean {

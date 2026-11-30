@@ -21,10 +21,12 @@
     "ProjectName": { "type": "string", "minLength": 1, "maxLength": 128 },
     "SchemaVersion": { "type": "integer", "minimum": 1, "maximum": 65535 },
     "Revision": {
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 9007199254740991,
-      "description": "Saved-state revision counter; bounded to the IEEE-754 safe integer range."
+      "type": "string",
+      "minLength": 71,
+      "maxLength": 71,
+      "prefix": "mvxrev-",
+      "tailCharset": "0123456789abcdef",
+      "description": "Versioned opaque revision token: the literal prefix 'mvxrev-' followed by exactly 64 lowercase hexadecimal characters (the full SHA-256 fingerprint of the on-disk content). The all-zero fingerprint names the new-document state (never saved). The prefix is the representation version; a future format change uses a different prefix."
     },
     "UtcTimestamp": { "type": "string", "minLength": 20, "maxLength": 64 },
     "EncodingKind": {

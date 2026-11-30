@@ -15,7 +15,7 @@ pub type ProjectName = String;
 
 pub type SchemaVersion = u32;
 
-pub type Revision = u64;
+pub type Revision = String;
 
 pub type UtcTimestamp = String;
 
@@ -101,7 +101,7 @@ pub struct ConflictResult {
     pub relative_path: String,
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on_disk_revision: Option<u64>,
+    pub on_disk_revision: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
 }
@@ -111,7 +111,7 @@ pub struct ConflictResult {
 pub struct RecoveryMetadata {
     pub buffer_id: String,
     pub relative_path: String,
-    pub revision: u64,
+    pub revision: String,
     pub saved_utc: String,
 }
 
@@ -221,25 +221,25 @@ pub fn is_known_workbench_type(type_: &str) -> bool {
 pub fn check_workbench_value(type_: &str, value: &serde_json::Value) -> Result<(), &'static str> {
     match type_ {
         "RelativePath" => parse::<String>(value)
-            .and_then(|parsed| bounded(&parsed, 1, 260))
+            .and_then(|parsed| shaped(&parsed, 1, 260, "", ""))
             .map(drop),
         "DocumentKey" => parse::<String>(value)
-            .and_then(|parsed| bounded(&parsed, 1, 260))
+            .and_then(|parsed| shaped(&parsed, 1, 260, "", ""))
             .map(drop),
         "ProjectId" => parse::<String>(value)
-            .and_then(|parsed| bounded(&parsed, 1, 64))
+            .and_then(|parsed| shaped(&parsed, 1, 64, "", ""))
             .map(drop),
         "ProjectName" => parse::<String>(value)
-            .and_then(|parsed| bounded(&parsed, 1, 128))
+            .and_then(|parsed| shaped(&parsed, 1, 128, "", ""))
             .map(drop),
         "SchemaVersion" => parse::<u32>(value)
             .and_then(|parsed| bounded_u32(parsed, 1, 65535))
             .map(drop),
-        "Revision" => parse::<u64>(value)
-            .and_then(|parsed| bounded_u64(parsed, 0, 9007199254740991))
+        "Revision" => parse::<String>(value)
+            .and_then(|parsed| shaped(&parsed, 71, 71, "mvxrev-", "0123456789abcdef"))
             .map(drop),
         "UtcTimestamp" => parse::<String>(value)
-            .and_then(|parsed| bounded(&parsed, 20, 64))
+            .and_then(|parsed| shaped(&parsed, 20, 64, "", ""))
             .map(drop),
         "EncodingKind" => parse::<EncodingKind>(value).map(drop),
         "LineEndingKind" => parse::<LineEndingKind>(value).map(drop),
@@ -322,6 +322,28 @@ fn bounded(value: &str, minimum: usize, maximum: usize) -> Result<(), &'static s
     Ok(())
 }
 
+fn shaped(
+    value: &str,
+    minimum: usize,
+    maximum: usize,
+    prefix: &str,
+    tail_charset: &str,
+) -> Result<(), &'static str> {
+    bounded(value, minimum, maximum)?;
+    if !value.starts_with(prefix) {
+        return Err("contract violation");
+    }
+    // An empty charset means "no constraint" (only used by unshaped strings).
+    if !tail_charset.is_empty()
+        && !value[prefix.len()..]
+            .chars()
+            .all(|character| tail_charset.contains(character))
+    {
+        return Err("contract violation");
+    }
+    Ok(())
+}
+
 fn bounded_u64(value: u64, minimum: u64, maximum: u64) -> Result<(), &'static str> {
     if value < minimum || value > maximum {
         return Err("contract violation");
@@ -360,6 +382,9 @@ fn bounds_file_metadata(value: &FileMetadata) -> Result<(), &'static str> {
 
 fn bounds_conflict_result(value: &ConflictResult) -> Result<(), &'static str> {
     bounded(&value.relative_path, 1, 260)?;
+    if let Some(item) = &value.on_disk_revision {
+        shaped(item, 71, 71, "mvxrev-", "0123456789abcdef")?;
+    }
     if let Some(item) = &value.detail {
         bounded(item, 0, 512)?;
     }
@@ -369,6 +394,7 @@ fn bounds_conflict_result(value: &ConflictResult) -> Result<(), &'static str> {
 fn bounds_recovery_metadata(value: &RecoveryMetadata) -> Result<(), &'static str> {
     bounded(&value.buffer_id, 1, 64)?;
     bounded(&value.relative_path, 1, 260)?;
+    shaped(&value.revision, 71, 71, "mvxrev-", "0123456789abcdef")?;
     bounded(&value.saved_utc, 20, 64)?;
     Ok(())
 }

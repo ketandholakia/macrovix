@@ -13,6 +13,9 @@ export interface DirectoryEntry {
   isDirectory: boolean;
 }
 
+/** The versioned opaque revision token for documents never saved to disk. */
+export const ZERO_REVISION = "mvxrev-0000000000000000000000000000000000000000000000000000000000000000";
+
 export interface CreatedProject {
   projectId: string;
   name: string;
@@ -43,8 +46,8 @@ export interface ProjectState {
 
 export class ProductionWorkbenchAdapter {
   private projectId?: string;
-  /** Last-read revision per relative path (case-insensitive keys). */
-  private revisions = new Map<string, number>();
+  /** Last-read revision token per relative path (case-insensitive keys). */
+  private revisions = new Map<string, string>();
 
   async createProject(name: string): Promise<CreatedProject> {
     const result = await invoke<CreatedProject>("workbench_create_project", {
@@ -71,7 +74,7 @@ export class ProductionWorkbenchAdapter {
   async readDocument(relativePath: string): Promise<Uint8Array> {
     const result = await invoke<{
       bytes: number[];
-      revision: number;
+      revision: string;
       encoding: string;
       lineEnding: string;
       hasBom: boolean;
@@ -82,10 +85,10 @@ export class ProductionWorkbenchAdapter {
     return new Uint8Array(result.bytes);
   }
 
-  async saveDocument(relativePath: string, bytes: Uint8Array): Promise<number> {
+  async saveDocument(relativePath: string, bytes: Uint8Array): Promise<string> {
     const key = relativePath.toLowerCase();
-    const expectedRevision = this.revisions.get(key) ?? 0;
-    const result = await invoke<{ revision: number }>("workbench_save_document", {
+    const expectedRevision = this.revisions.get(key) ?? ZERO_REVISION;
+    const result = await invoke<{ revision: string }>("workbench_save_document", {
       args: {
         projectId: this.requireProjectId(),
         relativePath,

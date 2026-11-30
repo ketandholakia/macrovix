@@ -544,7 +544,7 @@ pub struct RecoveryNotice {
     /// SHA-256 of the aside (previous) content at interruption time.
     pub source_sha256: String,
     /// The caller revision that was verified before the interrupted save.
-    pub revision: u64,
+    pub revision: String,
     pub started_utc: String,
 }
 

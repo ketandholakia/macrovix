@@ -139,7 +139,7 @@ fn recovery_integrity_constraints_enforced() {
         // Recovery buffer integrity: short SHA-256.
         let bad_hash = sqlx::raw_sql(
             "INSERT INTO editor_recovery_buffers(project_id, buffer_id, relative_path, is_new_document, revision, source_sha256, encoding, has_bom, line_ending, content, saved_utc) \
-             VALUES ('prj', 'b1', 'src/x.bas', 0, 1, 'short', 'utf-8', 0, 'lf', 'x', '2026-11-30T00:00:00Z')",
+             VALUES ('prj', 'b1', 'src/x.bas', 0, 'mvxrev-aa00000000000000000000000000000000000000000000000000000000000000', 'short', 'utf-8', 0, 'lf', 'x', '2026-11-30T00:00:00Z')",
         ).execute(&pool).await;
         assert!(
             bad_hash.is_err(),
@@ -149,7 +149,7 @@ fn recovery_integrity_constraints_enforced() {
         // SHA-256: uppercase hex rejected.
         let uppercase_hash = sqlx::raw_sql(
             "INSERT INTO editor_recovery_buffers(project_id, buffer_id, relative_path, is_new_document, revision, source_sha256, encoding, has_bom, line_ending, content, saved_utc) \
-             VALUES ('prj', 'b2', 'src/x.bas', 0, 1, 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'utf-8', 0, 'lf', 'x', '2026-11-30T00:00:00Z')",
+             VALUES ('prj', 'b2', 'src/x.bas', 0, 'mvxrev-aa00000000000000000000000000000000000000000000000000000000000000', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'utf-8', 0, 'lf', 'x', '2026-11-30T00:00:00Z')",
         ).execute(&pool).await;
         assert!(
             uppercase_hash.is_err(),
@@ -159,7 +159,7 @@ fn recovery_integrity_constraints_enforced() {
         // SHA-256: non-hex characters rejected.
         let non_hex = sqlx::raw_sql(
             "INSERT INTO editor_recovery_buffers(project_id, buffer_id, relative_path, is_new_document, revision, source_sha256, encoding, has_bom, line_ending, content, saved_utc) \
-             VALUES ('prj', 'b3', 'src/x.bas', 0, 1, 'zzzz000000000000000000000000000000000000000000000000000000000000', 'utf-8', 0, 'lf', 'x', '2026-11-30T00:00:00Z')",
+             VALUES ('prj', 'b3', 'src/x.bas', 0, 'mvxrev-aa00000000000000000000000000000000000000000000000000000000000000', 'zzzz000000000000000000000000000000000000000000000000000000000000', 'utf-8', 0, 'lf', 'x', '2026-11-30T00:00:00Z')",
         ).execute(&pool).await;
         assert!(
             non_hex.is_err(),
@@ -169,7 +169,7 @@ fn recovery_integrity_constraints_enforced() {
         // Integrity: new document must carry zero fingerprint and zero revision.
         let inconsistent_new_rev = sqlx::raw_sql(
             "INSERT INTO editor_recovery_buffers(project_id, buffer_id, relative_path, is_new_document, revision, source_sha256, encoding, has_bom, line_ending, content, saved_utc) \
-             VALUES ('prj', 'b4', 'src/x.bas', 1, 3, '0000000000000000000000000000000000000000000000000000000000000000', 'utf-8', 0, 'lf', 'x', '2026-11-30T00:00:00Z')",
+             VALUES ('prj', 'b4', 'src/x.bas', 1, 'mvxrev-aa00000000000000000000000000000000000000000000000000000000000000', '0000000000000000000000000000000000000000000000000000000000000000', 'utf-8', 0, 'lf', 'x', '2026-11-30T00:00:00Z')",
         ).execute(&pool).await;
         assert!(
             inconsistent_new_rev.is_err(),
@@ -178,7 +178,7 @@ fn recovery_integrity_constraints_enforced() {
 
         let inconsistent_new_hash = sqlx::raw_sql(
             "INSERT INTO editor_recovery_buffers(project_id, buffer_id, relative_path, is_new_document, revision, source_sha256, encoding, has_bom, line_ending, content, saved_utc) \
-             VALUES ('prj', 'b5', 'src/x.bas', 1, 0, 'aabbccdd00000000000000000000000000000000000000000000000000000000', 'utf-8', 0, 'lf', 'x', '2026-11-30T00:00:00Z')",
+             VALUES ('prj', 'b5', 'src/x.bas', 1, 'mvxrev-0000000000000000000000000000000000000000000000000000000000000000', 'aabbccdd00000000000000000000000000000000000000000000000000000000', 'utf-8', 0, 'lf', 'x', '2026-11-30T00:00:00Z')",
         ).execute(&pool).await;
         assert!(
             inconsistent_new_hash.is_err(),
@@ -188,7 +188,7 @@ fn recovery_integrity_constraints_enforced() {
         // Integrity: existing document must carry a nonzero fingerprint.
         let inconsistent_existing = sqlx::raw_sql(
             "INSERT INTO editor_recovery_buffers(project_id, buffer_id, relative_path, is_new_document, revision, source_sha256, encoding, has_bom, line_ending, content, saved_utc) \
-             VALUES ('prj', 'b6', 'src/x.bas', 0, 1, '0000000000000000000000000000000000000000000000000000000000000000', 'utf-8', 0, 'lf', 'x', '2026-11-30T00:00:00Z')",
+             VALUES ('prj', 'b6', 'src/x.bas', 0, 'mvxrev-0000000000000000000000000000000000000000000000000000000000000000', '0000000000000000000000000000000000000000000000000000000000000000', 'utf-8', 0, 'lf', 'x', '2026-11-30T00:00:00Z')",
         ).execute(&pool).await;
         assert!(
             inconsistent_existing.is_err(),
@@ -198,7 +198,7 @@ fn recovery_integrity_constraints_enforced() {
         // BOM consistency: has_bom = 1 only for utf-8-bom.
         let bom_mismatch = sqlx::raw_sql(
             "INSERT INTO editor_recovery_buffers(project_id, buffer_id, relative_path, is_new_document, revision, source_sha256, encoding, has_bom, line_ending, content, saved_utc) \
-             VALUES ('prj', 'b7', 'src/x.bas', 0, 1, 'aa00000000000000000000000000000000000000000000000000000000000000', 'utf-8', 1, 'lf', 'x', '2026-11-30T00:00:00Z')",
+             VALUES ('prj', 'b7', 'src/x.bas', 0, 'mvxrev-aa00000000000000000000000000000000000000000000000000000000000000', 'aa00000000000000000000000000000000000000000000000000000000000000', 'utf-8', 1, 'lf', 'x', '2026-11-30T00:00:00Z')",
         ).execute(&pool).await;
         assert!(
             bom_mismatch.is_err(),
@@ -208,7 +208,7 @@ fn recovery_integrity_constraints_enforced() {
         // Valid recovery buffer must be accepted.
         let valid = sqlx::raw_sql(
             "INSERT INTO editor_recovery_buffers(project_id, buffer_id, relative_path, is_new_document, revision, source_sha256, encoding, has_bom, line_ending, content, saved_utc) \
-             VALUES ('prj', 'b8', 'src/x.bas', 0, 1, 'aa00000000000000000000000000000000000000000000000000000000000000', 'utf-8-bom', 1, 'crlf', 'x', '2026-11-30T00:00:00Z')",
+             VALUES ('prj', 'b8', 'src/x.bas', 0, 'mvxrev-aa00000000000000000000000000000000000000000000000000000000000000', 'aa00000000000000000000000000000000000000000000000000000000000000', 'utf-8-bom', 1, 'crlf', 'x', '2026-11-30T00:00:00Z')",
         ).execute(&pool).await;
         assert!(valid.is_ok(), "valid recovery buffer must be accepted");
     });
@@ -226,7 +226,7 @@ fn cascades_delete_metadata_but_recent_removal_keeps_project() {
             .unwrap();
         sqlx::raw_sql("INSERT INTO projects(id, workspace_id, name, manifest_path, created_utc) VALUES ('prj', 'ws', 'Suite', 'macrovix.json', '2026-11-30T00:00:00Z')").execute(&pool).await.unwrap();
         sqlx::raw_sql("INSERT INTO recent_projects(project_id, opened_utc) VALUES ('prj', '2026-11-30T00:00:00Z')").execute(&pool).await.unwrap();
-        sqlx::raw_sql("INSERT INTO editor_recovery_buffers(project_id, buffer_id, relative_path, is_new_document, revision, source_sha256, encoding, has_bom, line_ending, content, saved_utc) VALUES ('prj', 'b1', 'src/x.bas', 1, 0, '0000000000000000000000000000000000000000000000000000000000000000', 'utf-8', 0, 'lf', 'unsaved text', '2026-11-30T00:00:00Z')").execute(&pool).await.unwrap();
+        sqlx::raw_sql("INSERT INTO editor_recovery_buffers(project_id, buffer_id, relative_path, is_new_document, revision, source_sha256, encoding, has_bom, line_ending, content, saved_utc) VALUES ('prj', 'b1', 'src/x.bas', 1, 'mvxrev-0000000000000000000000000000000000000000000000000000000000000000', '0000000000000000000000000000000000000000000000000000000000000000', 'utf-8', 0, 'lf', 'unsaved text', '2026-11-30T00:00:00Z')").execute(&pool).await.unwrap();
 
         // Removing the recent entry keeps the project and its recovery data.
         sqlx::raw_sql("DELETE FROM recent_projects WHERE project_id = 'prj'")
@@ -594,6 +594,121 @@ fn migration_0005_failure_rolls_back_and_releases_the_file() {
         let known = store.workspace_known("w1").await.unwrap();
         assert!(known);
         store.close().await;
+    });
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn migration_0006_converts_revisions_deterministically_and_preserves_rows() {
+    let path = next_database("mig-0006-convert");
+    let pool = setup_base(&path);
+    futures_block_on(async {
+        // Roll the recorded state back to the pre-0006 shape (numeric
+        // revision column), unregister migration 0006, then seed legacy rows.
+        sqlx::query("DROP TABLE editor_recovery_buffers")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "CREATE TABLE editor_recovery_buffers (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                 buffer_id TEXT NOT NULL CHECK (length(buffer_id) BETWEEN 1 AND 64),
+                 relative_path TEXT NOT NULL CHECK (length(relative_path) BETWEEN 1 AND 1024),
+                 is_new_document INTEGER NOT NULL CHECK (is_new_document IN (0,1)),
+                 revision INTEGER NOT NULL CHECK (revision >= 0),
+                 source_sha256 TEXT NOT NULL CHECK (
+                     length(source_sha256) = 64
+                     AND source_sha256 GLOB '[0-9a-f]*[0-9a-f]'
+                     AND source_sha256 NOT GLOB '*[^0-9a-f]*'
+                 ),
+                 encoding TEXT NOT NULL CHECK (encoding IN ('utf-8','utf-8-bom','windows-1252','undetermined')),
+                 has_bom INTEGER NOT NULL CHECK (has_bom IN (0,1)),
+                 line_ending TEXT NOT NULL CHECK (line_ending IN ('lf','crlf','mixed','undetermined')),
+                 content TEXT NOT NULL,
+                 saved_utc TEXT NOT NULL CHECK (length(saved_utc) BETWEEN 20 AND 64),
+                 UNIQUE (project_id, buffer_id)
+             ) STRICT",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "CREATE INDEX editor_recovery_by_project ON editor_recovery_buffers(project_id)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("DELETE FROM _sqlx_migrations WHERE version = 6")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO workspaces(id, canonical_path) VALUES ('ws', 'C:/dev')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO projects(id, workspace_id, name, manifest_path, created_utc) VALUES ('prj', 'ws', 'Suite', 'macrovix.json', '2026-11-30T00:00:00Z')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        // Pre-token rows with the legacy numeric revision: one existing document
+        // and one new document. The conversion derives tokens from the stored
+        // fingerprints, never from the superseded numeric values.
+        sqlx::query(
+            "INSERT INTO editor_recovery_buffers(project_id, buffer_id, relative_path, is_new_document, revision, source_sha256, encoding, has_bom, line_ending, content, saved_utc)
+             VALUES ('prj', 'existing', 'src/x.bas', 0, 42, 'aa00000000000000000000000000000000000000000000000000000000000000', 'utf-8', 0, 'lf', 'saved text', '2026-11-30T00:00:00Z')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO editor_recovery_buffers(project_id, buffer_id, relative_path, is_new_document, revision, source_sha256, encoding, has_bom, line_ending, content, saved_utc)
+             VALUES ('prj', 'newdoc', 'src/new.bas', 1, 0, '0000000000000000000000000000000000000000000000000000000000000000', 'utf-8', 0, 'lf', 'unsaved', '2026-11-30T00:00:00Z')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+    });
+
+    // Reopen: migration 0006 runs and the rows survive with derived tokens.
+    let pool = setup_base(&path);
+    futures_block_on(async {
+        let rows = sqlx::query_as::<_, (String, String, i64, String)>(
+            "SELECT buffer_id, relative_path, is_new_document, revision FROM editor_recovery_buffers ORDER BY buffer_id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(rows.len(), 2, "both rows survive the rebuild");
+        let existing = rows.iter().find(|row| row.0 == "existing").unwrap();
+        assert_eq!(
+            existing.3, "mvxrev-aa00000000000000000000000000000000000000000000000000000000000000",
+            "the existing document's revision token is derived from its stored fingerprint"
+        );
+        let new_document = rows.iter().find(|row| row.0 == "newdoc").unwrap();
+        assert_eq!(
+            new_document.3,
+            "mvxrev-0000000000000000000000000000000000000000000000000000000000000000",
+            "the new document keeps the zero token"
+        );
+        // Content is preserved verbatim.
+        let content: String = sqlx::query_scalar(
+            "SELECT content FROM editor_recovery_buffers WHERE buffer_id = 'existing'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(content, "saved text");
+        // Invalid tokens are refused by the new CHECK.
+        let bad_token = sqlx::query(
+            "INSERT INTO editor_recovery_buffers(project_id, buffer_id, relative_path, is_new_document, revision, source_sha256, encoding, has_bom, line_ending, content, saved_utc)
+             VALUES ('prj', 'badtok', 'src/y.bas', 0, 'rev1-aa00000000000000000000000000000000000000000000000000000000000000', 'aa00000000000000000000000000000000000000000000000000000000000000', 'utf-8', 0, 'lf', 'x', '2026-11-30T00:00:00Z')",
+        )
+        .execute(&pool)
+        .await;
+        assert!(bad_token.is_err(), "wrong-prefix tokens must be rejected");
+        pool.close().await;
     });
     let _ = std::fs::remove_file(&path);
 }

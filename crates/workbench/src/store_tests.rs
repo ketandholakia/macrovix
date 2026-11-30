@@ -62,7 +62,11 @@ fn buffer_record(buffer_id: &str, content: &str, new_document: bool) -> Recovery
         buffer_id: buffer_id.into(),
         relative_path: format!("src/{buffer_id}.bas"),
         is_new_document: new_document,
-        revision: if new_document { 0 } else { 7 },
+        revision: if new_document {
+            "mvxrev-0000000000000000000000000000000000000000000000000000000000000000".into()
+        } else {
+            "mvxrev-3ae574b7220bc9a63f6267eb8a6c6e7ab34c9a2f7ff6594c01aca9a89faa1004".into()
+        },
         source_sha256: if new_document {
             "0".repeat(64)
         } else {
@@ -251,7 +255,8 @@ fn recovery_buffers_round_trip_and_enforce_quotas_by_refusing() {
         // Integrity constraints: new documents carry zero revision + zero
         // fingerprint; existing documents a nonzero fingerprint.
         let bad_new = RecoveryBufferRecord {
-            revision: 3,
+            revision: "mvxrev-bb00000000000000000000000000000000000000000000000000000000000000"
+                .into(),
             ..buffer_record("bad-new", "content", true)
         };
         assert!(
