@@ -971,3 +971,244 @@ fn delete_frm_with_companion_is_refused_then_explicit_recovery_works() {
     assert!(!dir.join("src/Pair.frm").exists());
     assert!(!dir.join("src/Pair.frx").exists());
 }
+
+#[test]
+fn interrupted_after_aside_move_recovers_with_metadata() {
+    let (service, dir) = service("interrupt-aside");
+    service
+        .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+        .unwrap();
+    let file = path("src/main.bas");
+    let original = b"original verified content\r\n";
+    std::fs::write(dir.join("src/main.bas"), original).unwrap();
+
+    // Construct the crash residue of an interruption exactly between the aside
+    // rename and the replacement install: destination vacant, aside present,
+    // recovery marker written.
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src/main.bas.macrovix-old"), original).unwrap();
+    let marker = serde_json::json!({
+        "originalName": "main.bas",
+        "asideName": "main.bas.macrovix-old",
+        "sourceSha256": sha256_hex(original),
+        "revision": 0,
+        "startedUtc": "2026-11-30T08:00:00Z"
+    });
+    std::fs::write(
+        dir.join("src/main.bas.macrovix-old.recovery"),
+        serde_json::to_vec_pretty(&marker).unwrap(),
+    )
+    .unwrap();
+
+    // The next save refuses with the explicit stale-recovery error.
+    assert_eq!(
+        service.save_document(&file, b"new\r\n", 0).unwrap_err(),
+        ProjectError::StaleRecoveryData,
+        "an interrupted replacement with valid metadata must be reported as recoverable"
+    );
+
+    // The recoverable previous content is readable verbatim for restore/compare.
+    let (recovered, notice) = service.read_recovery_content(&file).unwrap().unwrap();
+    assert_eq!(recovered, original, "the aside content survives byte-exact");
+    assert_eq!(notice.original_name, "main.bas");
+    assert_eq!(notice.aside_name, "main.bas.macrovix-old");
+    assert_eq!(notice.source_sha256, sha256_hex(original));
+
+    // Discard is explicit and validates the marker against the actual aside.
+    service.discard_stale_recovery(&file).unwrap();
+    assert!(!dir.join("src/main.bas.macrovix-old").exists());
+    assert!(!dir.join("src/main.bas.macrovix-old.recovery").exists());
+    // After explicit recovery, saving proceeds normally (the template starter
+    // occupies the destination, so its current revision applies).
+    let current = service.document_revision(&file).unwrap();
+    let revision = service.save_document(&file, b"new\r\n", current).unwrap();
+    assert!(revision > 0);
+}
+
+#[test]
+fn interruption_after_install_keeps_both_copies_for_recovery() {
+    let (service, dir) = service("interrupt-install");
+    service
+        .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+        .unwrap();
+    let file = path("src/main.bas");
+    let previous = b"previous verified content\r\n";
+    let replacement = b"committed replacement content\r\n";
+    // Crash residue after the replacement installed but before the aside was
+    // disposed: destination holds the new content, aside holds the old.
+    std::fs::write(dir.join("src/main.bas"), replacement).unwrap();
+    std::fs::write(dir.join("src/main.bas.macrovix-old"), previous).unwrap();
+    let marker = serde_json::json!({
+        "originalName": "main.bas",
+        "asideName": "main.bas.macrovix-old",
+        "sourceSha256": sha256_hex(previous),
+        "revision": 5,
+        "startedUtc": "2026-11-30T08:00:00Z"
+    });
+    std::fs::write(
+        dir.join("src/main.bas.macrovix-old.recovery"),
+        serde_json::to_vec_pretty(&marker).unwrap(),
+    )
+    .unwrap();
+
+    // The destination is intact and the save refuses (stale recovery data) —
+    // the operator keeps both copies and chooses.
+    assert_eq!(
+        service.save_document(&file, b"another\r\n", 0).unwrap_err(),
+        ProjectError::StaleRecoveryData
+    );
+    assert_eq!(
+        std::fs::read(dir.join("src/main.bas")).unwrap(),
+        replacement,
+        "the committed replacement is never overwritten by recovery handling"
+    );
+    let (recovered, _) = service.read_recovery_content(&file).unwrap().unwrap();
+    assert_eq!(
+        recovered, previous,
+        "the previous content remains recoverable"
+    );
+    service.discard_stale_recovery(&file).unwrap();
+    assert_eq!(
+        std::fs::read(dir.join("src/main.bas")).unwrap(),
+        replacement,
+        "discarding recovery keeps the committed destination"
+    );
+}
+
+#[test]
+fn occupied_destination_during_rollback_never_overwrites_the_occupant() {
+    // Mirrors the exact rollback branch of the commit: an unexpected occupant
+    // took the destination after the aside move; the rollback refuses rather
+    // than overwriting it, and the aside + marker keep the only recoverable
+    // copy of the original.
+    let (service, dir) = service("rollback-occupant");
+    service
+        .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+        .unwrap();
+    std::fs::write(dir.join("src/main.bas"), b"original\r\n").unwrap();
+    let root = dir.canonicalize().unwrap();
+
+    let held =
+        crate::fs_security::VerifiedHandle::open_pinned(&dir.join("src/main.bas"), &root).unwrap();
+    held.rename_to(&dir.join("src/main.bas.macrovix-old"), false)
+        .unwrap();
+    // An unexpected occupant appears at the destination.
+    std::fs::write(dir.join("src/main.bas"), b"unexpected occupant\r\n").unwrap();
+    // The replacement install refuses (fail-if-exists)...
+    let temp = crate::fs_security::VerifiedHandle::open_for_commit(
+        &dir.join("src/staged.macrovix-save-1"),
+        &root,
+    );
+    drop(temp);
+    // ...and the rollback through the held handle must refuse, never clobber.
+    let rollback = held.rename_to(&dir.join("src/main.bas"), false);
+    assert!(
+        rollback.is_err(),
+        "rollback must refuse an occupied destination"
+    );
+    assert_eq!(
+        std::fs::read(dir.join("src/main.bas")).unwrap(),
+        b"unexpected occupant\r\n",
+        "the occupant is preserved; no silent overwrite"
+    );
+    assert_eq!(
+        std::fs::read(dir.join("src/main.bas.macrovix-old")).unwrap(),
+        b"original\r\n",
+        "the only recoverable copy of the original survives in the aside"
+    );
+}
+
+#[test]
+fn unknown_reserved_suffix_files_are_never_auto_deleted() {
+    let (service, dir) = service("unknown-aside");
+    service
+        .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+        .unwrap();
+    std::fs::write(dir.join("src/main.bas"), b"committed\r\n").unwrap();
+    // An aside-shaped file WITHOUT a valid marker: unrelated content that
+    // merely carries the reserved suffix.
+    std::fs::write(
+        dir.join("src/main.bas.macrovix-old"),
+        b"someone else's file\r\n",
+    )
+    .unwrap();
+    let file = path("src/main.bas");
+    // Saving refuses (fail-closed)...
+    let revision = service.document_revision(&file).unwrap();
+    assert_eq!(
+        service
+            .save_document(&file, b"new\r\n", revision)
+            .unwrap_err(),
+        ProjectError::UnsafeOperation
+    );
+    // ...the file is preserved...
+    assert_eq!(
+        std::fs::read(dir.join("src/main.bas.macrovix-old")).unwrap(),
+        b"someone else's file\r\n"
+    );
+    // ...and explicit discard refuses without a validating marker.
+    assert_eq!(
+        service.discard_stale_recovery(&file).unwrap_err(),
+        ProjectError::UnsafeOperation
+    );
+    assert!(dir.join("src/main.bas.macrovix-old").exists());
+}
+
+#[test]
+fn recovery_after_external_modification_still_enforces_revision() {
+    let (service, dir) = service("recovery-external");
+    service
+        .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+        .unwrap();
+    let original = b"original\r\n";
+    std::fs::write(dir.join("src/main.bas"), original).unwrap();
+    // Interrupted state with metadata.
+    std::fs::write(dir.join("src/main.bas.macrovix-old"), original).unwrap();
+    let marker = serde_json::json!({
+        "originalName": "main.bas",
+        "asideName": "main.bas.macrovix-old",
+        "sourceSha256": sha256_hex(original),
+        "revision": 7,
+        "startedUtc": "2026-11-30T08:00:00Z"
+    });
+    std::fs::write(
+        dir.join("src/main.bas.macrovix-old.recovery"),
+        serde_json::to_vec_pretty(&marker).unwrap(),
+    )
+    .unwrap();
+    // An external editor modified the destination afterwards.
+    std::fs::write(dir.join("src/main.bas"), b"externally modified\r\n").unwrap();
+
+    // The operator discards the recovery data (after having captured the
+    // recovered copy), then attempts to restore it through the normal save
+    // flow using the pre-interruption revision: the external modification is
+    // detected and refused — nothing is silently lost.
+    let (recovered, notice) = service
+        .read_recovery_content(&path("src/main.bas"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(recovered, original);
+    assert_eq!(notice.revision, 7);
+    service
+        .discard_stale_recovery(&path("src/main.bas"))
+        .unwrap();
+    assert!(
+        service
+            .read_recovery_content(&path("src/main.bas"))
+            .unwrap()
+            .is_none()
+    );
+    let restored = original.to_vec();
+    assert_eq!(
+        service
+            .save_document(&path("src/main.bas"), &restored, 7)
+            .unwrap_err(),
+        ProjectError::Conflict,
+        "the external modification must surface as a conflict"
+    );
+    assert_eq!(
+        std::fs::read(dir.join("src/main.bas")).unwrap(),
+        b"externally modified\r\n",
+        "the externally modified content is preserved for manual reconciliation"
+    );
+}

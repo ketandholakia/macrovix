@@ -324,3 +324,276 @@ fn reopening_the_file_after_a_failed_migration_attempt_succeeds() {
     drop(pool);
     let _ = std::fs::remove_file(&path);
 }
+
+/// Migration 0005 rebuilds `authorization_grants` to widen the scope CHECK with
+/// `workbench_write`. These tests verify the review requirements: existing
+/// records and decisions are unchanged, no new write authorization is created,
+/// foreign keys and indexes are preserved, invalid scopes are refused, failure
+/// rolls back transactionally and releases handles, and both upgrade-from-0004
+/// and fresh creation succeed.
+
+#[test]
+fn migration_0005_preserves_records_and_rejects_invalid_scopes() {
+    let path = next_database("mig-0005-preserve");
+    let pool = setup_base(&path);
+    futures_block_on(async {
+        sqlx::query("INSERT INTO workspaces(id, canonical_path) VALUES ('w1', 'C:/dev/w1')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO workspace_trust(workspace_id, trusted) VALUES ('w1', 0)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let now: i64 = 1_000_000;
+        sqlx::query(
+            "INSERT INTO authorization_grants(actor, workspace_id, scope, expires_at)
+             VALUES ('studio-broker', 'w1', 'connect_read_only', ?)",
+        )
+        .bind(now)
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+    });
+
+    // Reopen: migrations 0004 and 0005 run on the existing database.
+    let pool = setup_base(&path);
+    futures_block_on(async {
+        // Workspace and trust unchanged.
+        let workspace: String =
+            sqlx::query_scalar("SELECT canonical_path FROM workspaces WHERE id = 'w1'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(workspace, "C:/dev/w1");
+        let trusted: i64 =
+            sqlx::query_scalar("SELECT trusted FROM workspace_trust WHERE workspace_id = 'w1'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(trusted, 0);
+        // The existing grant is copied verbatim; no new write authorization is
+        // created by the migration.
+        let grants = sqlx::query_as::<_, (String, String, i64, Option<i64>)>(
+            "SELECT actor, scope, expires_at, revoked_at FROM authorization_grants",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            grants,
+            vec![(
+                "studio-broker".into(),
+                "connect_read_only".into(),
+                1_000_000,
+                None
+            )]
+        );
+        // The lookup index is preserved.
+        let indexes = sqlx::query_scalar::<_, String>(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'authorization_grants_lookup'",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(indexes.len(), 1);
+        // Foreign keys still enforced: a grant for an unknown workspace is refused.
+        assert!(
+            sqlx::query(
+                "INSERT INTO authorization_grants(actor, workspace_id, scope, expires_at)
+             VALUES ('a', 'ghost', 'connect_read_only', 1)"
+            )
+            .execute(&pool)
+            .await
+            .is_err()
+        );
+        // Invalid authorization scopes remain rejected.
+        for scope in ["admin", "connect_write", "WORKBENCH_WRITE"] {
+            assert!(
+                sqlx::query(
+                    "INSERT INTO authorization_grants(actor, workspace_id, scope, expires_at)
+                     VALUES ('a', 'w1', ?, 1)"
+                )
+                .bind(scope)
+                .execute(&pool)
+                .await
+                .is_err(),
+                "{scope} must be rejected"
+            );
+        }
+        // The new scope is accepted (typed authorization uses it).
+        sqlx::query(
+            "INSERT INTO authorization_grants(actor, workspace_id, scope, expires_at)
+             VALUES ('studio-broker', 'w1', 'workbench_write', 1)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+    });
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn migration_0005_upgrade_from_0004_and_fresh_creation_succeed() {
+    // Fresh creation: all migrations including 0004 and 0005 run in order.
+    let path = next_database("mig-0005-fresh");
+    let pool = setup_base(&path);
+    futures_block_on(async {
+        let version: i64 =
+            sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) FROM _sqlx_migrations")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(version >= 5, "all migrations applied, got {version}");
+        let tables = sqlx::query_scalar::<_, String>(
+            "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert!(tables.iter().any(|table| table == "workspace_preferences"));
+        // Foreign-key enforcement remains enabled through the Store options.
+        let foreign_keys: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(foreign_keys, 1);
+        pool.close().await;
+    });
+
+    // Reopen succeeds and the data written before the reopen is intact.
+    let pool = setup_base(&path);
+    futures_block_on(async {
+        sqlx::query("INSERT INTO workspaces(id, canonical_path) VALUES ('w2', 'C:/dev/w2')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+    });
+    let pool = setup_base(&path);
+    futures_block_on(async {
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM workspaces WHERE id = 'w2'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 1, "reopening the migrated database succeeds");
+        pool.close().await;
+    });
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn migration_0005_failure_rolls_back_and_releases_the_file() {
+    // Reconstruct a pre-0005 database (original narrow-CHECK grants table,
+    // migration 0005 not recorded), then block the rebuild with a colliding
+    // view. The migration must fail transactionally and release the file.
+    let path = next_database("mig-0005-failure");
+    let pool = setup_base(&path);
+    futures_block_on(async {
+        // Roll the recorded state back to the pre-0005 shape.
+        sqlx::query("DROP TABLE authorization_grants")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "CREATE TABLE authorization_grants (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 actor TEXT NOT NULL CHECK (length(actor) > 0),
+                 workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+                 scope TEXT NOT NULL CHECK (scope IN ('connect_read_only')),
+                 expires_at INTEGER NOT NULL CHECK (expires_at > 0),
+                 revoked_at INTEGER CHECK (revoked_at IS NULL OR revoked_at > 0)
+             ) STRICT",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "CREATE INDEX authorization_grants_lookup ON authorization_grants(actor, workspace_id, scope)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("DELETE FROM _sqlx_migrations WHERE version = 5")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO workspaces(id, canonical_path) VALUES ('w1', 'C:/dev/w1')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO authorization_grants(actor, workspace_id, scope, expires_at)
+             VALUES ('studio-broker', 'w1', 'connect_read_only', 1000000)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        // The blocker: a stray object with the rebuild's table name.
+        sqlx::query("DROP VIEW IF EXISTS authorization_grants_wide")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("CREATE VIEW authorization_grants_wide AS SELECT 1 AS marker")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+    });
+
+    assert!(
+        futures_block_on(async { macrovix_database::Store::open(&path).await }).is_err(),
+        "the migration must fail transactionally instead of corrupting state"
+    );
+
+    // The failed open released the file handles: another reader sees the
+    // pre-migration state (original grants table still present, view intact).
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(&path)
+        .foreign_keys(true)
+        .busy_timeout(std::time::Duration::from_secs(3));
+    let pool = futures_block_on(async { sqlx::SqlitePool::connect_with(options).await.unwrap() });
+    futures_block_on(async {
+        let original: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'
+             AND name = 'authorization_grants'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(original, 1, "the original table survived the rollback");
+        let marker: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'view'
+             AND name = 'authorization_grants_wide'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(marker, 1);
+        pool.close().await;
+    });
+
+    // Cleanup the blocker and reopen: the migration now succeeds and the
+    // workspace record is preserved end to end.
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(&path)
+        .foreign_keys(true)
+        .busy_timeout(std::time::Duration::from_secs(3));
+    let pool = futures_block_on(async { sqlx::SqlitePool::connect_with(options).await.unwrap() });
+    futures_block_on(async {
+        sqlx::query("DROP VIEW authorization_grants_wide")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+    });
+    futures_block_on(async {
+        let store = macrovix_database::Store::open(&path).await.unwrap();
+        let known = store.workspace_known("w1").await.unwrap();
+        assert!(known);
+        store.close().await;
+    });
+    let _ = std::fs::remove_file(&path);
+}

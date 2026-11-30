@@ -203,6 +203,26 @@ impl VerifiedHandle {
         )
     }
 
+    /// Open a directory handle **pinned** for the commit phase: READ access
+    /// with READ|WRITE sharing. The missing FILE_SHARE_DELETE in the share mode
+    /// denies every external open that requests delete/rename access on the
+    /// directory itself while the handle is held (ordinary file creation
+    /// inside it keeps working), so the commit's `RootDirectory` target stays
+    /// the verified directory object. Refuses reparse points and verifies the
+    /// resolved final path containment.
+    pub fn open_pinned_directory(path: &Path, root: &Path) -> Result<Self, ProjectError> {
+        if is_reparse_point(path)? {
+            return Err(ProjectError::UnsafeOperation);
+        }
+        Self::open_raw(
+            path,
+            root,
+            GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            FILE_FLAG_BACKUP_SEMANTICS,
+        )
+    }
+
     /// Open an existing file for the handle-relative commit (temp rename):
     /// DELETE access with READ-only sharing, containment verified.
     pub fn open_for_commit(path: &Path, root: &Path) -> Result<Self, ProjectError> {
@@ -321,10 +341,14 @@ impl VerifiedHandle {
         Ok(buffer)
     }
 
-    /// Rename this object through its own handle (FILE_RENAME_INFO). This is
-    /// the commit primitive: the verified object is moved, atomically, by the
-    /// kernel; nothing else can take the intermediate names because they are
-    /// pre-checked and the pinned source name denies external interference.
+    /// Rename this object through its own handle (FILE_RENAME_INFO) to an
+    /// absolute target path. This is the commit primitive: the verified object
+    /// is moved, atomically, by the kernel. Ancestor safety is provided by
+    /// ancestor pinning (`pin_ancestors`), not by `RootDirectory`:
+    /// `SetFileInformationByHandle` refuses non-NULL `RootDirectory` values
+    /// with ERROR_INVALID_PARAMETER (verified experimentally; the documented
+    /// struct member is honored only by the ntdll information-class API, which
+    /// this implementation deliberately does not use).
     pub fn rename_to(&self, target: &Path, replace_if_exists: bool) -> Result<(), ProjectError> {
         let target_wide: Vec<u16> = target.as_os_str().encode_wide().collect();
         let buffer_size = FILE_NAME_OFFSET + (target_wide.len() + 1) * 2;
@@ -391,6 +415,35 @@ pub(crate) fn verify_containment(final_path: &Path, root: &Path) -> Result<(), P
     } else {
         Err(ProjectError::InvalidWorkspace)
     }
+}
+
+/// Pin every ancestor directory of `path` from the workspace root down to the
+/// immediate parent (the object itself is pinned separately by the caller).
+///
+/// Why: `SetFileInformationByHandle`'s FILE_RENAME_INFO honors only absolute
+/// target paths (`RootDirectory` non-NULL is refused with
+/// ERROR_INVALID_PARAMETER), so the rename resolves the target through the
+/// current namespace. Pinning each ancestor with a handle whose share mode
+/// lacks `FILE_SHARE_DELETE` denies every external open that could rename,
+/// delete or replace that directory while the operation is in flight — no
+/// path component on the resolution chain can be re-pointed between
+/// validation and the commit syscall.
+///
+/// Each handle is containment-verified (final path inside the workspace) and
+/// reparse-refused on open; handles are released by RAII when the returned
+/// vector is dropped.
+pub(crate) fn pin_ancestors(path: &Path, root: &Path) -> Result<Vec<VerifiedHandle>, ProjectError> {
+    let mut pins = Vec::new();
+    for ancestor in path.ancestors().skip(1) {
+        if ancestor == root {
+            break;
+        }
+        if !ancestor.starts_with(root) {
+            return Err(ProjectError::InvalidWorkspace);
+        }
+        pins.push(VerifiedHandle::open_pinned_directory(ancestor, root)?);
+    }
+    Ok(pins)
 }
 
 /// True when the name refers to a reparse point (junction/symlink), detected
@@ -477,6 +530,38 @@ fn paths_equivalent(left: &Path, right: &Path) -> bool {
     let left = left.to_string_lossy();
     let right = right.to_string_lossy();
     left.eq_ignore_ascii_case(&right)
+}
+
+/// Recovery metadata for an interrupted replacement transaction. Written to
+/// `<name>.macrovix-old.recovery` between the aside rename and the replacement
+/// install, so a valid interrupted operation can be distinguished from an
+/// unrelated file that merely carries the reserved suffix.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct RecoveryNotice {
+    pub original_name: String,
+    pub aside_name: String,
+    /// SHA-256 of the aside (previous) content at interruption time.
+    pub source_sha256: String,
+    /// The caller revision that was verified before the interrupted save.
+    pub revision: u64,
+    pub started_utc: String,
+}
+
+/// Read and strictly validate a recovery marker; anything malformed is treated
+/// as absent (fail-closed classification as an unrelated file).
+pub(crate) fn read_recovery_notice(marker_path: &Path) -> Option<RecoveryNotice> {
+    let raw = std::fs::read(marker_path).ok()?;
+    serde_json::from_slice(&raw).ok()
+}
+
+/// Write the recovery marker durably enough for crash classification.
+pub(crate) fn write_recovery_notice(
+    marker_path: &Path,
+    notice: &RecoveryNotice,
+) -> Result<(), ProjectError> {
+    let json = serde_json::to_vec_pretty(notice).map_err(|_| ProjectError::Io)?;
+    std::fs::write(marker_path, json).map_err(|_| ProjectError::Io)
 }
 
 fn handle_open_error() -> ProjectError {

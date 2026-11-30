@@ -26,6 +26,10 @@ pub enum ProjectError {
     /// A paired-source operation was refused to avoid orphaning a companion
     /// (deleting a `.frm` while its `.frx` companion exists).
     PairedCompanionGuard,
+    /// An interrupted replacement left verified recovery data (`<name>.macrovix-old`
+    /// with a valid recovery marker). The next mutation refuses until the
+    /// operator restores or discards it explicitly.
+    StaleRecoveryData,
     Io,
 }
 
@@ -43,6 +47,9 @@ impl ProjectError {
             }
             ProjectError::PairedCompanionGuard => {
                 "refusing to orphan the .frx companion of the .frm source; delete the companion explicitly first or operate on the pair"
+            }
+            ProjectError::StaleRecoveryData => {
+                "the previous save was interrupted; a .macrovix-old file holds recoverable prior content and must be restored or discarded explicitly before saving"
             }
             ProjectError::Io => "filesystem error",
         }
@@ -328,16 +335,37 @@ impl ProjectService {
             .ok_or(ProjectError::InvalidWorkspace)?
             .to_string_lossy()
             .to_string();
-        let aside_path = path.with_file_name(format!("{file_name}.macrovix-old"));
-        let temp_path = path.with_file_name(format!(
+        let aside_name = format!("{file_name}.macrovix-old");
+        let marker_name = format!("{aside_name}.recovery");
+        let temp_name = format!(
             "{file_name}.macrovix-save-{}-{}",
             std::process::id(),
             temp_serial()
-        ));
-        // A stale aside from an interrupted earlier operation requires operator
-        // recovery; never auto-overwrite it (it may hold the only intact copy).
+        );
+
+        // Pin every ancestor directory of the destination for the whole commit
+        // phase (root down to the immediate parent): each handle's share mode
+        // lacks FILE_SHARE_DELETE, so no path component on the resolution
+        // chain can be re-pointed between validation and the commit syscall.
+        // See `fs_security::pin_ancestors`.
+        // Held (not merely read) until the end of the function: the RAII pins
+        // protect every path-component resolution until all handles close.
+        let _ancestor_pins = fs_security::pin_ancestors(path, guard.root())?;
+        let parent = path
+            .parent()
+            .ok_or(ProjectError::InvalidWorkspace)?
+            .to_path_buf();
+
+        // Stale recovery data from an interrupted earlier replacement requires
+        // explicit operator recovery; never auto-overwrite the aside (it may
+        // hold the only intact copy of the previous content).
+        let aside_path = parent.join(&aside_name);
+        let marker_path = parent.join(&marker_name);
         if aside_path.exists() {
-            return Err(ProjectError::UnsafeOperation);
+            return Err(match fs_security::read_recovery_notice(&marker_path) {
+                Some(_) => ProjectError::StaleRecoveryData,
+                None => ProjectError::UnsafeOperation,
+            });
         }
 
         // Pin the existing target for the whole operation. External opens
@@ -361,6 +389,7 @@ impl ProjectService {
 
         // Stage the new content inside the workspace, then verify the staged
         // file through its own handle (containment + content identity).
+        let temp_path = parent.join(&temp_name);
         std::fs::write(&temp_path, bytes).map_err(|_| ProjectError::Io)?;
         let temp = match fs_security::VerifiedHandle::open_for_commit(&temp_path, guard.root()) {
             Ok(handle) => handle,
@@ -391,31 +420,51 @@ impl ProjectService {
 
         let outcome = match &held {
             Some(held) => {
-                // Move the verified object aside through its own handle. The
-                // kernel refuses if the aside name appeared in the meantime.
+                // Move the verified object aside through its own handle,
+                // resolving the target against the pinned parent. The kernel
+                // refuses if the aside name appeared in the meantime.
                 if let Err(error) = held.rename_to(&aside_path, false) {
                     let _ = temp.delete_on_close();
                     return Err(error);
                 }
+                // Recovery metadata written before the replacement install: it
+                // distinguishes a valid interrupted operation from an
+                // unrelated file that merely carries the reserved suffix.
+                let marker = fs_security::RecoveryNotice {
+                    original_name: file_name.clone(),
+                    aside_name: aside_name.clone(),
+                    source_sha256: sha256_hex(bytes),
+                    revision: expected_revision,
+                    started_utc: store::rfc3339_utc(std::time::SystemTime::now()),
+                };
+                let marker_written =
+                    fs_security::write_recovery_notice(&marker_path, &marker).is_ok();
                 // Rename the staged temp into the vacant destination with
                 // fail-if-exists semantics: an unexpected destination occupant
                 // is refused, never overwritten.
                 match temp.rename_to(path, false) {
                     Ok(()) => {
                         // Delete the previous content through its own handle.
-                        // Failure leaves the aside in place (recoverable); the
-                        // commit itself already succeeded.
+                        // Failure leaves the aside + marker in place
+                        // (recoverable); the commit itself already succeeded.
                         let _ = held.delete_on_close();
+                        let _ = std::fs::remove_file(&marker_path);
                         Ok(())
                     }
                     Err(error) => {
-                        // Roll the verified object back through its handle.
+                        // Roll the verified object back through its handle. If
+                        // an unexpected occupant took the destination name,
+                        // the rollback refuses rather than overwriting it: the
+                        // aside + marker keep the only recoverable copy.
                         let rolled_back = held.rename_to(path, false).is_ok();
                         let _ = temp.delete_on_close();
                         if rolled_back {
+                            if marker_written {
+                                let _ = std::fs::remove_file(&marker_path);
+                            }
                             Err(error)
                         } else {
-                            Err(ProjectError::Io)
+                            Err(ProjectError::UnsafeOperation)
                         }
                     }
                 }
@@ -530,12 +579,10 @@ impl ProjectService {
             } else {
                 fs_security::VerifiedHandle::open_pinned(&source, guard.root())?
             };
-            let target_parent = target
-                .parent()
-                .ok_or(ProjectError::InvalidWorkspace)?
-                .to_path_buf();
-            let _target_parent_guard =
-                fs_security::VerifiedHandle::open_directory(&target_parent, guard.root())?;
+            // Pin the target's ancestor chain so the commit-time rename target
+            // cannot be re-pointed between validation and the kernel call.
+            // Each pinned handle verifies final-path containment on open.
+            let _target_ancestor_pins = fs_security::pin_ancestors(&target, guard.root())?;
             guard.verify_unchanged()?;
 
             if companion_exists {
@@ -667,6 +714,89 @@ impl ProjectService {
         Ok(())
     }
 
+    #[cfg(windows)]
+    /// Recovery metadata for an interrupted replacement under this document
+    /// name. `None` when no aside file exists; a marker that fails strict
+    /// validation reports the aside as classified-unknown but still present.
+    pub fn recovery_notice(
+        &self,
+        relative: &RelativePath,
+    ) -> Result<Option<(bool, Option<fs_security::RecoveryNotice>)>, ProjectError> {
+        let path = self.resolve_relative(relative)?;
+        let (aside, marker) = recovery_paths(&path)?;
+        if !aside.exists() {
+            return Ok(None);
+        }
+        Ok(Some((true, fs_security::read_recovery_notice(&marker))))
+    }
+
+    #[cfg(windows)]
+    /// The recoverable previous content of an interrupted replacement, read
+    /// verbatim through a verified handle, for explicit restore/compare flows.
+    pub fn read_recovery_content(
+        &self,
+        relative: &RelativePath,
+    ) -> Result<Option<(Vec<u8>, fs_security::RecoveryNotice)>, ProjectError> {
+        let path = self.resolve_relative(relative)?;
+        let (aside, marker) = recovery_paths(&path)?;
+        if !aside.exists() {
+            return Ok(None);
+        }
+        let notice =
+            fs_security::read_recovery_notice(&marker).ok_or(ProjectError::UnsafeOperation)?;
+        let root = self
+            .root
+            .canonicalize()
+            .map_err(|_| ProjectError::InvalidWorkspace)?;
+        let handle = fs_security::VerifiedHandle::open_pinned(&aside, &root)?;
+        Ok(Some((handle.read_all()?, notice)))
+    }
+
+    #[cfg(windows)]
+    /// Explicit recovery discard: removes the aside file and its marker after
+    /// validating that the marker genuinely describes this aside. Never deletes
+    /// a reserved-suffix file without a validating marker.
+    pub fn discard_stale_recovery(&self, relative: &RelativePath) -> Result<(), ProjectError> {
+        let path = self.resolve_relative(relative)?;
+        let (aside, marker) = recovery_paths(&path)?;
+        if !aside.exists() {
+            return Ok(());
+        }
+        let notice =
+            fs_security::read_recovery_notice(&marker).ok_or(ProjectError::UnsafeOperation)?;
+        let actual_aside = aside
+            .file_name()
+            .ok_or(ProjectError::InvalidWorkspace)?
+            .to_string_lossy();
+        if notice.aside_name != actual_aside {
+            return Err(ProjectError::UnsafeOperation);
+        }
+        let root = self
+            .root
+            .canonicalize()
+            .map_err(|_| ProjectError::InvalidWorkspace)?;
+        let handle = fs_security::VerifiedHandle::open_pinned(&aside, &root)?;
+        handle.delete_on_close()?;
+        drop(handle);
+        let _ = std::fs::remove_file(&marker);
+        Ok(())
+    }
+}
+
+/// The reserved aside and recovery-marker paths for a document path.
+#[cfg(windows)]
+fn recovery_paths(path: &Path) -> Result<(PathBuf, PathBuf), ProjectError> {
+    let file_name = path
+        .file_name()
+        .ok_or(ProjectError::InvalidWorkspace)?
+        .to_string_lossy()
+        .to_string();
+    let aside = path.with_file_name(format!("{file_name}.macrovix-old"));
+    let marker = path.with_file_name(format!("{file_name}.macrovix-old.recovery"));
+    Ok((aside, marker))
+}
+
+impl ProjectService {
     /// Convert an absolute path inside the workspace back to its relative text.
     fn relative_text(&self, absolute: &Path) -> Result<RelativePath, ProjectError> {
         let root = self

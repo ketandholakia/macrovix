@@ -91,6 +91,9 @@ fn redact(error: macrovix_workbench::ProjectError) -> &'static str {
         ProjectError::PairedCompanionGuard => {
             "The .frx companion would be orphaned. Delete it explicitly first or operate on the pair."
         }
+        ProjectError::StaleRecoveryData => {
+            "The previous save was interrupted. Restore or discard the recoverable prior content before saving."
+        }
         ProjectError::Io => "A filesystem error occurred.",
     }
 }
