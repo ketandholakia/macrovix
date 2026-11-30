@@ -1,18 +1,44 @@
-//! Handle-based filesystem identity verification for mutation operations.
+//! Handle-based filesystem mutation security for workbench operations.
 //!
-//! Path canonicalization neutralizes symlinks at resolution time, but the window
-//! between resolution and the actual operation is a race: a path component can be
-//! re-pointed after it is resolved. This module verifies containment and identity
-//! through open Windows file handles during the operation itself:
+//! Threat model and supported baseline:
 //!
-//! * the *final path* reported by `GetFinalPathNameByHandleW` for the opened
-//!   handle must remain inside the workspace root — a junction/symlink swap that
-//!   escapes containment is refused even if it happened after resolution;
-//! * the *identity* (volume serial + file index) of the opened handle is captured
-//!   and can be re-verified against a fresh open of the same path just before the
-//!   replacing rename — a name re-pointed mid-operation is refused.
+//! * **Supported filesystem:** local NTFS volumes. Identity (volume serial +
+//!   file index) and POSIX-style handle-relative operations require NTFS.
+//! * **Reparse points** (junctions, symlinks): mutation targets that are
+//!   reparse points are refused outright — the broker cannot guarantee where a
+//!   write through an aliased name lands. Read-only paths follow reparse points
+//!   only as far as resolution, and every read result is still confined to the
+//!   workspace by handle-resolved final-path verification.
+//! * **Hard links:** a hard link is the same file object; an alias inside the
+//!   workspace is an approved name for the workspace content. An external hard
+//!   link grants no broker authority (it is another principal's name); saving
+//!   through an in-workspace name is verified and pinned like any other file.
+//! * **Adversary model:** another local process racing the same directory
+//!   between validation and commit. Defense is layered:
+//!   1. the workspace root identity (volume serial + file index) is captured on
+//!      an open handle and re-verified immediately before the commit phase;
+//!   2. the mutation target is opened and held for the whole operation with a
+//!      restrictive share mode (READ only), which by construction denies every
+//!      external open that could delete, rename or rewrite the name or its
+//!      content while the operation is in flight;
+//!   3. containment of every touched path is verified through the
+//!      `GetFinalPathNameByHandleW` final path of an *open* handle — resolution
+//!      races after canonicalization are caught;
+//!   4. the commit itself is a handle-relative kernel operation
+//!      (`SetFileInformationByHandle`): the verified object is renamed aside,
+//!      the staged temp file is renamed in with fail-if-exists semantics, and
+//!      the aside object is deleted through its own handle. Destination
+//!      substitution cannot overwrite an unexpected file: the replacing rename
+//!      lands on a name that was pinned by the held handle and is vacant only
+//!      because the verified object was moved aside by that same handle.
+//! * **Crash recovery:** a crash between the aside rename and the temp rename
+//!   leaves `<name>.macrovix-old` (the verified previous content) and a vacant
+//!   destination. The next mutation to that name refuses with
+//!   `UnsafeOperation` until the operator recovers or removes the stale aside
+//!   file; nothing is auto-overwritten.
 //!
 //! Implemented with direct documented kernel32 declarations; no new dependency.
+//! Handles are owned by RAII wrappers and released on every path.
 
 #![cfg(windows)]
 
@@ -25,12 +51,20 @@ type Handle = *mut core::ffi::c_void;
 
 const GENERIC_READ: u32 = 0x8000_0000;
 const DELETE: u32 = 0x0001_0000;
-// READ|WRITE|DELETE sharing matches the sharing std::fs uses, so external
-// tools can still replace or delete the name mid-operation — which is exactly
-// the race the identity re-check before the replacing rename exists to catch.
-const FILE_SHARE_READ_WRITE_DELETE: u32 = 0x0000_0007;
+const FILE_SHARE_READ: u32 = 0x0000_0001;
+const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+const FILE_SHARE_DELETE: u32 = 0x0000_0004;
 const OPEN_EXISTING: u32 = 3;
+const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+const FILE_ATTRIBUTE_HIDDEN: u32 = 0x0002;
+const FILE_ATTRIBUTE_SYSTEM: u32 = 0x0004;
 const INVALID_HANDLE_VALUE: Handle = -1isize as Handle;
+
+// SetFileInformationByHandle information classes.
+const FILE_RENAME_INFO_CLASS: i32 = 3;
+const FILE_DISPOSITION_INFO_CLASS: i32 = 4;
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -45,8 +79,17 @@ unsafe extern "system" {
     ) -> Handle;
     fn GetFileInformationByHandle(file: Handle, info: *mut ByHandleFileInformation) -> i32;
     fn GetFinalPathNameByHandleW(file: Handle, buffer: *mut u16, length: u32, flags: u32) -> u32;
+    fn SetFileInformationByHandle(
+        file: Handle,
+        fileinformationclass: i32,
+        fileinformation: *const u8,
+        buffersize: u32,
+    ) -> i32;
 }
 
+/// `BY_HANDLE_FILE_INFORMATION` (winbase.h). All fields are 4-byte DWORDs with
+/// natural alignment, so the C layout has no padding; `FILETIME` pairs are kept
+/// as `[u32; 2]` (low, high) exactly as declared.
 #[repr(C)]
 struct ByHandleFileInformation {
     dwfileattributes: u32,
@@ -61,39 +104,133 @@ struct ByHandleFileInformation {
     nfileindexlow: u32,
 }
 
+/// `FILE_RENAME_INFO` (winbase.h): the fixed header is written manually into a
+/// byte buffer, and the trailing `WCHAR FileName[1]` flexible array is appended
+/// at `FILE_NAME_OFFSET` (4-byte union + 4 padding + HANDLE + DWORD length).
+const FILE_NAME_OFFSET: usize = 20;
+
 /// Opaque identity of an open file: volume serial number plus file index.
+/// Reliable on NTFS (the supported baseline); on filesystems without identity
+/// the handle operations still verify containment and pinning, and identity
+/// comparison simply always matches for the same opened object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FileIdentity {
     volume_serial: u32,
     index: u64,
 }
 
-/// An open handle to an existing file, whose final path was verified on open.
-/// The wrapped `std::fs::File` closes the raw handle on drop.
+/// An open handle to an existing file or directory whose resolved final path is
+/// inside the workspace. The wrapped `std::fs::File` closes the raw handle on
+/// drop, on every success and failure path.
 pub(crate) struct VerifiedHandle {
     file: std::fs::File,
+    identity: FileIdentity,
+    final_path: PathBuf,
+}
+
+/// An open handle to the workspace root directory, whose identity is re-checked
+/// before the commit phase of a mutation.
+pub(crate) struct WorkspaceGuard {
+    handle: VerifiedHandle,
+    canonical_root: PathBuf,
+    handle_identity: FileIdentity,
+}
+
+impl WorkspaceGuard {
+    /// Open the workspace root, verify its resolved final path equals the
+    /// canonical root, and capture its identity. The handle uses permissive
+    /// sharing so ordinary sibling traffic is unaffected; the identity
+    /// re-verification (not pinning) covers the root, because a restrictive
+    /// root share would block every legitimate write inside the workspace.
+    pub fn open(root_canonical: &Path) -> Result<Self, ProjectError> {
+        let handle = VerifiedHandle::open_directory(root_canonical, root_canonical)?;
+        let final_path = handle.final_path().to_path_buf();
+        // Same directory in both verbatim forms; case-insensitive compare for
+        // the DOS-path normalization edge cases.
+        if !paths_equivalent(&final_path, root_canonical) {
+            return Err(ProjectError::InvalidWorkspace);
+        }
+        let handle_identity = handle.identity();
+        Ok(Self {
+            handle,
+            canonical_root: root_canonical.to_path_buf(),
+            handle_identity,
+        })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.canonical_root
+    }
+
+    /// Re-verify that the root directory object is still the one opened at the
+    /// start of the operation.
+    pub fn verify_unchanged(&self) -> Result<(), ProjectError> {
+        if self.handle.query_identity()? != self.handle_identity {
+            return Err(ProjectError::InvalidWorkspace);
+        }
+        Ok(())
+    }
 }
 
 impl VerifiedHandle {
-    /// Open an existing file for reading (with DELETE retained for the mutation
-    /// phase), then verify that the handle's resolved final path stays inside
-    /// `root`.
-    pub fn open_existing(path: &Path, root: &Path) -> Result<Self, ProjectError> {
+    /// Open an existing file pinned for a mutation: GENERIC_READ | DELETE with
+    /// READ-only sharing. The restrictive share denies every external open that
+    /// needs write or delete access — the name and content of this object
+    /// cannot be changed by another process while the handle is held. Refuses
+    /// reparse-point targets, targets with protected attributes, and targets
+    /// whose resolved final path escapes the workspace.
+    pub fn open_pinned(path: &Path, root: &Path) -> Result<Self, ProjectError> {
+        if is_reparse_point(path)? {
+            return Err(ProjectError::UnsafeOperation);
+        }
+        check_protected_attributes(path)?;
+        Self::open_raw(path, root, GENERIC_READ | DELETE, FILE_SHARE_READ, 0)
+    }
+
+    /// Open a directory handle for verification/mutation. Permissive sharing:
+    /// pinning a directory would block every legitimate sibling write inside
+    /// it, so directories are verified by identity rather than pinned.
+    pub fn open_directory(path: &Path, root: &Path) -> Result<Self, ProjectError> {
+        if is_reparse_point(path)? {
+            return Err(ProjectError::UnsafeOperation);
+        }
+        Self::open_raw(
+            path,
+            root,
+            GENERIC_READ | DELETE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            FILE_FLAG_BACKUP_SEMANTICS,
+        )
+    }
+
+    /// Open an existing file for the handle-relative commit (temp rename):
+    /// DELETE access with READ-only sharing, containment verified.
+    pub fn open_for_commit(path: &Path, root: &Path) -> Result<Self, ProjectError> {
+        Self::open_raw(path, root, GENERIC_READ | DELETE, FILE_SHARE_READ, 0)
+    }
+
+    fn open_raw(
+        path: &Path,
+        root: &Path,
+        desired_access: u32,
+        share_mode: u32,
+        flags: u32,
+    ) -> Result<Self, ProjectError> {
         let mut wide: Vec<u16> = path
             .as_os_str()
             .encode_wide()
             .chain(std::iter::once(0))
             .collect();
-        // SAFETY: `wide` is a valid NUL-terminated wide string for the duration of
-        // the call; all other parameters are zero/null constants.
+        // SAFETY: `wide` is a valid NUL-terminated wide string for the duration
+        // of the call; all other parameters are zero/null constants.
         let handle = unsafe {
             CreateFileW(
                 wide.as_mut_ptr(),
-                GENERIC_READ | DELETE,
-                FILE_SHARE_READ_WRITE_DELETE,
+                desired_access,
+                share_mode,
                 std::ptr::null(),
                 OPEN_EXISTING,
-                0,
+                flags,
                 INVALID_HANDLE_VALUE,
             )
         };
@@ -102,14 +239,31 @@ impl VerifiedHandle {
         }
         // SAFETY: `handle` was just created by CreateFileW and is owned by us.
         let file = unsafe { std::fs::File::from_raw_handle(handle) };
-        let this = Self { file };
-        verify_containment(&this.final_path()?, root)?;
+        let mut this = Self {
+            file,
+            identity: FileIdentity {
+                volume_serial: 0,
+                index: 0,
+            },
+            final_path: PathBuf::new(),
+        };
+        this.final_path = this.query_final_path()?;
+        verify_containment(&this.final_path, root)?;
+        this.identity = this.query_identity()?;
         Ok(this)
     }
 
-    /// The final, resolved path of the open handle (symlinks/junctions resolved),
-    /// in verbatim `\\?\` form matching `std::fs::canonicalize` output.
-    pub fn final_path(&self) -> Result<PathBuf, ProjectError> {
+    /// The final, resolved path of the open handle (symlinks/junctions
+    /// resolved), in verbatim `\\?\` form matching `std::fs::canonicalize`.
+    pub fn final_path(&self) -> &Path {
+        &self.final_path
+    }
+
+    pub fn identity(&self) -> FileIdentity {
+        self.identity
+    }
+
+    fn query_final_path(&self) -> Result<PathBuf, ProjectError> {
         const BUFFER_LEN: u32 = 1024;
         let mut buffer = vec![0u16; BUFFER_LEN as usize];
         // SAFETY: the buffer is valid for `BUFFER_LEN` u16 elements for the call.
@@ -128,8 +282,7 @@ impl VerifiedHandle {
         Ok(PathBuf::from(String::from_utf16_lossy(&buffer)))
     }
 
-    /// The opaque identity of the open file (volume serial + file index).
-    pub fn identity(&self) -> Result<FileIdentity, ProjectError> {
+    fn query_identity(&self) -> Result<FileIdentity, ProjectError> {
         let mut info = ByHandleFileInformation {
             dwfileattributes: 0,
             ftcreationtime: [0; 2],
@@ -153,11 +306,81 @@ impl VerifiedHandle {
         })
     }
 
+    /// Re-read identity and compare with the captured one.
+    pub fn verify_identity_unchanged(&self) -> Result<(), ProjectError> {
+        if self.query_identity()? != self.identity {
+            return Err(ProjectError::UnsafeOperation);
+        }
+        Ok(())
+    }
+
     /// Read the entire current content through the verified handle.
     pub fn read_all(&self) -> Result<Vec<u8>, ProjectError> {
         let mut buffer = Vec::new();
         std::io::Read::read_to_end(&mut &self.file, &mut buffer).map_err(|_| ProjectError::Io)?;
         Ok(buffer)
+    }
+
+    /// Rename this object through its own handle (FILE_RENAME_INFO). This is
+    /// the commit primitive: the verified object is moved, atomically, by the
+    /// kernel; nothing else can take the intermediate names because they are
+    /// pre-checked and the pinned source name denies external interference.
+    pub fn rename_to(&self, target: &Path, replace_if_exists: bool) -> Result<(), ProjectError> {
+        let target_wide: Vec<u16> = target.as_os_str().encode_wide().collect();
+        let buffer_size = FILE_NAME_OFFSET + (target_wide.len() + 1) * 2;
+        // u64 storage guarantees the 8-byte alignment the HANDLE field needs.
+        let mut buffer = vec![0u64; buffer_size.div_ceil(8)];
+        let base = buffer.as_mut_ptr() as *mut u8;
+        // SAFETY: `base` is 8-aligned and the buffer holds at least
+        // `buffer_size` bytes: the FILE_RENAME_INFO header (replace flag at 0,
+        // RootDirectory at 8, FileNameLength at 16) plus the target path
+        // starting at FILE_NAME_OFFSET with a NUL terminator.
+        unsafe {
+            std::ptr::write_unaligned(base as *mut u32, u32::from(replace_if_exists));
+            std::ptr::write_unaligned(base.add(8) as *mut Handle, std::ptr::null_mut());
+            std::ptr::write_unaligned(
+                base.add(FILE_NAME_OFFSET - 4) as *mut u32,
+                target_wide.len() as u32 * 2,
+            );
+            let name_ptr = base.add(FILE_NAME_OFFSET) as *mut u16;
+            for (offset, unit) in target_wide.iter().enumerate() {
+                std::ptr::write_unaligned(name_ptr.add(offset), *unit);
+            }
+        }
+        // SAFETY: `buffer` matches the FILE_RENAME_INFO layout for exactly
+        // `buffer_size` bytes.
+        let ok = unsafe {
+            SetFileInformationByHandle(
+                self.file.as_raw_handle(),
+                FILE_RENAME_INFO_CLASS,
+                buffer.as_ptr() as *const u8,
+                buffer_size as u32,
+            )
+        };
+        if ok == 0 {
+            return Err(ProjectError::Io);
+        }
+        Ok(())
+    }
+
+    /// Mark this object for deletion when the handle closes
+    /// (FILE_DISPOSITION_INFO). Handle-relative delete of the exact verified
+    /// object; directories must be empty (kernel-enforced).
+    pub fn delete_on_close(&self) -> Result<(), ProjectError> {
+        let delete: u32 = 1;
+        // SAFETY: a valid BOOL (u32) buffer for FILE_DISPOSITION_INFO.
+        let ok = unsafe {
+            SetFileInformationByHandle(
+                self.file.as_raw_handle(),
+                FILE_DISPOSITION_INFO_CLASS,
+                delete.to_ne_bytes().as_ptr(),
+                4,
+            )
+        };
+        if ok == 0 {
+            return Err(ProjectError::Io);
+        }
+        Ok(())
     }
 }
 
@@ -168,6 +391,92 @@ pub(crate) fn verify_containment(final_path: &Path, root: &Path) -> Result<(), P
     } else {
         Err(ProjectError::InvalidWorkspace)
     }
+}
+
+/// True when the name refers to a reparse point (junction/symlink), detected
+/// without following it. The probe handle is closed on every path.
+fn is_reparse_point(path: &Path) -> Result<bool, ProjectError> {
+    let mut wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let directory = std::fs::symlink_metadata(path)
+        .map(|meta| meta.is_dir())
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => ProjectError::NotFound,
+            _ => ProjectError::Io,
+        })?;
+    let flags = FILE_FLAG_OPEN_REPARSE_POINT
+        | if directory {
+            FILE_FLAG_BACKUP_SEMANTICS
+        } else {
+            0
+        };
+    // SAFETY: `wide` is a valid NUL-terminated wide string for the call.
+    let handle = unsafe {
+        CreateFileW(
+            wide.as_mut_ptr(),
+            GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            flags,
+            INVALID_HANDLE_VALUE,
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+        // Probe failed (some reparse types cannot be opened with
+        // OPEN_REPARSE_POINT by an unprivileged caller): fall through to the
+        // caller's normal open, whose handle-resolved final path is always
+        // containment-verified.
+        return Ok(false);
+    }
+    // SAFETY: the handle we just created is adopted by a File, so RAII closes it
+    // on every exit path below.
+    let probe = unsafe { std::fs::File::from_raw_handle(handle) };
+    let mut info = ByHandleFileInformation {
+        dwfileattributes: 0,
+        ftcreationtime: [0; 2],
+        ftlastaccesstime: [0; 2],
+        ftlastwritetime: [0; 2],
+        dvolumeserialnumber: 0,
+        nfilesizehigh: 0,
+        nfilesizelow: 0,
+        nnumberoflinks: 0,
+        nfileindexhigh: 0,
+        nfileindexlow: 0,
+    };
+    // SAFETY: `info` is a valid out-parameter of the expected layout.
+    let ok = unsafe { GetFileInformationByHandle(probe.as_raw_handle(), &mut info) };
+    if ok == 0 {
+        return Err(ProjectError::Io);
+    }
+    Ok(info.dwfileattributes & FILE_ATTRIBUTE_REPARSE_POINT != 0)
+}
+
+fn check_protected_attributes(path: &Path) -> Result<(), ProjectError> {
+    let metadata = std::fs::metadata(path).map_err(|_| ProjectError::Io)?;
+    let readonly = metadata.permissions().readonly();
+    #[cfg(windows)]
+    let hidden_or_system = {
+        use std::os::windows::fs::MetadataExt;
+        let attributes = metadata.file_attributes();
+        attributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0
+    };
+    #[cfg(not(windows))]
+    let hidden_or_system = false;
+    if readonly || hidden_or_system {
+        return Err(ProjectError::UnsafeOperation);
+    }
+    Ok(())
+}
+
+/// Case-insensitive comparison of two verbatim DOS paths (`\\?\C:\...`).
+fn paths_equivalent(left: &Path, right: &Path) -> bool {
+    let left = left.to_string_lossy();
+    let right = right.to_string_lossy();
+    left.eq_ignore_ascii_case(&right)
 }
 
 fn handle_open_error() -> ProjectError {

@@ -612,19 +612,40 @@ fn round_trip_preserves_cls_and_frm_frx_binary_pair() {
         "binary streams report their raw line-ending statistics, never a text claim"
     );
 
-    // Renaming the .frm leaves the .frx companion untouched: pairing is explicit,
-    // never an implicit side effect of the service.
+    // Renaming the .frm moves the .frx companion with it: pairing prevents
+    // accidental orphaning, and the FRM text is never rewritten.
     service.rename(&frm_file, &path("src/Renamed.frm")).unwrap();
-    let (frx_after_rename, _) = service.read_document(&frx_file).unwrap();
+    let (frx_after_rename, _) = service.read_document(&path("src/Renamed.frx")).unwrap();
     assert_eq!(
         frx_after_rename, frx,
-        "the .frx companion must stay untouched"
+        "the .frx companion must move with the .frm, byte-exact"
     );
     assert!(
         service.read_document(&frm_file).is_err(),
         "the old .frm name is gone"
     );
+    assert!(
+        service.read_document(&frx_file).is_err(),
+        "the old .frx name is gone with the pair"
+    );
     assert!(service.read_document(&path("src/Renamed.frm")).is_ok());
+}
+
+#[test]
+fn rename_without_companion_moves_the_frm_alone() {
+    let (service, _dir) = service("frm-no-companion");
+    service
+        .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+        .unwrap();
+    let frm = b"VERSION 5.00\r\nBegin Form\r\nEnd\r\n".to_vec();
+    service
+        .save_document(&path("src/Lone.frm"), &frm, 0)
+        .unwrap();
+    service
+        .rename(&path("src/Lone.frm"), &path("src/Moved.frm"))
+        .unwrap();
+    assert!(service.read_document(&path("src/Moved.frm")).is_ok());
+    assert!(service.read_document(&path("src/Lone.frm")).is_err());
 }
 
 #[cfg(windows)]
@@ -634,7 +655,7 @@ mod handle_security {
 
     fn open_in(dir: &Path, name: &str) -> VerifiedHandle {
         let root = dir.canonicalize().unwrap();
-        VerifiedHandle::open_existing(&dir.join(name), &root).unwrap()
+        VerifiedHandle::open_pinned(&dir.join(name), &root).unwrap()
     }
 
     #[test]
@@ -655,7 +676,7 @@ mod handle_security {
         let created = std::os::windows::fs::symlink_dir(&outside, dir.join("src/link")).is_ok();
         if created {
             let root = dir.canonicalize().unwrap();
-            match VerifiedHandle::open_existing(&dir.join("src/link/secret.txt"), &root) {
+            match VerifiedHandle::open_pinned(&dir.join("src/link/secret.txt"), &root) {
                 Err(ProjectError::InvalidWorkspace) => {}
                 Err(other) => panic!("unexpected error: {other:?}"),
                 Ok(_) => panic!("an operation-time junction escape was accepted"),
@@ -676,14 +697,14 @@ mod handle_security {
         let first = open_in(&dir, "src/twin1.bas");
         let second = open_in(&dir, "src/twin2.bas");
         assert_ne!(
-            first.identity().unwrap(),
-            second.identity().unwrap(),
+            first.identity(),
+            second.identity(),
             "two distinct file objects must never share an identity, even byte-for-byte"
         );
     }
 
     #[test]
-    fn identity_recheck_detects_a_repointed_path() {
+    fn pinned_target_cannot_be_repointed_while_held() {
         let (service, dir) = service("handle-repoint");
         service
             .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
@@ -693,18 +714,260 @@ mod handle_security {
         std::fs::write(&target, content).unwrap();
         let root = dir.canonicalize().unwrap();
 
-        let held = VerifiedHandle::open_existing(&target, &root).unwrap();
-        let held_identity = held.identity().unwrap();
-        // Simulate the race: the name is deleted and re-created — the object the
-        // held handle refers to is no longer what the name resolves to.
+        let held = VerifiedHandle::open_pinned(&target, &root).unwrap();
+        let held_identity = held.identity();
+        // While the handle is pinned (READ-only sharing), every external route
+        // that could re-point or alter the name or its content is denied by the
+        // kernel — substitution between validation and commit is impossible.
+        assert!(
+            std::fs::remove_file(&target).is_err(),
+            "deletion must be denied while the target is pinned"
+        );
+        assert!(
+            std::fs::write(&target, b"tampered").is_err(),
+            "rewriting must be denied while the target is pinned"
+        );
+        held.verify_identity_unchanged().unwrap();
+        let (bytes, _) = service
+            .read_document(&RelativePath::from("src/main.bas"))
+            .unwrap();
+        assert_eq!(bytes, content, "content is untouched while pinned");
+        drop(held);
+
+        // After release the name can be replaced — and the fresh identity of the
+        // new object differs, which is exactly what a pre-commit identity
+        // re-check (belt-and-braces behind the pin) would detect.
         std::fs::remove_file(&target).unwrap();
         std::fs::write(&target, content).unwrap();
-
-        let fresh = VerifiedHandle::open_existing(&target, &root).unwrap();
+        let fresh = VerifiedHandle::open_pinned(&target, &root).unwrap();
         assert_ne!(
-            fresh.identity().unwrap(),
+            fresh.identity(),
             held_identity,
-            "the pre-rename identity re-check must detect that the path was re-pointed mid-operation"
+            "a re-pointed path must never share the identity of the pinned object"
         );
     }
+    // Directory-substitution variant: an operation-time directory handle on a
+    // junction that escapes the workspace is refused, so parent substitution
+    // cannot redirect writes outside the workspace.
+    #[test]
+    fn directory_handle_refuses_a_junction_escaped_parent() {
+        let (service, dir) = service("handle-junction-dir");
+        service
+            .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+            .unwrap();
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let outside = std::env::temp_dir().join(format!(
+            "macrovix-workbench-outside-{}-handle-junction-dir",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(&outside).unwrap();
+        let created = std::os::windows::fs::symlink_dir(&outside, dir.join("src/escape")).is_ok();
+        if created {
+            let root = dir.canonicalize().unwrap();
+            match VerifiedHandle::open_directory(&dir.join("src/escape"), &root) {
+                Err(ProjectError::InvalidWorkspace) => {}
+                Err(other) => panic!("unexpected error: {other:?}"),
+                Ok(_) => panic!("a junction-escaped parent directory was accepted"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn rename_refuses_a_destination_that_appears_mid_operation() {
+        // The rename commit is a handle-relative kernel operation with
+        // fail-if-exists semantics: a destination that appears after the
+        // existence pre-check is refused atomically by the rename itself,
+        // never clobbered. This is verified directly on the primitive: the
+        // kernel refuses the rename when the target exists.
+        let (service, dir) = service("handle-rename-conflict");
+        service
+            .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+            .unwrap();
+        std::fs::write(dir.join("src/main.bas"), b"source\r\n").unwrap();
+        std::fs::write(dir.join("src/occupied.bas"), b"occupied\r\n").unwrap();
+        let root = dir.canonicalize().unwrap();
+        let source = VerifiedHandle::open_pinned(&dir.join("src/main.bas"), &root).unwrap();
+        assert!(
+            source
+                .rename_to(&dir.join("src/occupied.bas"), false)
+                .is_err(),
+            "the kernel must refuse a rename onto an existing destination"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("src/occupied.bas")).unwrap(),
+            b"occupied\r\n",
+            "the occupied destination is untouched"
+        );
+        // After the refused rename the source is still pinned at its name.
+        drop(source);
+        assert!(
+            dir.join("src/main.bas").exists(),
+            "the source is untouched by the refused rename"
+        );
+    }
+}
+
+#[test]
+fn stale_aside_refuses_save_until_the_operator_recovers() {
+    let (service, dir) = service("stale-aside");
+    service
+        .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+        .unwrap();
+    let target = dir.join("src/main.bas");
+    std::fs::write(&target, b"committed content\r\n").unwrap();
+    // Simulate the crash residue of an interrupted save: the aside holds the
+    // previous verified content and the next mutation must refuse, never
+    // auto-overwrite it.
+    std::fs::write(
+        dir.join("src/main.bas.macrovix-old"),
+        b"previous content\r\n",
+    )
+    .unwrap();
+    let file = path("src/main.bas");
+    let revision = service.document_revision(&file).unwrap();
+    assert_eq!(
+        service
+            .save_document(&file, b"new content\r\n", revision)
+            .unwrap_err(),
+        ProjectError::UnsafeOperation,
+        "a stale aside must refuse the save"
+    );
+    assert_eq!(
+        std::fs::read(&target).unwrap(),
+        b"committed content\r\n",
+        "the destination is untouched by the refused save"
+    );
+    // Explicit operator recovery: remove the stale aside, then saving works.
+    std::fs::remove_file(dir.join("src/main.bas.macrovix-old")).unwrap();
+    let new_revision = service
+        .save_document(&file, b"new content\r\n", revision)
+        .unwrap();
+    assert!(new_revision > 0);
+}
+
+#[test]
+fn export_pair_is_verbatim_and_refuses_a_missing_companion() {
+    let (service, _dir) = service("export-pair");
+    service
+        .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+        .unwrap();
+    let frm = b"VERSION 5.00\r\nBegin Form\r\nEnd\r\n".to_vec();
+    let frx: Vec<u8> = [0u8, 0xFF, 0x00, 0x0D, 0x0A, 0x89]
+        .iter()
+        .copied()
+        .cycle()
+        .take(97)
+        .collect();
+    service
+        .import_document_pair(&path("src/Frm1.frm"), &frm, &frx)
+        .unwrap();
+    let (frm_back, metadata, frx_back) =
+        service.export_document_pair(&path("src/Frm1.frm")).unwrap();
+    assert_eq!(frm_back, frm, "FRM bytes export verbatim");
+    assert_eq!(
+        frx_back, frx,
+        "FRX bytes export byte-exact, never transcoded"
+    );
+    assert_eq!(metadata.line_ending.as_str(), "crlf");
+
+    // An orphaned FRM (companion missing) refuses the paired export explicitly;
+    // the plain single-document read remains available.
+    service
+        .save_document(&path("src/Lone.frm"), &frm, 0)
+        .unwrap();
+    assert_eq!(
+        service
+            .export_document_pair(&path("src/Lone.frm"))
+            .unwrap_err(),
+        ProjectError::PairedCompanionGuard
+    );
+    assert!(service.read_document(&path("src/Lone.frm")).is_ok());
+}
+
+#[test]
+fn import_pair_refuses_existing_destinations_before_anything_is_written() {
+    let (service, dir) = service("import-conflict");
+    service
+        .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+        .unwrap();
+    let frm = b"VERSION 5.00\r\n".to_vec();
+    let frx = b"\x00\x01\x02".to_vec();
+    std::fs::write(dir.join("src/Existing.frx"), b"occupied").unwrap();
+    assert_eq!(
+        service
+            .import_document_pair(&path("src/Existing.frm"), &frm, &frx)
+            .unwrap_err(),
+        ProjectError::AlreadyExists,
+        "an existing companion refuses the import"
+    );
+    assert!(
+        !dir.join("src/Existing.frm").exists(),
+        "the FRM must not have been written by the refused import"
+    );
+    // An existing FRM refuses too.
+    std::fs::write(dir.join("src/Existing.frm"), b"occupied").unwrap();
+    assert_eq!(
+        service
+            .import_document_pair(&path("src/Existing.frm"), &frm, &frx)
+            .unwrap_err(),
+        ProjectError::AlreadyExists
+    );
+    assert_eq!(
+        std::fs::read(dir.join("src/Existing.frm")).unwrap(),
+        b"occupied",
+        "the existing FRM is preserved"
+    );
+}
+
+#[test]
+fn import_pair_rolls_back_the_frm_when_the_companion_save_fails() {
+    let (service, dir) = service("import-rollback");
+    service
+        .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+        .unwrap();
+    let frm = b"VERSION 5.00\r\n".to_vec();
+    let frx = b"\x00\x01\x02".to_vec();
+    // The companion destination is occupied by a directory, so its save fails
+    // after the FRM was already written — the FRM must be removed again.
+    std::fs::create_dir(dir.join("src/Broken.frx")).unwrap();
+    assert!(
+        service
+            .import_document_pair(&path("src/Broken.frm"), &frm, &frx)
+            .is_err()
+    );
+    assert!(
+        !dir.join("src/Broken.frm").exists(),
+        "partial-failure recovery must remove the freshly written FRM"
+    );
+    assert!(
+        dir.join("src/Broken.frx").is_dir(),
+        "the occupied destination is untouched"
+    );
+}
+
+#[test]
+fn delete_frm_with_companion_is_refused_then_explicit_recovery_works() {
+    let (service, dir) = service("delete-companion");
+    service
+        .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+        .unwrap();
+    let frm = b"VERSION 5.00\r\n".to_vec();
+    let frx = b"\x00\x01\x02".to_vec();
+    service
+        .import_document_pair(&path("src/Pair.frm"), &frm, &frx)
+        .unwrap();
+    assert_eq!(
+        service.delete(&path("src/Pair.frm")).unwrap_err(),
+        ProjectError::PairedCompanionGuard,
+        "deleting the .frm alone must be refused to prevent orphaning"
+    );
+    assert!(dir.join("src/Pair.frm").exists());
+    assert!(dir.join("src/Pair.frx").exists());
+    // Explicit recovery: the companion goes first, then the FRM.
+    service.delete(&path("src/Pair.frx")).unwrap();
+    service.delete(&path("src/Pair.frm")).unwrap();
+    assert!(!dir.join("src/Pair.frm").exists());
+    assert!(!dir.join("src/Pair.frx").exists());
 }

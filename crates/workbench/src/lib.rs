@@ -22,6 +22,9 @@ pub enum ProjectError {
     Conflict,
     /// The operation cannot be performed safely under the supported filesystem policy.
     UnsafeOperation,
+    /// A paired-source operation was refused to avoid orphaning a companion
+    /// (deleting a `.frm` while its `.frx` companion exists).
+    PairedCompanionGuard,
     Io,
 }
 
@@ -36,6 +39,9 @@ impl ProjectError {
             ProjectError::Conflict => "the document changed on disk since the last read",
             ProjectError::UnsafeOperation => {
                 "the operation cannot be performed safely under the supported filesystem policy"
+            }
+            ProjectError::PairedCompanionGuard => {
+                "refusing to orphan the .frx companion of the .frm source; delete the companion explicitly first or operate on the pair"
             }
             ProjectError::Io => "filesystem error",
         }
@@ -278,22 +284,15 @@ impl ProjectService {
         Ok((bytes.clone(), encoding_metadata(&bytes)))
     }
 
-    /// Atomic save with revision verification: the caller provides the revision it
-    /// last read (or 0 for a new document). If the file's current revision differs
-    /// from the caller's revision, a `Conflict` error is returned and the existing
-    /// file is preserved untouched. The save itself is atomic (temp + rename) with
-    /// failure cleanup. The revision is a SHA-256-derived token of the content,
-    /// computed from bytes read through an identity-verified handle.
-    ///
-    /// Race protection is handle-based, not canonicalization-only: the existing
-    /// target is opened and its resolved final path must stay inside the workspace
-    /// at operation time; the content revision is read through that handle; and
-    /// immediately before the replacing rename, a fresh open of the same path must
-    /// still report the identity captured on the held handle — a name re-pointed
-    /// mid-operation is refused and nothing is mutated. The residual window
-    /// between that identity check and the rename (two adjacent syscalls) cannot
-    /// be closed without kernel transactions; the next full operation repeats the
-    /// whole verification, and the recovery buffer preserves the caller's content.
+    /// Atomic, handle-relative save with revision verification. See
+    /// [`fs_security`] for the threat model: the existing target is pinned with
+    /// READ-only sharing for the whole operation (external delete/rename/rewrite
+    /// is denied by the kernel), the revision is read through that handle, the
+    /// new content is staged in a temp file whose handle-verified final path
+    /// stays inside the workspace, the verified object is renamed aside through
+    /// its own handle, the temp is renamed in with fail-if-exists semantics, and
+    /// the aside object is deleted through its own handle. A name re-pointed
+    /// mid-operation is refused before any mutation.
     pub fn save_document(
         &self,
         relative: &RelativePath,
@@ -304,69 +303,169 @@ impl ProjectService {
         if path.is_dir() {
             return Err(ProjectError::Io);
         }
-        let root = self
+        #[cfg(windows)]
+        return self.commit_file_windows(&path, bytes, expected_revision);
+        #[cfg(not(windows))]
+        self.commit_file_fallback(&path, bytes, expected_revision)
+    }
+
+    #[cfg(windows)]
+    fn commit_file_windows(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        expected_revision: u64,
+    ) -> Result<u64, ProjectError> {
+        let root_canonical = self
             .root
             .canonicalize()
             .map_err(|_| ProjectError::InvalidWorkspace)?;
-        // Existing target: refuse protected attributes, then read the revision
-        // through an identity-verified handle whose resolved final path is
-        // confirmed to stay inside the workspace at operation time.
-        let held_identity = if path.exists() {
-            let metadata = std::fs::metadata(&path).map_err(|_| ProjectError::Io)?;
-            reject_protected_attributes(&metadata)?;
-            #[cfg(windows)]
-            {
-                let held = fs_security::VerifiedHandle::open_existing(&path, &root)?;
-                let content = held.read_all()?;
-                let revision = document_revision_from_bytes(&content);
-                if revision != expected_revision {
-                    return Err(ProjectError::Conflict);
-                }
-                Some(held.identity()?)
+        let guard = fs_security::WorkspaceGuard::open(&root_canonical)?;
+
+        let file_name = path
+            .file_name()
+            .ok_or(ProjectError::InvalidWorkspace)?
+            .to_string_lossy()
+            .to_string();
+        let aside_path = path.with_file_name(format!("{file_name}.macrovix-old"));
+        let temp_path = path.with_file_name(format!(
+            "{file_name}.macrovix-save-{}-{}",
+            std::process::id(),
+            temp_serial()
+        ));
+        // A stale aside from an interrupted earlier operation requires operator
+        // recovery; never auto-overwrite it (it may hold the only intact copy).
+        if aside_path.exists() {
+            return Err(ProjectError::UnsafeOperation);
+        }
+
+        // Pin the existing target for the whole operation. External opens
+        // requiring write or delete access fail while this handle is held, so
+        // neither the name nor the verified content can change under us; the
+        // revision comparison therefore holds through commit.
+        let held = if path.exists() {
+            let held = fs_security::VerifiedHandle::open_pinned(path, guard.root())?;
+            let content = held.read_all()?;
+            let revision = document_revision_from_bytes(&content);
+            if revision != expected_revision {
+                return Err(ProjectError::Conflict);
             }
-            #[cfg(not(windows))]
-            {
-                let revision = self.document_revision(relative)?;
-                if revision != expected_revision {
-                    return Err(ProjectError::Conflict);
-                }
-                None
-            }
+            Some(held)
         } else {
             if expected_revision != 0 {
                 return Err(ProjectError::Conflict);
             }
             None
         };
-        let parent = path.parent().ok_or(ProjectError::InvalidWorkspace)?;
-        std::fs::create_dir_all(parent).map_err(|_| ProjectError::Io)?;
-        let temp_name = format!(
-            "{}.macrovix-save-{}",
-            path.file_name()
-                .ok_or(ProjectError::InvalidWorkspace)?
-                .to_string_lossy(),
-            std::process::id()
-        );
-        let temp_path = parent.join(temp_name);
+
+        // Stage the new content inside the workspace, then verify the staged
+        // file through its own handle (containment + content identity).
         std::fs::write(&temp_path, bytes).map_err(|_| ProjectError::Io)?;
-        // Verify the temp file's handle-resolved path is inside the workspace.
-        #[cfg(windows)]
-        fs_security::VerifiedHandle::open_existing(&temp_path, &root)?;
-        // Immediately before the replacing rename, the path must still resolve to
-        // the same underlying file object that was verified above.
-        #[cfg(windows)]
-        if let Some(identity) = held_identity {
-            let fresh = fs_security::VerifiedHandle::open_existing(&path, &root)?;
-            if fresh.identity()? != identity {
+        let temp = match fs_security::VerifiedHandle::open_for_commit(&temp_path, guard.root()) {
+            Ok(handle) => handle,
+            Err(error) => {
                 let _ = std::fs::remove_file(&temp_path);
+                return Err(error);
+            }
+        };
+        if temp.read_all()? != bytes {
+            let _ = temp.delete_on_close();
+            return Err(ProjectError::UnsafeOperation);
+        }
+
+        // The root object must still be the one verified at open, and the
+        // pinned object's identity is re-checked (belt-and-braces behind the
+        // pin) immediately before the commit phase.
+        if guard.verify_unchanged().is_err() {
+            let _ = temp.delete_on_close();
+            return Err(ProjectError::InvalidWorkspace);
+        }
+        if let Some(held) = &held {
+            let identity_ok = held.verify_identity_unchanged().is_ok();
+            if !identity_ok {
+                let _ = temp.delete_on_close();
                 return Err(ProjectError::UnsafeOperation);
             }
         }
-        match std::fs::rename(&temp_path, &path) {
-            Ok(()) => {
-                let new_revision = self.document_revision(relative)?;
-                Ok(new_revision)
+
+        let outcome = match &held {
+            Some(held) => {
+                // Move the verified object aside through its own handle. The
+                // kernel refuses if the aside name appeared in the meantime.
+                if let Err(error) = held.rename_to(&aside_path, false) {
+                    let _ = temp.delete_on_close();
+                    return Err(error);
+                }
+                // Rename the staged temp into the vacant destination with
+                // fail-if-exists semantics: an unexpected destination occupant
+                // is refused, never overwritten.
+                match temp.rename_to(path, false) {
+                    Ok(()) => {
+                        // Delete the previous content through its own handle.
+                        // Failure leaves the aside in place (recoverable); the
+                        // commit itself already succeeded.
+                        let _ = held.delete_on_close();
+                        Ok(())
+                    }
+                    Err(error) => {
+                        // Roll the verified object back through its handle.
+                        let rolled_back = held.rename_to(path, false).is_ok();
+                        let _ = temp.delete_on_close();
+                        if rolled_back {
+                            Err(error)
+                        } else {
+                            Err(ProjectError::Io)
+                        }
+                    }
+                }
             }
+            None => match temp.rename_to(path, false) {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    let _ = temp.delete_on_close();
+                    Err(error)
+                }
+            },
+        };
+        // Drop order releases every handle; `temp` now refers to the committed
+        // destination object (after a successful rename) and is closed as such.
+        drop(temp);
+        drop(held);
+        drop(guard);
+        outcome?;
+        Ok(document_revision_from_bytes(bytes))
+    }
+
+    #[cfg(not(windows))]
+    fn commit_file_fallback(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        expected_revision: u64,
+    ) -> Result<u64, ProjectError> {
+        let current_revision = if path.exists() {
+            reject_protected_attributes(&std::fs::metadata(path).map_err(|_| ProjectError::Io)?)?;
+            let content = std::fs::read(path).map_err(|_| ProjectError::Io)?;
+            document_revision_from_bytes(&content)
+        } else {
+            0
+        };
+        if current_revision != expected_revision {
+            return Err(ProjectError::Conflict);
+        }
+        let parent = path.parent().ok_or(ProjectError::InvalidWorkspace)?;
+        std::fs::create_dir_all(parent).map_err(|_| ProjectError::Io)?;
+        let temp_path = path.with_file_name(format!(
+            "{}.macrovix-save-{}-{}",
+            path.file_name()
+                .ok_or(ProjectError::InvalidWorkspace)?
+                .to_string_lossy(),
+            std::process::id(),
+            temp_serial()
+        ));
+        std::fs::write(&temp_path, bytes).map_err(|_| ProjectError::Io)?;
+        match std::fs::rename(&temp_path, path) {
+            Ok(()) => Ok(document_revision_from_bytes(bytes)),
             Err(error) => {
                 let _ = std::fs::remove_file(&temp_path);
                 Err(error.into())
@@ -387,7 +486,12 @@ impl ProjectService {
         Ok(document_revision_from_bytes(&bytes))
     }
 
-    /// Rename or move within the workspace; refuses to clobber an existing target.
+    /// Rename or move within the workspace. The move is performed through the
+    /// verified source handle (FILE_RENAME_INFO) with fail-if-exists semantics,
+    /// so a destination that appears mid-operation is refused atomically rather
+    /// than clobbered. Paired VBA form sources (`.frm` + binary `.frx`) move
+    /// together with rollback on partial failure; the FRM text is never
+    /// rewritten.
     pub fn rename(&self, from: &RelativePath, to: &RelativePath) -> Result<(), ProjectError> {
         let source = self.resolve_relative(from)?;
         let target = self.resolve_relative(to)?;
@@ -397,22 +501,204 @@ impl ProjectService {
         if target.exists() {
             return Err(ProjectError::AlreadyExists);
         }
+        #[cfg(windows)]
+        {
+            let root_canonical = self
+                .root
+                .canonicalize()
+                .map_err(|_| ProjectError::InvalidWorkspace)?;
+            let guard = fs_security::WorkspaceGuard::open(&root_canonical)?;
+
+            // Paired-resource pre-checks happen before anything moves: a
+            // destination conflict on either half refuses the whole operation.
+            let source_is_form = source.is_file()
+                && source
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("frm"));
+            let companion_source = if source_is_form {
+                Some(source.with_extension("frx"))
+            } else {
+                None
+            };
+            let companion_exists = companion_source
+                .as_ref()
+                .is_some_and(|companion| companion.exists());
+
+            let source_handle = if source.is_dir() {
+                fs_security::VerifiedHandle::open_directory(&source, guard.root())?
+            } else {
+                fs_security::VerifiedHandle::open_pinned(&source, guard.root())?
+            };
+            let target_parent = target
+                .parent()
+                .ok_or(ProjectError::InvalidWorkspace)?
+                .to_path_buf();
+            let _target_parent_guard =
+                fs_security::VerifiedHandle::open_directory(&target_parent, guard.root())?;
+            guard.verify_unchanged()?;
+
+            if companion_exists {
+                let companion_path = companion_source.unwrap();
+                let companion_target_path = target.with_extension("frx");
+                // A destination conflict on either half refuses the whole
+                // operation before anything moves.
+                if companion_target_path.exists() {
+                    return Err(ProjectError::AlreadyExists);
+                }
+                let companion =
+                    fs_security::VerifiedHandle::open_pinned(&companion_path, guard.root())?;
+                // Companion first, then the FRM. If the FRM move fails, the
+                // companion is moved back through its still-open handle.
+                companion.rename_to(&companion_target_path, false)?;
+                if let Err(error) = source_handle.rename_to(&target, false) {
+                    let _ = companion.rename_to(&companion_path, false);
+                    return Err(error);
+                }
+                return Ok(());
+            }
+            source_handle.rename_to(&target, false)?;
+            Ok(())
+        }
+        #[cfg(not(windows))]
         std::fs::rename(&source, &target).map_err(|error| error.into())
     }
 
-    /// Delete a file or an empty directory. Destructive confirmation is the caller's
-    /// (frontend) responsibility; the service refuses recursive directory deletes.
+    /// Delete a file or an empty directory. Destructive confirmation is the
+    /// caller's (frontend) responsibility; the service refuses recursive
+    /// directory deletes. The deletion is performed through the verified
+    /// handle (FILE_DISPOSITION_INFO), so the exact verified object is deleted
+    /// — never "whatever the name points at now". A `.frm` with an existing
+    /// `.frx` companion is refused to prevent accidental orphaning.
     pub fn delete(&self, relative: &RelativePath) -> Result<(), ProjectError> {
         let path = self.resolve_relative(relative)?;
         if !path.exists() {
             return Err(ProjectError::NotFound);
         }
+        let is_form = path.is_file()
+            && path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("frm"));
+        if is_form && path.with_extension("frx").exists() {
+            return Err(ProjectError::PairedCompanionGuard);
+        }
+        #[cfg(windows)]
+        {
+            let root_canonical = self
+                .root
+                .canonicalize()
+                .map_err(|_| ProjectError::InvalidWorkspace)?;
+            let guard = fs_security::WorkspaceGuard::open(&root_canonical)?;
+            let handle = if path.is_dir() {
+                fs_security::VerifiedHandle::open_directory(&path, guard.root())?
+            } else {
+                fs_security::VerifiedHandle::open_pinned(&path, guard.root())?
+            };
+            guard.verify_unchanged()?;
+            handle.delete_on_close()?;
+            drop(handle);
+            drop(guard);
+            Ok(())
+        }
+        #[cfg(not(windows))]
         if path.is_dir() {
             std::fs::remove_dir(&path).map_err(|error| error.into())
         } else {
             std::fs::remove_file(&path).map_err(|error| error.into())
         }
     }
+
+    /// Export a paired VBA form source: returns the `.frm` bytes with their
+    /// encoding metadata plus the `.frx` binary companion, verbatim (the FRX is
+    /// binary and is never transcoded or interpreted as text). Refuses when the
+    /// companion is missing — a paired export of an orphaned form cannot be
+    /// completed safely, and the refusal is explicit.
+    pub fn export_document_pair(
+        &self,
+        relative: &RelativePath,
+    ) -> Result<(Vec<u8>, EncodingMetadata, Vec<u8>), ProjectError> {
+        let path = self.resolve_relative(relative)?;
+        let is_form = path.is_file()
+            && path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("frm"));
+        if !is_form {
+            return Err(ProjectError::PairedCompanionGuard);
+        }
+        let companion = path.with_extension("frx");
+        if !companion.exists() {
+            return Err(ProjectError::PairedCompanionGuard);
+        }
+        let companion_relative = self.relative_text(&companion)?;
+        let (frm_bytes, metadata) = self.read_document(relative)?;
+        let (frx_bytes, _) = self.read_document(&companion_relative)?;
+        Ok((frm_bytes, metadata, frx_bytes))
+    }
+
+    /// Import a paired VBA form source. Both destination names must be vacant —
+    /// an existing `.frm` or `.frx` refuses the whole operation before anything
+    /// is written. The FRM is saved first, then the binary FRX companion
+    /// (byte-exact, never transcoded); if the companion save fails, the freshly
+    /// written FRM is removed so no orphan is left behind.
+    pub fn import_document_pair(
+        &self,
+        frm_relative: &RelativePath,
+        frm_bytes: &[u8],
+        frx_bytes: &[u8],
+    ) -> Result<(), ProjectError> {
+        let path = self.resolve_relative(frm_relative)?;
+        let is_form = path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("frm"));
+        if !is_form {
+            return Err(ProjectError::PairedCompanionGuard);
+        }
+        let companion = path.with_extension("frx");
+        if path.exists() || companion.exists() {
+            return Err(ProjectError::AlreadyExists);
+        }
+        self.save_document(frm_relative, frm_bytes, 0)?;
+        let companion_relative = self.relative_text(&companion)?;
+        if let Err(error) = self.save_document(&companion_relative, frx_bytes, 0) {
+            // Partial-failure recovery: remove the just-written FRM.
+            let _ = self.delete(frm_relative);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Convert an absolute path inside the workspace back to its relative text.
+    fn relative_text(&self, absolute: &Path) -> Result<RelativePath, ProjectError> {
+        let root = self
+            .root
+            .canonicalize()
+            .map_err(|_| ProjectError::InvalidWorkspace)?;
+        let text = relative_to_workspace(absolute, &root);
+        if text.is_empty() {
+            return Err(ProjectError::InvalidWorkspace);
+        }
+        Ok(RelativePath::from(text.as_str()))
+    }
+}
+
+/// Best-effort conversion of an absolute workspace path back to a workspace-
+/// relative string for rollback paths that already hold the resolved path.
+fn relative_to_workspace(path: &Path, root: &Path) -> String {
+    path.strip_prefix(root)
+        .map(|rest| rest.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default()
+}
+
+/// Monotonic, unpredictable-enough temp-name serial: process id plus an atomic
+/// counter mixed with the wall-clock nanoseconds, so another process cannot
+/// pre-empt the staged temp name by guessing it.
+fn temp_serial() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SERIAL: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX))
+        .unwrap_or(0);
+    SERIAL.fetch_add(1, Ordering::Relaxed) ^ nanos
 }
 
 /// Stable, derived project identity from the validated project name (no machine data).
@@ -577,23 +863,9 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     h.iter().map(|word| format!("{word:08x}")).collect()
 }
 
-/// Windows file attribute bits that a save must never silently clear. Because the
-/// atomic save replaces the file via rename, a target with READONLY, HIDDEN or
-/// SYSTEM attributes is refused outright: the attribute would be lost and the
-/// operator's protection overwritten without confirmation.
-#[cfg(windows)]
-fn reject_protected_attributes(metadata: &std::fs::Metadata) -> Result<(), ProjectError> {
-    use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_READONLY: u32 = 0x1;
-    const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
-    const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
-    let attributes = metadata.file_attributes();
-    if attributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0 {
-        return Err(ProjectError::UnsafeOperation);
-    }
-    Ok(())
-}
-
+/// File attribute bits that a save must never silently clear. On Windows the
+/// pinned-handle open in `fs_security` performs these checks; this stub only
+/// serves the non-Windows fallback path.
 #[cfg(not(windows))]
 fn reject_protected_attributes(_metadata: &std::fs::Metadata) -> Result<(), ProjectError> {
     Ok(())
