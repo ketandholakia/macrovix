@@ -1,12 +1,12 @@
-# Current task - Phase 2 (stopped at the Tauri permission review gate)
+# Current task - Phase 2 (acceptance gates passed; exit review prepared)
 
-**Phase 0 COMPLETE. Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)). Phase 2 IN PROGRESS.**
+**Phase 0 COMPLETE. Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)). Phase 2 IN PROGRESS — all operator-approved gates passed this round.**
 
-Completed this round: T2-04 filesystem security reconciliation (handle-relative commit operations — pinned mutation targets with READ-only sharing, workspace-root identity guard, reparse-point refusal, FRM/FRX paired rename/delete with rollback, stale-aside crash-recovery refusal; 33 workbench tests), T2-03 persistence layer (project registration, bounded recent history, validated session/layout snapshots, recovery quotas that refuse instead of discarding, workspace preferences via additive migration 0004; 39 workbench tests), typed workbench Tauri commands with two-gated authorization (13 studio tests), additive migration 0005 widening the grants scope CHECK.
+This round: migration 0005 verified transactionally (3 isolated-DB tests); filesystem final security gate closed ([ADR-035](adr/ADR-035.md) — pinned root/ancestor/target identities, handle-relative commits, reparse refusal, marker-verified interrupted-replacement recovery, 53-bit JS-safe revision tokens; 48 workbench tests); WorkbenchWrite authorization tested (unknown workspace, wrong scope, expiry, revocation, trust removal); FRM/FRX explicit-reference integrity guard; **the reviewed permission diff activated** (exact-allowlist regression tests); production adapter wired to the React workbench; the 21-check real-window acceptance workflow passes (evidence screenshots in `docs/evidence/phase-02/`); **full `scripts/verify.ps1` = exit 0** with all suites green.
 
-**Stopped for operator review: the exact Tauri capability permission diff** in [PHASE_02_PERMISSION_DIFF.md](PHASE_02_PERMISSION_DIFF.md). Production grants are NOT activated; the static test `workbench_mutation_commands_are_not_granted_yet` enforces the pre-approval state. Review items bundled with the diff: migration 0005 (grants scope CHECK rebuild), the `Scope::WorkbenchWrite` authorization gate, and the CSP status (unchanged — no weakening proposed).
+**Open operator decision:** the pending CSP `style-src` hash allowance for Monaco's four inline-style blocks ([PHASE_02_PERMISSION_DIFF.md](PHASE_02_PERMISSION_DIFF.md) §6) — no change applied; editing works without it.
 
-Remaining Phase 2 work after the gate: T2-05 checklist reconciliation (editor groups/splits, command palette, menus, focus management, persistent layout), T2-07 file/document management UI, T2-08 editor session restoration, T2-09 command registry/palette/search, T2-10 native status integration, Monaco real-window verification with screenshots, and the full `scripts/verify.ps1` pipeline.
+**Remaining Phase 2 work:** T2-05 remainder (editor groups/splits, command palette, menus, focus audit), T2-07 remainder (encoding-aware save UI, conflict compare/merge, FRM/FRX dialogs), T2-08 remainder (cursor/selection/scroll restoration, recovery restore/compare/discard UI), T2-09 remainder (command registry, controlled replacement), T2-10 remainder (qualified read-only native state UI), clean-checkout verification (T2-12). Exit review: [PHASE_02_EXIT_REVIEW.md](PHASE_02_EXIT_REVIEW.md).
 
 ## Historical Phase 0 milestones
 
