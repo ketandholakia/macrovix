@@ -68,6 +68,12 @@ export class ModelRegistry {
     this.models.clear();
   }
 
+  /** Mark a model as having unsaved content relative to a nonexistent baseline. */
+  markUnsaved(documentKey: string): void {
+    const entry = this.models.get(documentKey.toLowerCase());
+    if (entry) entry.savedContent = "\u0000<unsaved>";
+  }
+
   isDirty(documentKey: string): boolean {
     const entry = this.models.get(documentKey.toLowerCase());
     if (!entry) return false;

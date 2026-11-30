@@ -50,7 +50,18 @@ export interface ProjectState {
   registration: { projectId: string; name: string; manifestPath: string; createdUtc: string };
   session: WorkbenchLayoutState | null;
   layout: WorkbenchLayoutState | null;
-  recoveryBuffers: unknown[];
+  recoveryBuffers: {
+    bufferId: string;
+    relativePath: string;
+    isNewDocument: boolean;
+    revision: string;
+    sourceSha256: string;
+    encoding: string;
+    hasBom: boolean;
+    lineEnding: string;
+    content: string;
+    savedUtc: string;
+  }[];
 }
 
 export class ProductionWorkbenchAdapter {
@@ -165,6 +176,12 @@ export class ProductionWorkbenchAdapter {
   async saveLayout(layout: WorkbenchLayoutState): Promise<void> {
     await invoke("workbench_save_layout", {
       args: { projectId: this.requireProjectId(), layout },
+    });
+  }
+
+  async discardRecovery(bufferId: string): Promise<void> {
+    await invoke("workbench_discard_recovery_buffer", {
+      args: { projectId: this.requireProjectId(), bufferId },
     });
   }
 

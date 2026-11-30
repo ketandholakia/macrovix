@@ -58,6 +58,7 @@ function Workbench() {
   /** Positions captured from the live model, merged into the session snapshot. */
   const livePositionsRef = useRef<Map<string, { line: number; column: number; selectionLine?: number; selectionColumn?: number }>>(new Map());
   const newFileInputRef = useRef<HTMLInputElement | null>(null);
+  const conflictDiffRef = useRef<HTMLDivElement | null>(null);
   const [palette, setPalette] = useState<{ open: boolean; query: string; index: number }>({
     open: false,
     query: "",
@@ -66,6 +67,13 @@ function Workbench() {
   const [applicationMenu, setApplicationMenu] = useState<string>();
   const [contextMenu, setContextMenu] = useState<
     { kind: "explorer" | "tab"; relativePath: string; documentKey: string; x: number; y: number } | undefined
+  >();
+  const [recoveryEntries, setRecoveryEntries] = useState<
+    { bufferId: string; relativePath: string; savedUtc: string; content: string; diskChanged: boolean | null }[]
+  >([]);
+  const [conflict, setConflict] = useState<
+    | { relativePath: string; editorContent: string; diskContent: string; diskRevision: string; reason: string }
+    | undefined
   >();
 
   useEffect(() => {
@@ -346,6 +354,107 @@ function Workbench() {
   function focusNewFileInput() {
     setView("explorer");
     window.setTimeout(() => newFileInputRef.current?.focus(), 50);
+  }
+
+  /** Mount the Monaco diff editor whenever a conflict dialog opens. */
+  useEffect(() => {
+    if (!conflict) return;
+    const container = conflictDiffRef.current;
+    if (!container) return;
+    const diff = monaco.editor.createDiffEditor(container, {
+      readOnly: true,
+      renderSideBySide: true,
+      automaticLayout: true,
+    });
+    diff.setModel({
+      original: monaco.editor.createModel(conflict.diskContent, "plaintext"),
+      modified: monaco.editor.createModel(conflict.editorContent, "plaintext"),
+    });
+    return () => {
+      const original = diff.getOriginalEditor().getModel();
+      const modified = diff.getModifiedEditor().getModel();
+      original?.dispose();
+      modified?.dispose();
+      diff.dispose();
+    };
+  }, [conflict]);
+
+  async function resolveConflictReload(entry: { relativePath: string; diskContent: string }) {
+    if (!window.confirm(`Reload "${entry.relativePath}" from disk? Unsaved editor content not copied elsewhere is discarded.`)) return;
+    const key = entry.relativePath.toLowerCase();
+    const model = modelRegistry.get(key);
+    if (model) {
+      model.model.setValue(entry.diskContent);
+      modelRegistry.markSaved(key, entry.diskContent);
+    }
+    setTabs((prev) =>
+      prev.map((tab) =>
+        tab.documentKey === key ? { ...tab, content: entry.diskContent, dirty: false } : tab,
+      ),
+    );
+    setConflict(undefined);
+    addOutputEntry("info", `Reloaded ${entry.relativePath} from disk.`);
+    editorRef.current?.focus();
+  }
+
+  /** Load recovery buffers and classify each against the current disk revision. */
+  async function loadRecovery() {
+    if (adapter instanceof MockWorkbenchAdapter || !adapter.currentProjectId) {
+      setRecoveryEntries([]);
+      return;
+    }
+    try {
+      const state = await adapter.projectState(adapter.currentProjectId);
+      const entries: { bufferId: string; relativePath: string; savedUtc: string; content: string; diskChanged: boolean | null }[] = [];
+      for (const buffer of state.recoveryBuffers) {
+        let diskChanged: boolean | null = null;
+        try {
+          const read = await adapter.readDocument(buffer.relativePath);
+          // The buffer's revision token is exactly its stored fingerprint; a
+          // differing current token means the disk version changed since then.
+          diskChanged = read.revision !== buffer.revision;
+        } catch {
+          diskChanged = null; // the document does not exist on disk anymore
+        }
+        entries.push({
+          bufferId: buffer.bufferId,
+          relativePath: buffer.relativePath,
+          savedUtc: buffer.savedUtc,
+          content: buffer.content,
+          diskChanged,
+        });
+      }
+      setRecoveryEntries(entries);
+    } catch {
+      setRecoveryEntries([]);
+      setError("Recovery state could not be loaded.");
+    }
+  }
+
+  function restoreRecovery(bufferId: string, relativePath: string, content: string, encoding: EncodingKind) {
+    const key = relativePath.toLowerCase();
+    modelRegistry.getOrCreate(key, relativePath, content, "lf");
+    modelRegistry.markUnsaved(key);
+    setTabs((prev) =>
+      prev.some((tab) => tab.documentKey === key)
+        ? prev
+        : [...prev, { documentKey: key, relativePath, content, dirty: true, encoding, lineEnding: "lf" }],
+    );
+    setActiveTabKey(key);
+    addOutputEntry("info", `Restored recovery buffer for ${relativePath} as unsaved editor content.`);
+  }
+
+  async function discardRecovery(bufferId: string, relativePath: string) {
+    if (!window.confirm(`Discard the recovery buffer for "${relativePath}"? Unsaved content is permanently removed.`)) return;
+    try {
+      if (!(adapter instanceof MockWorkbenchAdapter)) {
+        await adapter.discardRecovery(bufferId);
+      }
+      await loadRecovery();
+      addOutputEntry("info", `Discarded recovery buffer ${bufferId}.`);
+    } catch (error) {
+      setError(String(error));
+    }
   }
 
   const activeTab = tabs.find((entry) => entry.documentKey === activeTabKey);
@@ -718,6 +827,7 @@ function Workbench() {
       <nav className="activity-bar" aria-label="Activity">
         <button aria-label="Explorer" title="Explorer" aria-current={view === "explorer" ? "page" : undefined} onClick={() => setView("explorer")}>📁</button>
         <button aria-label="Search" title="Search" aria-current={view === "search" ? "page" : undefined} onClick={() => setView("search")}>🔍</button>
+        <button aria-label="Recovery" title="Recovery" aria-current={view === "recovery" ? "page" : undefined} onClick={() => setView("recovery")}>⚑</button>
         <button aria-label="Settings" title="Settings" aria-current={view === "settings" ? "page" : undefined} onClick={() => setView("settings")}>⚙</button>
         <button aria-label="Welcome" title="Welcome" aria-current={view === "welcome" ? "page" : undefined} onClick={() => setView("welcome")}>⌂</button>
       </nav>
@@ -785,6 +895,67 @@ function Workbench() {
                 <option value="dark">Dark</option>
               </select>
             </label>
+          </div>
+        )}
+        {view === "recovery" && (
+          <div className="sidebar-section">
+            <h3>Recovery</h3>
+            <button onClick={() => void loadRecovery()} disabled={busy || adapter instanceof MockWorkbenchAdapter}>
+              Load recovery state
+            </button>
+            <ul aria-label="Recovery buffers">
+              {recoveryEntries.map((entry) => (
+                <li key={entry.bufferId} className="recovery-entry">
+                  <strong>{entry.relativePath}</strong>
+                  <span> · saved {entry.savedUtc}</span>
+                  <span>
+                    {" "}· {entry.diskChanged === null
+                      ? "document no longer on disk"
+                      : entry.diskChanged
+                        ? "disk version changed"
+                        : "disk version unchanged"}
+                  </span>
+                  <div className="recovery-actions">
+                    <button
+                      onClick={() => void restoreRecovery(entry.bufferId, entry.relativePath, entry.content, "utf-8")}
+                    >
+                      Restore as unsaved
+                    </button>
+                    <button
+                      onClick={() => {
+                        void (async () => {
+                          try {
+                            const read = await adapter.readDocument(entry.relativePath);
+                            const disk = decodeBytes(read.bytes, "utf-8");
+                            setConflict({
+                              relativePath: entry.relativePath,
+                              editorContent: entry.content,
+                              diskContent: disk.text,
+                              diskRevision: read.revision,
+                              reason: `Recovery comparison (recovered ${entry.savedUtc}).`,
+                            });
+                          } catch {
+                            setConflict({
+                              relativePath: entry.relativePath,
+                              editorContent: entry.content,
+                              diskContent: "",
+                              diskRevision: "",
+                              reason: "Recovery comparison: the document no longer exists on disk.",
+                            });
+                          }
+                        })();
+                      }}
+                    >
+                      Compare
+                    </button>
+                    <button onClick={() => void discardRecovery(entry.bufferId, entry.relativePath)}>
+                      Discard…
+                    </button>
+                  </div>
+                </li>
+              ))}
+              {recoveryEntries.length === 0 && <li>No recovery buffers loaded.</li>}
+            </ul>
           </div>
         )}
         {view === "welcome" && (
@@ -914,6 +1085,61 @@ function Workbench() {
           </span>
         )}
       </footer>
+      {conflict && (
+        <div className="palette-overlay" role="presentation">
+          <div className="conflict-dialog" role="dialog" aria-label="Conflict resolution">
+            <h4>Conflict — {conflict.relativePath}</h4>
+            <p>{conflict.reason}</p>
+            <p>Left: your unsaved content · Right: current disk content (revision {conflict.diskRevision ? conflict.diskRevision.slice(0, 20) + "…" : "none"}).</p>
+            <div ref={conflictDiffRef} className="conflict-diff" />
+            <div className="conflict-actions">
+              <button onClick={() => void resolveConflictReload(conflict)}>Reload from disk…</button>
+              <button
+                onClick={() => {
+                  void (async () => {
+                    // Save the resolved (editor-side) content with the freshly
+                    // validated disk revision — full authorization, containment,
+                    // encoding and revision checks apply again.
+                    const encoded = encodeText(conflict.editorContent, "utf-8");
+                    if (encoded.unrepresentable.length > 0) {
+                      setError("Save refused: unrepresentable characters for the chosen encoding.");
+                      return;
+                    }
+                    try {
+                      await adapter.saveDocument(conflict.relativePath, encoded.bytes);
+                      setConflict(undefined);
+                      addOutputEntry("info", `Resolved conflict saved for ${conflict.relativePath}.`);
+                    } catch (error) {
+                      setError(String(error));
+                    }
+                  })();
+                }}
+              >
+                Save resolved content
+              </button>
+              <button
+                onClick={() => {
+                  void (async () => {
+                    const copyPath = conflict.relativePath.replace(/(\.[^.]+)?$/, (match) => `.resolved${match || ".txt"}`);
+                    const encoded = encodeText(conflict.editorContent, "utf-8");
+                    try {
+                      await adapter.saveDocument(copyPath, encoded.bytes);
+                      setConflict(undefined);
+                      await loadChildren("");
+                      addOutputEntry("info", `Editor content saved as a separate file: ${copyPath}.`);
+                    } catch (error) {
+                      setError(String(error));
+                    }
+                  })();
+                }}
+              >
+                Save as separate file
+              </button>
+              <button onClick={() => { setConflict(undefined); editorRef.current?.focus(); }}>Keep editing</button>
+            </div>
+          </div>
+        </div>
+      )}
       {palette.open && (
         <div className="palette-overlay" role="presentation"
           onClick={() => { setPalette({ open: false, query: "", index: 0 }); editorRef.current?.focus(); }}>

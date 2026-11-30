@@ -120,6 +120,14 @@ export const COMMANDS: readonly WorkbenchCommand[] = [
     execute: (actions) => void actions.run("showView", "welcome"),
   },
   {
+    id: "workbench.view.recovery",
+    title: "Show Recovery",
+    category: "View",
+    menus: ["application"],
+    enabled: () => true,
+    execute: (actions) => void actions.run("showView", "recovery"),
+  },
+  {
     id: "workbench.search.focus",
     title: "Find in Workspace",
     category: "Edit",
