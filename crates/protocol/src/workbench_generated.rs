@@ -117,6 +117,18 @@ pub struct RecoveryMetadata {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditorPosition {
+    pub document_key: String,
+    pub line: u32,
+    pub column: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection_line: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection_column: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SearchRequest {
     pub pattern: String,
     pub case_sensitive: bool,
@@ -155,6 +167,8 @@ pub struct LayoutState {
     pub open_tabs: Vec<DocumentIdentity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_tab_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editor_positions: Option<Vec<EditorPosition>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -204,6 +218,7 @@ pub const WORKBENCH_TYPES: &[&str] = &[
     "EncodingMetadata",
     "ConflictResult",
     "RecoveryMetadata",
+    "EditorPosition",
     "SearchRequest",
     "SearchMatch",
     "SearchResult",
@@ -265,6 +280,10 @@ pub fn check_workbench_value(type_: &str, value: &serde_json::Value) -> Result<(
         "RecoveryMetadata" => {
             let parsed = object::<RecoveryMetadata>(value)?;
             bounds_recovery_metadata(&parsed)
+        }
+        "EditorPosition" => {
+            let parsed = object::<EditorPosition>(value)?;
+            bounds_editor_position(&parsed)
         }
         "SearchRequest" => {
             let parsed = object::<SearchRequest>(value)?;
@@ -335,9 +354,7 @@ fn shaped(
     }
     // An empty charset means "no constraint" (only used by unshaped strings).
     if !tail_charset.is_empty()
-        && !value[prefix.len()..]
-            .chars()
-            .all(|character| tail_charset.contains(character))
+        && !value[prefix.len()..].chars().all(|character| tail_charset.contains(character))
     {
         return Err("contract violation");
     }
@@ -399,6 +416,19 @@ fn bounds_recovery_metadata(value: &RecoveryMetadata) -> Result<(), &'static str
     Ok(())
 }
 
+fn bounds_editor_position(value: &EditorPosition) -> Result<(), &'static str> {
+    bounded(&value.document_key, 1, 260)?;
+    bounded_u32(value.line, 1, 1000000)?;
+    bounded_u32(value.column, 1, 100000)?;
+    if let Some(item) = value.selection_line {
+        bounded_u32(item, 1, 1000000)?;
+    }
+    if let Some(item) = value.selection_column {
+        bounded_u32(item, 1, 100000)?;
+    }
+    Ok(())
+}
+
 fn bounds_search_request(value: &SearchRequest) -> Result<(), &'static str> {
     bounded(&value.pattern, 1, 256)?;
     bounded_u32(value.max_results, 1, 10000)?;
@@ -437,6 +467,9 @@ fn bounds_layout_state(value: &LayoutState) -> Result<(), &'static str> {
     }
     if let Some(item) = &value.active_tab_key {
         bounded(item, 1, 260)?;
+    }
+    for item in &value.editor_positions {
+        bounds_editor_position(item)?;
     }
     Ok(())
 }

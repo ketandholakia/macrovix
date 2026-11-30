@@ -50,6 +50,10 @@ function Workbench() {
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<HTMLDivElement | null>(null);
   const restoreAttempted = useRef(false);
+  /** Persisted cursor/selection per document key (restored on model attach). */
+  const positionsRef = useRef<Map<string, { line: number; column: number; selectionLine?: number; selectionColumn?: number }>>(new Map());
+  /** Positions captured from the live model, merged into the session snapshot. */
+  const livePositionsRef = useRef<Map<string, { line: number; column: number; selectionLine?: number; selectionColumn?: number }>>(new Map());
 
   useEffect(() => {
     let active = true;
@@ -124,6 +128,13 @@ function Workbench() {
         if (state.layout?.bottomPanelHeight) setPanelHeight(state.layout.bottomPanelHeight);
         const session = state.session ?? state.layout;
         if (session) {
+          for (const position of session.editorPositions ?? []) {
+            positionsRef.current.set(position.documentKey.toLowerCase(), {
+              line: position.line,
+              column: position.column,
+              ...(position.selectionLine ? { selectionLine: position.selectionLine, selectionColumn: position.selectionColumn } : {}),
+            });
+          }
           const restored: EditorTab[] = [];
           for (const tab of session.openTabs) {
             try {
@@ -156,9 +167,18 @@ function Workbench() {
     if (adapter instanceof MockWorkbenchAdapter) return;
     if (!adapter.currentProjectId) return;
     const handle = window.setTimeout(() => {
+      const positions = tabs
+        .map((tab) => {
+          const live = livePositionsRef.current.get(tab.documentKey);
+          return live
+            ? { documentKey: tab.documentKey, line: live.line, column: live.column, ...(live.selectionLine ? { selectionLine: live.selectionLine, selectionColumn: live.selectionColumn } : {}) }
+            : null;
+        })
+        .filter((position): position is NonNullable<typeof position> => position !== null);
       const layout: WorkbenchLayoutState = {
         openTabs: tabs.map((tab) => ({ documentKey: tab.documentKey, relativePath: tab.relativePath })),
         ...(activeTabKey ? { activeTabKey } : {}),
+        editorPositions: positions,
       };
       adapter.saveEditorSession(layout).catch(() => {
         addOutputEntry("warn", "The editor session could not be persisted.");
@@ -317,7 +337,38 @@ function Workbench() {
         prev.map((tab) => (tab.documentKey === activeTabKey ? { ...tab, dirty } : tab)),
       );
     });
-    return () => subscription.dispose();
+    // Track the live cursor/selection so the session snapshot can persist it.
+    const cursorSubscription = editorRef.current!.onDidChangeCursorPosition(() => {
+      const position = editorRef.current!.getPosition();
+      const selection = editorRef.current!.getSelection();
+      if (!position) return;
+      livePositionsRef.current.set(activeTabKey!, {
+        line: position.lineNumber,
+        column: position.column,
+        ...(selection && !selection.isEmpty()
+          ? { selectionLine: selection.endLineNumber, selectionColumn: selection.endColumn }
+          : {}),
+      });
+    });
+    // Apply a persisted cursor/selection once per restore.
+    const persisted = positionsRef.current.get(activeTabKey!);
+    if (persisted) {
+      positionsRef.current.delete(activeTabKey!);
+      editorRef.current!.setPosition({ lineNumber: persisted.line, column: persisted.column });
+      if (persisted.selectionLine && persisted.selectionColumn) {
+        editorRef.current!.setSelection({
+          startLineNumber: persisted.selectionLine,
+          startColumn: persisted.selectionColumn,
+          endLineNumber: persisted.line,
+          endColumn: persisted.column,
+        });
+      }
+      editorRef.current!.revealLineInCenter(persisted.line);
+    }
+    return () => {
+      subscription.dispose();
+      cursorSubscription.dispose();
+    };
   }, [activeTabKey, tabs, modelRegistry]);
 
   function updateModelContent(documentKey: string) {

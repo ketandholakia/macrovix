@@ -28,6 +28,13 @@ export interface WorkbenchLayoutState {
   bottomPanelHeight?: number;
   openTabs: { documentKey: string; relativePath: string }[];
   activeTabKey?: string;
+  editorPositions?: {
+    documentKey: string;
+    line: number;
+    column: number;
+    selectionLine?: number;
+    selectionColumn?: number;
+  }[];
 }
 
 export interface RecentProject {

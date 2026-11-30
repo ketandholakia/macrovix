@@ -285,6 +285,44 @@
       "accept": false
     },
     {
+      "type": "EditorPosition",
+      "value": {
+        "documentKey": "src/main.bas",
+        "line": 12,
+        "column": 4
+      },
+      "accept": true
+    },
+    {
+      "type": "EditorPosition",
+      "value": {
+        "documentKey": "src/main.bas",
+        "line": 12,
+        "column": 4,
+        "selectionLine": 10,
+        "selectionColumn": 1
+      },
+      "accept": true
+    },
+    {
+      "type": "EditorPosition",
+      "value": {
+        "documentKey": "src/main.bas",
+        "line": 0,
+        "column": 4
+      },
+      "accept": false
+    },
+    {
+      "type": "EditorPosition",
+      "value": {
+        "documentKey": "src/main.bas",
+        "line": 12,
+        "selectionColumn": 1
+      },
+      "accept": false
+    },
+    {
       "type": "SearchRequest",
       "value": {
         "pattern": "Sub ",
@@ -393,6 +431,22 @@
         "sidebarWidth": 50
       },
       "accept": false
+    },
+    {
+      "type": "LayoutState",
+      "value": {
+        "openTabs": [],
+        "editorPositions": [
+          {
+            "documentKey": "src/main.bas",
+            "line": 3,
+            "column": 1,
+            "selectionLine": 5,
+            "selectionColumn": 2
+          }
+        ]
+      },
+      "accept": true
     },
     {
       "type": "CreateProjectRequest",

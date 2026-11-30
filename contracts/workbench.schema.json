@@ -108,6 +108,18 @@
       "required": ["bufferId", "relativePath", "revision", "savedUtc"],
       "additionalProperties": false
     },
+    "EditorPosition": {
+      "type": "object",
+      "properties": {
+        "documentKey": { "$ref": "#/$defs/DocumentKey" },
+        "line": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+        "column": { "type": "integer", "minimum": 1, "maximum": 100000 },
+        "selectionLine": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+        "selectionColumn": { "type": "integer", "minimum": 1, "maximum": 100000 }
+      },
+      "required": ["documentKey", "line", "column"],
+      "additionalProperties": false
+    },
     "SearchRequest": {
       "type": "object",
       "properties": {
@@ -149,7 +161,8 @@
         "sidebarWidth": { "type": "integer", "minimum": 100, "maximum": 4000 },
         "bottomPanelHeight": { "type": "integer", "minimum": 0, "maximum": 4000 },
         "openTabs": { "type": "array", "items": { "$ref": "#/$defs/DocumentIdentity" } },
-        "activeTabKey": { "$ref": "#/$defs/DocumentKey" }
+        "activeTabKey": { "$ref": "#/$defs/DocumentKey" },
+        "editorPositions": { "type": "array", "items": { "$ref": "#/$defs/EditorPosition" } }
       },
       "required": ["openTabs"],
       "additionalProperties": false
@@ -209,6 +222,7 @@
     "EncodingMetadata",
     "ConflictResult",
     "RecoveryMetadata",
+    "EditorPosition",
     "SearchRequest",
     "SearchMatch",
     "SearchResult",

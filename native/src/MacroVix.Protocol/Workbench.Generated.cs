@@ -147,6 +147,25 @@ public sealed record RecoveryMetadata
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record EditorPosition
+{
+    [JsonPropertyName("documentKey")]
+    public required string DocumentKey { get; init; }
+
+    [JsonPropertyName("line")]
+    public required uint Line { get; init; }
+
+    [JsonPropertyName("column")]
+    public required uint Column { get; init; }
+
+    [JsonPropertyName("selectionLine")]
+    public uint? SelectionLine { get; init; }
+
+    [JsonPropertyName("selectionColumn")]
+    public uint? SelectionColumn { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SearchRequest
 {
     [JsonPropertyName("pattern")]
@@ -214,6 +233,9 @@ public sealed record LayoutState
 
     [JsonPropertyName("activeTabKey")]
     public string? ActiveTabKey { get; init; }
+
+    [JsonPropertyName("editorPositions")]
+    public IReadOnlyList<EditorPosition>? EditorPositions { get; init; }
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -277,6 +299,7 @@ public static class WorkbenchTypes
         "EncodingMetadata",
         "ConflictResult",
         "RecoveryMetadata",
+        "EditorPosition",
         "SearchRequest",
         "SearchMatch",
         "SearchResult",
@@ -310,6 +333,7 @@ public static class WorkbenchTypes
             "EncodingMetadata" => Try<EncodingMetadata>(value),
             "ConflictResult" => Try<ConflictResult>(value, BoundsConflictResult),
             "RecoveryMetadata" => Try<RecoveryMetadata>(value, BoundsRecoveryMetadata),
+            "EditorPosition" => Try<EditorPosition>(value, BoundsEditorPosition),
             "SearchRequest" => Try<SearchRequest>(value, BoundsSearchRequest),
             "SearchMatch" => Try<SearchMatch>(value, BoundsSearchMatch),
             "SearchResult" => Try<SearchResult>(value, BoundsSearchResult),
@@ -463,13 +487,15 @@ public static class WorkbenchTypes
 
     private static bool BoundsRecoveryMetadata(RecoveryMetadata value) => (value.BufferId.EnumerateRunes().Count() >= 1 && value.BufferId.EnumerateRunes().Count() <= 64) && (value.RelativePath.EnumerateRunes().Count() >= 1 && value.RelativePath.EnumerateRunes().Count() <= 260) && (value.Revision.EnumerateRunes().Count() >= 71 && value.Revision.EnumerateRunes().Count() <= 71 && value.Revision.StartsWith("mvxrev-", System.StringComparison.Ordinal) && value.Revision.Substring("mvxrev-".Length).All(character => "0123456789abcdef".Contains(character))) && (value.SavedUtc.EnumerateRunes().Count() >= 20 && value.SavedUtc.EnumerateRunes().Count() <= 64);
 
+    private static bool BoundsEditorPosition(EditorPosition value) => (value.DocumentKey.EnumerateRunes().Count() >= 1 && value.DocumentKey.EnumerateRunes().Count() <= 260) && (value.Line >= 1 && value.Line <= 1000000) && (value.Column >= 1 && value.Column <= 100000) && (value.SelectionLine is null or (>= 1 and <= 1000000)) && (value.SelectionColumn is null or (>= 1 and <= 100000));
+
     private static bool BoundsSearchRequest(SearchRequest value) => (value.Pattern.EnumerateRunes().Count() >= 1 && value.Pattern.EnumerateRunes().Count() <= 256) && (value.MaxResults >= 1 && value.MaxResults <= 10000) && (value.MaxFileBytes >= 1 && value.MaxFileBytes <= 1073741824);
 
     private static bool BoundsSearchMatch(SearchMatch value) => (value.RelativePath.EnumerateRunes().Count() >= 1 && value.RelativePath.EnumerateRunes().Count() <= 260) && (value.Line >= 1 && value.Line <= 10000000) && (value.Column >= 1 && value.Column <= 1000000) && (value.Length >= 1 && value.Length <= 10000) && (value.Preview is null || (value.Preview.EnumerateRunes().Count() <= 200));
 
     private static bool BoundsSearchResult(SearchResult value) => (value.Matches.All(BoundsSearchMatch)) && (value.FilesSearched <= 1000000);
 
-    private static bool BoundsLayoutState(LayoutState value) => (value.SidebarWidth is null or (>= 100 and <= 4000)) && (value.BottomPanelHeight is null or <= 4000) && (value.OpenTabs.All(BoundsDocumentIdentity)) && (value.ActiveTabKey is null || (value.ActiveTabKey.EnumerateRunes().Count() >= 1 && value.ActiveTabKey.EnumerateRunes().Count() <= 260));
+    private static bool BoundsLayoutState(LayoutState value) => (value.SidebarWidth is null or (>= 100 and <= 4000)) && (value.BottomPanelHeight is null or <= 4000) && (value.OpenTabs.All(BoundsDocumentIdentity)) && (value.ActiveTabKey is null || (value.ActiveTabKey.EnumerateRunes().Count() >= 1 && value.ActiveTabKey.EnumerateRunes().Count() <= 260)) && (value.EditorPositions.All(BoundsEditorPosition));
 
     private static bool BoundsCreateProjectRequest(CreateProjectRequest value) => (value.Name.EnumerateRunes().Count() >= 1 && value.Name.EnumerateRunes().Count() <= 128) && (value.SourceDir is null || (value.SourceDir.EnumerateRunes().Count() >= 1 && value.SourceDir.EnumerateRunes().Count() <= 260));
 
