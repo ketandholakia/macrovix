@@ -1,6 +1,6 @@
 # Session handoff
 
-**Current status:** Phase 0 COMPLETE; Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)); **Phase 2 IMPLEMENTATION AUTHORIZED**. Completed: T2-01 contracts (58 fixtures in three languages), T2-02 migration integrated (`0003_workbench.sql` with SHA-256 GLOB, integrity CHECKs, BOM/encoding consistency — 15 isolated-DB tests), T2-03/T2-04 services with revision-based conflict detection (17 tests). **Next:** T2-05 workbench shell UI, T2-06 Monaco integration. SHA-256 revision is the next T2-04 item. Build 23.5.0.506 remains the qualified read-only integration baseline.
+**Current status:** Phase 0 COMPLETE; Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)); **Phase 2 IMPLEMENTATION AUTHORIZED**. Completed: T2-01 contracts (58 fixtures in three languages), T2-02 migration integrated (`0003_workbench.sql` with SHA-256 GLOB, integrity CHECKs, BOM/encoding consistency — 15 isolated-DB tests), T2-03/T2-04 services with SHA-256 content-based revision identity (17 tests). **Next:** T2-05 workbench shell UI, T2-06 Monaco integration. SHA-256 revision is the next T2-04 item. Build 23.5.0.506 remains the qualified read-only integration baseline.
 
 **Historical Phase 0 context:** [Original plan](PHASE_00_PLAN.md), [current task](CURRENT_TASK.md), and [evidence](PHASE_00_EVIDENCE.md).
 

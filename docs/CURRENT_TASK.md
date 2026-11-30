@@ -1,8 +1,8 @@
 # Current task — Phase 2 implementation (T2-05/T2-06 active)
 
-**Phase 0 COMPLETE. Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)). Phase 2 IMPLEMENTATION AUTHORIZED.** Completed: T2-01 contracts (25 typed definitions, 58 fixtures in three languages), T2-02 migration integrated (`0003_workbench.sql` with integrity CHECKs — 15 isolated-DB tests), T2-03/T2-04 core services with revision-based conflict detection (17 tests).
+**Phase 0 COMPLETE. Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)). Phase 2 IMPLEMENTATION AUTHORIZED.** Completed: T2-01 contracts (25 typed definitions, 58 fixtures in three languages), T2-02 migration integrated (`0003_workbench.sql` with SHA-256 GLOB, integrity CHECKs, BOM/encoding consistency — 15 isolated-DB tests), T2-03/T2-04 core services with SHA-256 content-based revision identity (17 tests), T2-06 Monaco 0.58.0 installed with zero-advisory audit.
 
-**Active:** T2-05 workbench shell UI on the existing desktop shell, T2-06 Monaco integration (monaco-editor 0.58.0 approved). The Tauri capability/permission diff will be presented at the section-15 gate before activation. SHA-256-based document revision replacing size+mtime is the next T2-04 completion item.
+**Active:** T2-05 workbench shell UI on the existing desktop shell, T2-06 Monaco editor integration (dependency installed). The Tauri capability/permission diff will be presented at the section-15 gate before activation.
 
 ## Historical Phase 0 milestones
 
