@@ -120,6 +120,25 @@
       "required": ["documentKey", "line", "column"],
       "additionalProperties": false
     },
+    "EditorGroup": {
+      "type": "object",
+      "properties": {
+        "tabs": { "type": "array", "items": { "$ref": "#/$defs/DocumentIdentity" } },
+        "activeTabKey": { "$ref": "#/$defs/DocumentKey" }
+      },
+      "required": ["tabs"],
+      "additionalProperties": false
+    },
+    "EditorViewState": {
+      "type": "object",
+      "properties": {
+        "documentKey": { "$ref": "#/$defs/DocumentKey" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "state": { "type": "string", "minLength": 2, "maxLength": 16384 }
+      },
+      "required": ["documentKey", "groupId", "state"],
+      "additionalProperties": false
+    },
     "SearchRequest": {
       "type": "object",
       "properties": {
@@ -162,7 +181,9 @@
         "bottomPanelHeight": { "type": "integer", "minimum": 0, "maximum": 4000 },
         "openTabs": { "type": "array", "items": { "$ref": "#/$defs/DocumentIdentity" } },
         "activeTabKey": { "$ref": "#/$defs/DocumentKey" },
-        "editorPositions": { "type": "array", "items": { "$ref": "#/$defs/EditorPosition" } }
+        "editorPositions": { "type": "array", "items": { "$ref": "#/$defs/EditorPosition" } },
+        "editorGroups": { "type": "array", "items": { "$ref": "#/$defs/EditorGroup" } },
+        "editorViewStates": { "type": "array", "items": { "$ref": "#/$defs/EditorViewState" } }
       },
       "required": ["openTabs"],
       "additionalProperties": false
@@ -223,6 +244,8 @@
     "ConflictResult",
     "RecoveryMetadata",
     "EditorPosition",
+    "EditorGroup",
+    "EditorViewState",
     "SearchRequest",
     "SearchMatch",
     "SearchResult",

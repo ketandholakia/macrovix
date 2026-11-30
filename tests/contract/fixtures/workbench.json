@@ -449,6 +449,46 @@
       "accept": true
     },
     {
+      "type": "LayoutState",
+      "value": {
+        "openTabs": [],
+        "editorGroups": [
+          {
+            "tabs": [
+              { "relativePath": "src/main.bas", "documentKey": "src/main.bas" }
+            ],
+            "activeTabKey": "src/main.bas"
+          },
+          { "tabs": [] }
+        ]
+      },
+      "accept": true
+    },
+    {
+      "type": "LayoutState",
+      "value": {
+        "openTabs": [],
+        "editorViewStates": [
+          {
+            "documentKey": "src/main.bas",
+            "groupId": "g1",
+            "state": "{\"cursorPosition\":{\"lineNumber\":3}}"
+          }
+        ]
+      },
+      "accept": true
+    },
+    {
+      "type": "LayoutState",
+      "value": {
+        "openTabs": [],
+        "editorViewStates": [
+          { "documentKey": "src/main.bas", "groupId": "", "state": "{}" }
+        ]
+      },
+      "accept": false
+    },
+    {
       "type": "CreateProjectRequest",
       "value": {
         "name": "Wedding Suite",

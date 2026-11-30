@@ -219,6 +219,27 @@ header {
 }
 .tab-close:hover { background: Highlight; }
 .monaco-container { flex: 1; min-height: 0; }
+.groups-container { display: flex; flex: 1; min-height: 0; }
+.groups-row { flex-direction: row; }
+.groups-column { flex-direction: column; }
+.editor-group {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 100%;
+  min-width: 0;
+  min-height: 0;
+  border-inline-end: 1px solid ButtonBorder;
+}
+.editor-group.active-group { outline: 1px solid Highlight; outline-offset: -1px; }
+.editor-group-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.7;
+  padding: 1rem;
+  text-align: center;
+}
 .editor-placeholder {
   flex: 1;
   display: flex;

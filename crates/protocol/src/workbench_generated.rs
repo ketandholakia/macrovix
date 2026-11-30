@@ -129,6 +129,22 @@ pub struct EditorPosition {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditorGroup {
+    pub tabs: Vec<DocumentIdentity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_tab_key: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditorViewState {
+    pub document_key: String,
+    pub group_id: String,
+    pub state: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SearchRequest {
     pub pattern: String,
     pub case_sensitive: bool,
@@ -169,6 +185,10 @@ pub struct LayoutState {
     pub active_tab_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub editor_positions: Option<Vec<EditorPosition>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editor_groups: Option<Vec<EditorGroup>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editor_view_states: Option<Vec<EditorViewState>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -219,6 +239,8 @@ pub const WORKBENCH_TYPES: &[&str] = &[
     "ConflictResult",
     "RecoveryMetadata",
     "EditorPosition",
+    "EditorGroup",
+    "EditorViewState",
     "SearchRequest",
     "SearchMatch",
     "SearchResult",
@@ -284,6 +306,14 @@ pub fn check_workbench_value(type_: &str, value: &serde_json::Value) -> Result<(
         "EditorPosition" => {
             let parsed = object::<EditorPosition>(value)?;
             bounds_editor_position(&parsed)
+        }
+        "EditorGroup" => {
+            let parsed = object::<EditorGroup>(value)?;
+            bounds_editor_group(&parsed)
+        }
+        "EditorViewState" => {
+            let parsed = object::<EditorViewState>(value)?;
+            bounds_editor_view_state(&parsed)
         }
         "SearchRequest" => {
             let parsed = object::<SearchRequest>(value)?;
@@ -431,6 +461,23 @@ fn bounds_editor_position(value: &EditorPosition) -> Result<(), &'static str> {
     Ok(())
 }
 
+fn bounds_editor_group(value: &EditorGroup) -> Result<(), &'static str> {
+    for item in &value.tabs {
+        bounds_document_identity(item)?;
+    }
+    if let Some(item) = &value.active_tab_key {
+        bounded(item, 1, 260)?;
+    }
+    Ok(())
+}
+
+fn bounds_editor_view_state(value: &EditorViewState) -> Result<(), &'static str> {
+    bounded(&value.document_key, 1, 260)?;
+    bounded(&value.group_id, 1, 64)?;
+    bounded(&value.state, 2, 16384)?;
+    Ok(())
+}
+
 fn bounds_search_request(value: &SearchRequest) -> Result<(), &'static str> {
     bounded(&value.pattern, 1, 256)?;
     bounded_u32(value.max_results, 1, 10000)?;
@@ -473,6 +520,16 @@ fn bounds_layout_state(value: &LayoutState) -> Result<(), &'static str> {
     if let Some(items) = &value.editor_positions {
         for item in items {
             bounds_editor_position(item)?;
+        }
+    }
+    if let Some(items) = &value.editor_groups {
+        for item in items {
+            bounds_editor_group(item)?;
+        }
+    }
+    if let Some(items) = &value.editor_view_states {
+        for item in items {
+            bounds_editor_view_state(item)?;
         }
     }
     Ok(())

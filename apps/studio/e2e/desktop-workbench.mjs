@@ -209,6 +209,16 @@ try {
   check("external modification preserved on disk", (await readFile(path.join(stateDirectory, "projects", "untitled-project", "src", "main.bas"), "utf8")).includes("externally changed"));
   await shoot(page, "10-conflict.png");
 
+  // 12b. The actionable conflict view opened automatically: diff editor with
+  // both versions; dismiss with "Keep editing" (unsaved content preserved).
+  await page.locator(".conflict-dialog").waitFor({ timeout: 15_000 });
+  const diffVisible = (await page.locator(".conflict-dialog .view-lines").count()) > 0;
+  check("conflict comparison view shows both versions", diffVisible);
+  await shoot(page, "10b-conflict-compare.png");
+  await page.getByRole("button", { name: "Keep editing" }).click();
+  await page.waitForTimeout(400);
+  check("keep editing preserves the unsaved content", (await page.locator(".tab.active:has-text('●')").count()) > 0);
+
   // 13. Unsaved recovery content exists in the editor (unsaved local edit).
   const recoveryDirty = await page.locator(".tab.active", { hasText: "●" }).count();
   check("unsaved recovery content present before restart", recoveryDirty > 0);

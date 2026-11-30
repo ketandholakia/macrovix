@@ -37,6 +37,15 @@ export interface WorkbenchLayoutState {
     selectionLine?: number;
     selectionColumn?: number;
   }[];
+  editorGroups?: {
+    tabs: { documentKey: string; relativePath: string }[];
+    activeTabKey?: string;
+  }[];
+  editorViewStates?: {
+    documentKey: string;
+    groupId: string;
+    state: string;
+  }[];
 }
 
 export interface RecentProject {

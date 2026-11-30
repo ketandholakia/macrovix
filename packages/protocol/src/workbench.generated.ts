@@ -185,6 +185,32 @@ export function isEditorPosition(value: unknown): value is EditorPosition {
   return true;
 }
 
+export interface EditorGroup {
+  readonly tabs: readonly DocumentIdentity[];
+  readonly activeTabKey?: DocumentKey;
+}
+export function isEditorGroup(value: unknown): value is EditorGroup {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["tabs","activeTabKey"].includes(key))) return false;
+  if (!(Array.isArray(value.tabs) && value.tabs.every(isDocumentIdentity))) return false;
+  if (value.activeTabKey !== undefined && !(isDocumentKey(value.activeTabKey))) return false;
+  return true;
+}
+
+export interface EditorViewState {
+  readonly documentKey: DocumentKey;
+  readonly groupId: string;
+  readonly state: string;
+}
+export function isEditorViewState(value: unknown): value is EditorViewState {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["documentKey","groupId","state"].includes(key))) return false;
+  if (!(isDocumentKey(value.documentKey))) return false;
+  if (!(isStringLength(value.groupId, 1, 64))) return false;
+  if (!(isStringLength(value.state, 2, 16384))) return false;
+  return true;
+}
+
 export interface SearchRequest {
   readonly pattern: string;
   readonly caseSensitive: boolean;
@@ -243,15 +269,19 @@ export interface LayoutState {
   readonly openTabs: readonly DocumentIdentity[];
   readonly activeTabKey?: DocumentKey;
   readonly editorPositions?: readonly EditorPosition[];
+  readonly editorGroups?: readonly EditorGroup[];
+  readonly editorViewStates?: readonly EditorViewState[];
 }
 export function isLayoutState(value: unknown): value is LayoutState {
   if (!isRecord(value)) return false;
-  if (!Object.keys(value).every((key) => ["sidebarWidth","bottomPanelHeight","openTabs","activeTabKey","editorPositions"].includes(key))) return false;
+  if (!Object.keys(value).every((key) => ["sidebarWidth","bottomPanelHeight","openTabs","activeTabKey","editorPositions","editorGroups","editorViewStates"].includes(key))) return false;
   if (value.sidebarWidth !== undefined && !(isIntegerIn(value.sidebarWidth, 100, 4000))) return false;
   if (value.bottomPanelHeight !== undefined && !(isIntegerIn(value.bottomPanelHeight, 0, 4000))) return false;
   if (!(Array.isArray(value.openTabs) && value.openTabs.every(isDocumentIdentity))) return false;
   if (value.activeTabKey !== undefined && !(isDocumentKey(value.activeTabKey))) return false;
   if (value.editorPositions !== undefined && !(Array.isArray(value.editorPositions) && value.editorPositions.every(isEditorPosition))) return false;
+  if (value.editorGroups !== undefined && !(Array.isArray(value.editorGroups) && value.editorGroups.every(isEditorGroup))) return false;
+  if (value.editorViewStates !== undefined && !(Array.isArray(value.editorViewStates) && value.editorViewStates.every(isEditorViewState))) return false;
   return true;
 }
 
@@ -322,6 +352,8 @@ export const WORKBENCH_TYPES = [
   "ConflictResult",
   "RecoveryMetadata",
   "EditorPosition",
+  "EditorGroup",
+  "EditorViewState",
   "SearchRequest",
   "SearchMatch",
   "SearchResult",
@@ -385,6 +417,8 @@ export function checkWorkbenchValue(type: WorkbenchType, value: unknown): boolea
     case "ConflictResult": return isConflictResult(value);
     case "RecoveryMetadata": return isRecoveryMetadata(value);
     case "EditorPosition": return isEditorPosition(value);
+    case "EditorGroup": return isEditorGroup(value);
+    case "EditorViewState": return isEditorViewState(value);
     case "SearchRequest": return isSearchRequest(value);
     case "SearchMatch": return isSearchMatch(value);
     case "SearchResult": return isSearchResult(value);

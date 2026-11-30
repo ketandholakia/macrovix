@@ -166,6 +166,29 @@ public sealed record EditorPosition
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record EditorGroup
+{
+    [JsonPropertyName("tabs")]
+    public required IReadOnlyList<DocumentIdentity> Tabs { get; init; }
+
+    [JsonPropertyName("activeTabKey")]
+    public string? ActiveTabKey { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record EditorViewState
+{
+    [JsonPropertyName("documentKey")]
+    public required string DocumentKey { get; init; }
+
+    [JsonPropertyName("groupId")]
+    public required string GroupId { get; init; }
+
+    [JsonPropertyName("state")]
+    public required string State { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SearchRequest
 {
     [JsonPropertyName("pattern")]
@@ -236,6 +259,12 @@ public sealed record LayoutState
 
     [JsonPropertyName("editorPositions")]
     public IReadOnlyList<EditorPosition>? EditorPositions { get; init; }
+
+    [JsonPropertyName("editorGroups")]
+    public IReadOnlyList<EditorGroup>? EditorGroups { get; init; }
+
+    [JsonPropertyName("editorViewStates")]
+    public IReadOnlyList<EditorViewState>? EditorViewStates { get; init; }
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -300,6 +329,8 @@ public static class WorkbenchTypes
         "ConflictResult",
         "RecoveryMetadata",
         "EditorPosition",
+        "EditorGroup",
+        "EditorViewState",
         "SearchRequest",
         "SearchMatch",
         "SearchResult",
@@ -334,6 +365,8 @@ public static class WorkbenchTypes
             "ConflictResult" => Try<ConflictResult>(value, BoundsConflictResult),
             "RecoveryMetadata" => Try<RecoveryMetadata>(value, BoundsRecoveryMetadata),
             "EditorPosition" => Try<EditorPosition>(value, BoundsEditorPosition),
+            "EditorGroup" => Try<EditorGroup>(value, BoundsEditorGroup),
+            "EditorViewState" => Try<EditorViewState>(value, BoundsEditorViewState),
             "SearchRequest" => Try<SearchRequest>(value, BoundsSearchRequest),
             "SearchMatch" => Try<SearchMatch>(value, BoundsSearchMatch),
             "SearchResult" => Try<SearchResult>(value, BoundsSearchResult),
@@ -489,13 +522,17 @@ public static class WorkbenchTypes
 
     private static bool BoundsEditorPosition(EditorPosition value) => (value.DocumentKey.EnumerateRunes().Count() >= 1 && value.DocumentKey.EnumerateRunes().Count() <= 260) && (value.Line >= 1 && value.Line <= 1000000) && (value.Column >= 1 && value.Column <= 100000) && (value.SelectionLine is null or (>= 1 and <= 1000000)) && (value.SelectionColumn is null or (>= 1 and <= 100000));
 
+    private static bool BoundsEditorGroup(EditorGroup value) => (value.Tabs.All(BoundsDocumentIdentity)) && (value.ActiveTabKey is null || (value.ActiveTabKey.EnumerateRunes().Count() >= 1 && value.ActiveTabKey.EnumerateRunes().Count() <= 260));
+
+    private static bool BoundsEditorViewState(EditorViewState value) => (value.DocumentKey.EnumerateRunes().Count() >= 1 && value.DocumentKey.EnumerateRunes().Count() <= 260) && (value.GroupId.EnumerateRunes().Count() >= 1 && value.GroupId.EnumerateRunes().Count() <= 64) && (value.State.EnumerateRunes().Count() >= 2 && value.State.EnumerateRunes().Count() <= 16384);
+
     private static bool BoundsSearchRequest(SearchRequest value) => (value.Pattern.EnumerateRunes().Count() >= 1 && value.Pattern.EnumerateRunes().Count() <= 256) && (value.MaxResults >= 1 && value.MaxResults <= 10000) && (value.MaxFileBytes >= 1 && value.MaxFileBytes <= 1073741824);
 
     private static bool BoundsSearchMatch(SearchMatch value) => (value.RelativePath.EnumerateRunes().Count() >= 1 && value.RelativePath.EnumerateRunes().Count() <= 260) && (value.Line >= 1 && value.Line <= 10000000) && (value.Column >= 1 && value.Column <= 1000000) && (value.Length >= 1 && value.Length <= 10000) && (value.Preview is null || (value.Preview.EnumerateRunes().Count() <= 200));
 
     private static bool BoundsSearchResult(SearchResult value) => (value.Matches.All(BoundsSearchMatch)) && (value.FilesSearched <= 1000000);
 
-    private static bool BoundsLayoutState(LayoutState value) => (value.SidebarWidth is null or (>= 100 and <= 4000)) && (value.BottomPanelHeight is null or <= 4000) && (value.OpenTabs.All(BoundsDocumentIdentity)) && (value.ActiveTabKey is null || (value.ActiveTabKey.EnumerateRunes().Count() >= 1 && value.ActiveTabKey.EnumerateRunes().Count() <= 260)) && (value.EditorPositions is null || value.EditorPositions.All(BoundsEditorPosition));
+    private static bool BoundsLayoutState(LayoutState value) => (value.SidebarWidth is null or (>= 100 and <= 4000)) && (value.BottomPanelHeight is null or <= 4000) && (value.OpenTabs.All(BoundsDocumentIdentity)) && (value.ActiveTabKey is null || (value.ActiveTabKey.EnumerateRunes().Count() >= 1 && value.ActiveTabKey.EnumerateRunes().Count() <= 260)) && (value.EditorPositions is null || value.EditorPositions.All(BoundsEditorPosition)) && (value.EditorGroups is null || value.EditorGroups.All(BoundsEditorGroup)) && (value.EditorViewStates is null || value.EditorViewStates.All(BoundsEditorViewState));
 
     private static bool BoundsCreateProjectRequest(CreateProjectRequest value) => (value.Name.EnumerateRunes().Count() >= 1 && value.Name.EnumerateRunes().Count() <= 128) && (value.SourceDir is null || (value.SourceDir.EnumerateRunes().Count() >= 1 && value.SourceDir.EnumerateRunes().Count() <= 260));
 

@@ -41,6 +41,15 @@ function Workbench() {
   const [projectName, setProjectName] = useState<string>();
   const [tabs, setTabs] = useState<EditorTab[]>([]);
   const [activeTabKey, setActiveTabKey] = useState<string>();
+  interface EditorGroup {
+    id: string;
+    tabKeys: string[];
+    activeTabKey?: string;
+  }
+  const [groups, setGroups] = useState<EditorGroup[]>([{ id: "g1", tabKeys: [] }]);
+  const [activeGroupId, setActiveGroupId] = useState<string>("g1");
+  const [groupDirection, setGroupDirection] = useState<"row" | "column">("row");
+  const [groupFlex, setGroupFlex] = useState<Record<string, number>>({});
   const [sidebarWidth, setSidebarWidth] = useState(240);
   const [panelHeight, setPanelHeight] = useState(160);
   const [outputEntries, setOutputEntries] = useState<OutputEntry[]>([]);
@@ -50,7 +59,10 @@ function Workbench() {
   const [searchPattern, setSearchPattern] = useState("");
   const [searchResults, setSearchResults] = useState<{ relativePath: string; line: number; text: string }[]>([]);
   const modelRegistry = useMemo(() => new ModelRegistry(), []);
-  const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const editorRefs = useRef<Map<string, monaco.editor.IStandaloneCodeEditor>>(new Map());
+  const monacoContainerRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const viewStatesRef = useRef<Map<string, string>>(new Map());
+  const cleanupRef = useRef<Map<string, () => void>>(new Map());
   const monacoRef = useRef<HTMLDivElement | null>(null);
   const restoreAttempted = useRef(false);
   /** Persisted cursor/selection per document key (restored on model attach). */
@@ -156,6 +168,31 @@ function Workbench() {
               ...(position.selectionLine ? { selectionLine: position.selectionLine, selectionColumn: position.selectionColumn } : {}),
             });
           }
+          for (const viewState of session.editorViewStates ?? []) {
+            viewStatesRef.current.set(
+              `${viewState.groupId}:${viewState.documentKey.toLowerCase()}`,
+              viewState.state,
+            );
+          }
+          // Restore the persisted group arrangement (shared models, per-group
+          // active document); fall back to one group when none was persisted.
+          const restoredGroups = (session.editorGroups ?? []).filter(
+            (group) => group.tabs.length > 0,
+          );
+          if (restoredGroups.length > 0) {
+            const groupIds = restoredGroups.map((_, index) => `rg${index}`);
+            const mappedGroups: EditorGroup[] = restoredGroups.map((group, index) => ({
+              id: groupIds[index] ?? `rg${index}`,
+              tabKeys: group.tabs.map((tab) => tab.documentKey.toLowerCase()),
+              ...(group.activeTabKey ? { activeTabKey: group.activeTabKey.toLowerCase() } : {}),
+            }));
+            setGroups(mappedGroups);
+            const activeIndex = restoredGroups.findIndex(
+              (group) => group.activeTabKey?.toLowerCase() === session.activeTabKey?.toLowerCase(),
+            );
+            const activeId = groupIds[activeIndex >= 0 ? activeIndex : 0];
+            if (activeId) setActiveGroupId(activeId);
+          }
           const restored: EditorTab[] = [];
           for (const tab of session.openTabs) {
             try {
@@ -207,6 +244,22 @@ function Workbench() {
         openTabs: tabs.map((tab) => ({ documentKey: tab.documentKey, relativePath: tab.relativePath })),
         ...(activeTabKey ? { activeTabKey } : {}),
         editorPositions: positions,
+        editorGroups: groups.map((group) => ({
+          tabs: group.tabKeys
+            .map((key) => tabs.find((tab) => tab.documentKey === key))
+            .filter((tab): tab is EditorTab => tab !== undefined)
+            .map((tab) => ({ documentKey: tab.documentKey, relativePath: tab.relativePath })),
+          ...(group.activeTabKey ? { activeTabKey: group.activeTabKey } : {}),
+        })),
+        editorViewStates: [...viewStatesRef.current.entries()]
+          .map(([stateKey, state]) => {
+            const separator = stateKey.indexOf(":");
+            return {
+              documentKey: stateKey.slice(separator + 1),
+              groupId: stateKey.slice(0, separator),
+              state,
+            };
+          }),
       };
       adapter.saveEditorSession(layout).catch(() => {
         addOutputEntry("warn", "The editor session could not be persisted.");
@@ -356,6 +409,71 @@ function Workbench() {
     window.setTimeout(() => newFileInputRef.current?.focus(), 50);
   }
 
+  /** Split the active group: a new group opens beside (right) or below. */
+  function splitEditor(direction: "row" | "column") {
+    const newId = `g${groups.length + 1}-${Date.now().toString(36)}`;
+    setGroupDirection(direction);
+    setGroups((prev) => [
+      ...prev,
+      { id: newId, tabKeys: activeTabKey ? [activeTabKey] : [] },
+    ]);
+    if (activeTabKey) setActiveTabKey(activeTabKey);
+    setActiveGroupId(newId);
+    addOutputEntry("info", `Split editor ${direction === "row" ? "right" : "down"}: group ${newId}.`);
+  }
+
+  function closeEditorGroup(groupId: string) {
+    if (groups.length <= 1) {
+      addOutputEntry("warn", "The last editor group cannot be closed.");
+      return;
+    }
+    const editor = editorRefs.current.get(groupId);
+    editor?.dispose();
+    editorRefs.current.delete(groupId);
+    cleanupRef.current.get(groupId)?.();
+    cleanupRef.current.delete(groupId);
+    setGroups((prev) => prev.filter((group) => group.id !== groupId));
+    if (activeGroupId === groupId) {
+      const remaining = groups.find((group) => group.id !== groupId);
+      if (remaining) {
+        setActiveGroupId(remaining.id);
+        setActiveTabKey(remaining.activeTabKey);
+      }
+    }
+    addOutputEntry("info", `Closed editor group ${groupId}.`);
+  }
+
+  /** Move the active document to the next editor group (shared model). */
+  function moveTabToOtherGroup(documentKey?: string) {
+    const key = documentKey ?? activeTabKey;
+    if (!key) return;
+    const sourceIndex = groups.findIndex((group) => group.tabKeys.includes(key));
+    if (sourceIndex < 0) return;
+    const source = groups[sourceIndex];
+    if (!source) return;
+    const target = groups[(sourceIndex + 1) % groups.length];
+    if (!target || target.id === source.id) return;
+    setGroups((prev) =>
+      prev.map((group): EditorGroup => {
+        if (group.id === source.id) {
+          const tabKeys = group.tabKeys.filter((entry) => entry !== key);
+          if (group.activeTabKey === key) {
+            return tabKeys.at(-1)
+              ? { id: group.id, tabKeys, activeTabKey: tabKeys.at(-1) as string }
+              : { id: group.id, tabKeys };
+          }
+          return { id: group.id, tabKeys, activeTabKey: group.activeTabKey as string };
+        }
+        if (group.id === target.id) {
+          return { id: group.id, tabKeys: [...group.tabKeys, key], activeTabKey: key };
+        }
+        return group;
+      }),
+    );
+    setActiveGroupId(target.id);
+    setActiveTabKey(key);
+  }
+
   /** Mount the Monaco diff editor whenever a conflict dialog opens. */
   useEffect(() => {
     if (!conflict) return;
@@ -394,7 +512,7 @@ function Workbench() {
     );
     setConflict(undefined);
     addOutputEntry("info", `Reloaded ${entry.relativePath} from disk.`);
-    editorRef.current?.focus();
+    editorRefs.current.get(activeGroupId)?.focus();
   }
 
   /** Load recovery buffers and classify each against the current disk revision. */
@@ -480,6 +598,11 @@ function Workbench() {
             return void renameFile(argument ?? "");
           case "showView":
             return setView((argument ?? "welcome") as ActivityView);
+          case "splitEditor":
+            return splitEditor(argument === "column" ? "column" : "row");          case "closeGroup":
+            return closeEditorGroup(activeGroupId);
+          case "moveTabToOtherGroup":
+            return moveTabToOtherGroup(argument);
           default:
             throw new Error(`Unknown action: ${action}`);
         }
@@ -489,7 +612,7 @@ function Workbench() {
     [projectName, activeTabKey, tabs],
   );
 
-  async function openFile(relativePath: string, forceEncoding?: EncodingKind) {
+  async function openFile(relativePath: string, forceEncoding?: EncodingKind, targetGroupId?: string) {
     try {
       const read = await adapter.readDocument(relativePath);
       const encoding: EncodingKind = forceEncoding ?? read.encoding;
@@ -508,7 +631,8 @@ function Workbench() {
               lineEnding: read.lineEnding,
             }],
       );
-      setActiveTabKey(key);
+      const groupId = targetGroupId ?? activeGroupId;
+      activateTab(groupId, key);
       if (decoded.replacementCount > 0) {
         addOutputEntry(
           "warn",
@@ -520,11 +644,41 @@ function Workbench() {
     }
   }
 
+  function activateTab(groupId: string, key?: string) {
+    setActiveGroupId(groupId);
+    setActiveTabKey(key);
+    setGroups((prev) =>
+      prev.map((group): EditorGroup => {
+        if (group.id !== groupId) return group;
+        if (!key) return { id: group.id, tabKeys: group.tabKeys };
+        return group.tabKeys.includes(key)
+          ? { id: group.id, tabKeys: group.tabKeys, activeTabKey: key }
+          : { id: group.id, tabKeys: [...group.tabKeys, key], activeTabKey: key };
+      }),
+    );
+  }
+
   function closeTab(documentKey: string) {
     if (modelRegistry.isDirty(documentKey)) {
       addOutputEntry("warn", `Closed "${documentKey}" with unsaved changes discarded (mock adapter).`);
     }
-    modelRegistry.dispose(documentKey);
+    // Do not dispose the model while another group still shows it.
+    const stillVisible = groups.some(
+      (group) => group.id !== activeGroupId && group.tabKeys.includes(documentKey),
+    );
+    if (!stillVisible) modelRegistry.dispose(documentKey);
+    setGroups((prev) =>
+      prev.map((group) => {
+        if (!group.tabKeys.includes(documentKey)) return group;
+        const tabKeys = group.tabKeys.filter((key) => key !== documentKey);
+        const nextActive = group.activeTabKey === documentKey ? tabKeys.at(-1) : group.activeTabKey;
+        return {
+          id: group.id,
+          tabKeys,
+          ...(nextActive ? { activeTabKey: nextActive } : {}),
+        };
+      }),
+    );
     setTabs((prev) => {
       const remaining = prev.filter((tab) => tab.documentKey !== documentKey);
       if (activeTabKey === documentKey) {
@@ -534,67 +688,110 @@ function Workbench() {
     });
   }
 
-  // Monaco editor mount + model attachment. The model registry owns lifetime;
-  // this effect only mounts the editor widget and subscribes dirty tracking.
+  // Per-group Monaco editors. The model registry owns model lifetime; each
+  // group owns one editor widget, and view state (cursor/selection/scroll) is
+  // saved/restored per (group, document) so shared models keep independent
+  // view state across groups.
   useEffect(() => {
-    const container = monacoRef.current;
-    if (!container) return;
-    const activeTab = tabs.find((tab) => tab.documentKey === activeTabKey);
-    if (!activeTab) {
-      editorRef.current?.dispose();
-      editorRef.current = null;
-      return;
-    }
-    const docModel = modelRegistry.getOrCreate(activeTabKey!, activeTab.relativePath, activeTab.content);
-    if (!editorRef.current) {
-      editorRef.current = monaco.editor.create(container, {
-        model: docModel.model,
-        minimap: { enabled: false },
-        fontSize: 14,
-        automaticLayout: true,
-      });
-    } else {
-      editorRef.current.setModel(docModel.model);
-    }
-    const subscription = docModel.model.onDidChangeContent(() => {
-      const dirty = modelRegistry.isDirty(activeTabKey!);
-      setTabs((prev) =>
-        prev.map((tab) => (tab.documentKey === activeTabKey ? { ...tab, dirty } : tab)),
-      );
-    });
-    // Track the live cursor/selection so the session snapshot can persist it.
-    const cursorSubscription = editorRef.current!.onDidChangeCursorPosition(() => {
-      const position = editorRef.current!.getPosition();
-      const selection = editorRef.current!.getSelection();
-      if (!position) return;
-      livePositionsRef.current.set(activeTabKey!, {
-        line: position.lineNumber,
-        column: position.column,
-        ...(selection && !selection.isEmpty()
-          ? { selectionLine: selection.endLineNumber, selectionColumn: selection.endColumn }
-          : {}),
-      });
-    });
-    // Apply a persisted cursor/selection once per restore.
-    const persisted = positionsRef.current.get(activeTabKey!);
-    if (persisted) {
-      positionsRef.current.delete(activeTabKey!);
-      editorRef.current!.setPosition({ lineNumber: persisted.line, column: persisted.column });
-      if (persisted.selectionLine && persisted.selectionColumn) {
-        editorRef.current!.setSelection({
-          startLineNumber: persisted.selectionLine,
-          startColumn: persisted.selectionColumn,
-          endLineNumber: persisted.line,
-          endColumn: persisted.column,
-        });
+    for (const group of groups) {
+      const container = monacoContainerRefs.current.get(group.id);
+      if (!container) continue;
+      const activeKey = group.activeTabKey;
+      const activeTab = tabs.find((tab) => tab.documentKey === activeKey);
+      const existingEditor = editorRefs.current.get(group.id);
+      if (!activeTab || !activeKey) {
+        if (existingEditor) {
+          existingEditor.dispose();
+          editorRefs.current.delete(group.id);
+        }
+        continue;
       }
-      editorRef.current!.revealLineInCenter(persisted.line);
+      // Preserve the outgoing editor's view state before switching models.
+      if (existingEditor && existingEditor.getModel()?.uri.toString() !== modelRegistry.getOrCreate(activeKey, activeTab.relativePath, activeTab.content, activeTab.lineEnding).model.uri.toString()) {
+        const outgoingKey = existingEditor.getModel()?.uri.path.replace(/^\//, "").toLowerCase();
+        if (outgoingKey) {
+          viewStatesRef.current.set(
+            `${group.id}:${outgoingKey}`,
+            JSON.stringify(existingEditor.saveViewState()),
+          );
+        }
+      }
+      const docModel = modelRegistry.getOrCreate(activeKey, activeTab.relativePath, activeTab.content, activeTab.lineEnding);
+      let editor = editorRefs.current.get(group.id);
+      if (!editor) {
+        editor = monaco.editor.create(container, {
+          model: docModel.model,
+          minimap: { enabled: false },
+          fontSize: 14,
+          automaticLayout: true,
+        });
+        editorRefs.current.set(group.id, editor);
+      } else if (editor.getModel() !== docModel.model) {
+        editor.setModel(docModel.model);
+      }
+      // Restore the persisted view state (cursor/selection/scroll) for this
+      // group/document pair.
+      const stateKey = `${group.id}:${activeKey}`;
+      const persistedState = viewStatesRef.current.get(stateKey);
+      if (persistedState) {
+        try {
+          editor.restoreViewState(JSON.parse(persistedState));
+        } catch {
+          // Obsolete or malformed view state is ignored safely.
+        }
+      }
+      const subscription = docModel.model.onDidChangeContent(() => {
+        const dirty = modelRegistry.isDirty(activeKey);
+        setTabs((prev) =>
+          prev.map((tab) => (tab.documentKey === activeKey ? { ...tab, dirty } : tab)),
+        );
+      });
+      const cursorSubscription = editor.onDidChangeCursorPosition(() => {
+        const position = editor!.getPosition();
+        const selection = editor!.getSelection();
+        if (!position) return;
+        livePositionsRef.current.set(activeKey, {
+          line: position.lineNumber,
+          column: position.column,
+          ...(selection && !selection.isEmpty()
+            ? { selectionLine: selection.endLineNumber, selectionColumn: selection.endColumn }
+            : {}),
+        });
+      });
+      // Apply a persisted cursor/selection once per restore.
+      const persisted = positionsRef.current.get(activeKey);
+      if (persisted) {
+        positionsRef.current.delete(activeKey);
+        editor.setPosition({ lineNumber: persisted.line, column: persisted.column });
+        if (persisted.selectionLine && persisted.selectionColumn) {
+          editor.setSelection({
+            startLineNumber: persisted.selectionLine,
+            startColumn: persisted.selectionColumn,
+            endLineNumber: persisted.line,
+            endColumn: persisted.column,
+          });
+        }
+        editor.revealLineInCenter(persisted.line);
+      }
+      // Cleanup only detaches subscriptions; the editor widget persists with
+      // its group and is disposed when the group closes or unmounts.
+      const editorInstance = editor;
+      cleanupRef.current.set(group.id, () => {
+        subscription.dispose();
+        cursorSubscription.dispose();
+        void editorInstance;
+      });
     }
+  }, [groups, tabs, modelRegistry, activeGroupId]);
+
+  // Dispose every editor widget and its subscriptions on unmount.
+  useEffect(() => {
     return () => {
-      subscription.dispose();
-      cursorSubscription.dispose();
+      for (const cleanup of cleanupRef.current.values()) cleanup();
+      for (const editor of editorRefs.current.values()) editor.dispose();
+      editorRefs.current.clear();
     };
-  }, [activeTabKey, tabs, modelRegistry]);
+  }, []);
 
   function updateModelContent(documentKey: string) {
     const docModel = modelRegistry.get(documentKey);
@@ -1020,38 +1217,71 @@ function Workbench() {
       </aside>
       <main className="editor-area">
         {error && <p role="alert">{error}</p>}
-        <div className="tab-strip" role="tablist" aria-label="Open documents">
-          {tabs.map((tab) => (
-            <div key={tab.documentKey} role="tab" aria-selected={tab.documentKey === activeTabKey}
-              tabIndex={0}
-              className={`tab ${tab.documentKey === activeTabKey ? "active" : ""}`}
-              onClick={() => setActiveTabKey(tab.documentKey)}
-              onContextMenu={(event) => {
-                event.preventDefault();
-                setContextMenu({
-                  kind: "tab",
-                  relativePath: tab.relativePath,
-                  documentKey: tab.documentKey,
-                  x: event.clientX,
-                  y: event.clientY,
-                });
-              }}
-              onKeyDown={(event) => { if (event.key === "Enter") setActiveTabKey(tab.documentKey); }}>
-              {tab.dirty ? "● " : ""}{tab.relativePath}
-              <button className="tab-close" aria-label={`Close ${tab.relativePath}`}
-                onClick={(event) => { event.stopPropagation(); closeTab(tab.documentKey); }}>×</button>
+        <div
+          className={`groups-container ${groups.length > 1 ? (groupDirection === "column" ? "groups-column" : "groups-row") : ""}`}
+        >
+          {groups.map((group, index) => (
+            <div
+              key={group.id}
+              className={`editor-group ${group.id === activeGroupId ? "active-group" : ""}`}
+              data-debug-group={group.id}
+              data-debug-tabkeys={group.tabKeys.join("|")}
+              style={{ flexBasis: groups.length > 1 ? `${groupFlex[group.id] ?? 100 / groups.length}%` : "100%" }}
+              onPointerDown={() => setActiveGroupId(group.id)}
+            >
+              <div className="tab-strip" role="tablist" aria-label={`Open documents (group ${index + 1})`}>
+                {group.tabKeys.map((key) => {
+                  const tab = tabs.find((entry) => entry.documentKey === key);
+                  if (!tab) return null;
+                  return (
+                    <div key={key} role="tab" aria-selected={group.activeTabKey === key}
+                      tabIndex={0}
+                      className={`tab ${group.activeTabKey === key ? "active" : ""}`}
+                      onClick={() => activateTab(group.id, key)}
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        setContextMenu({
+                          kind: "tab",
+                          relativePath: tab.relativePath,
+                          documentKey: key,
+                          x: event.clientX,
+                          y: event.clientY,
+                        });
+                      }}
+                      onKeyDown={(event) => { if (event.key === "Enter") activateTab(group.id, key); }}>
+                      {tab.dirty ? "● " : ""}{tab.relativePath}
+                      <button className="tab-close" aria-label={`Close ${tab.relativePath}`}
+                        onClick={(event) => { event.stopPropagation(); closeTab(key); }}>×</button>
+                    </div>
+                  );
+                })}
+              </div>
+              {group.activeTabKey && tabs.some((entry) => entry.documentKey === group.activeTabKey) ? (
+                <div
+                  ref={(element) => {
+                    if (element) monacoContainerRefs.current.set(group.id, element);
+                    else monacoContainerRefs.current.delete(group.id);
+                  }}
+                  className="monaco-container"
+                  role="tabpanel"
+                  aria-label={`Editor for ${group.activeTabKey} (group ${index + 1})`}
+                />
+              ) : (
+                <div className="editor-group-empty" aria-label={`Empty editor group ${index + 1}`}>
+                  <p>Empty group — open a file or split to place an editor here.</p>
+                </div>
+              )}
             </div>
           ))}
         </div>
-        {activeTabKey && tabs.length > 0 ? (
-          <div ref={monacoRef} className="monaco-container"
-            role="tabpanel" aria-label={`Editor for ${activeTabKey}`} />
-        ) : (
-          <div className="editor-placeholder">
-            <h1>Welcome to MacroVix Studio</h1>
-            <p>Create a project to start editing, or use the mock bridge to preview a simulated session.</p>
-          </div>
-        )}
+        {groups.length === 0 || tabs.length === 0 ? (
+          groups.every((group) => group.tabKeys.length === 0) && (
+            <div className="editor-placeholder">
+              <h1>Welcome to MacroVix Studio</h1>
+              <p>Create a project to start editing, or use the mock bridge to preview a simulated session.</p>
+            </div>
+          )
+        ) : null}
       </main>
       <div className="panel-resizer" role="separator" aria-orientation="horizontal"
         aria-label="Resize output panel" onPointerDown={startPanelResize} />
@@ -1152,14 +1382,14 @@ function Workbench() {
               >
                 Save as separate file
               </button>
-              <button onClick={() => { setConflict(undefined); editorRef.current?.focus(); }}>Keep editing</button>
+              <button onClick={() => { setConflict(undefined); editorRefs.current.get(activeGroupId)?.focus(); }}>Keep editing</button>
             </div>
           </div>
         </div>
       )}
       {palette.open && (
         <div className="palette-overlay" role="presentation"
-          onClick={() => { setPalette({ open: false, query: "", index: 0 }); editorRef.current?.focus(); }}>
+          onClick={() => { setPalette({ open: false, query: "", index: 0 }); editorRefs.current.get(activeGroupId)?.focus(); }}>
           <div className="palette" role="dialog" aria-label="Command palette"
             onClick={(event) => event.stopPropagation()}>
             <input
@@ -1172,7 +1402,7 @@ function Workbench() {
                 const results = searchCommands(palette.query);
                 if (event.key === "Escape") {
                   setPalette({ open: false, query: "", index: 0 });
-                  editorRef.current?.focus();
+                  editorRefs.current.get(activeGroupId)?.focus();
                   return;
                 }
                 if (event.key === "ArrowDown") {
