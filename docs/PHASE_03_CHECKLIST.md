@@ -1,0 +1,27 @@
+# Phase 3 — Language tools checklist
+
+**Status: PLANNING.** Acceptance criteria and evidence in
+[PHASE_03_PLAN.md](PHASE_03_PLAN.md); record actual results in
+[PHASE_03_EVIDENCE.md](PHASE_03_EVIDENCE.md).
+
+- [ ] T3-01 Language protocol contracts + codegen (diagnostics, symbols, positions, versioned results).
+- [ ] T3-02 VBA lexer: tokens, identifier rules, comments, line continuations, conditional compilation; golden fixtures.
+- [ ] T3-03 VBA parser: modules, classes, forms, procedures, properties, types, enums, With blocks, error recovery; AST fixtures.
+- [ ] T3-04 Language service façade: versioned analysis, debounce, cancellation, buffer-version gating, marker integration.
+- [ ] T3-05 Completion, hover, signature help.
+- [ ] T3-06 Workspace indexer: procedure/module discovery, definitions, references; bounded sweeps.
+- [ ] T3-07 Diagnostics pipeline: stale-result rejection, bounded counts, real-window tests.
+- [ ] T3-08 CorelDRAW API metadata: version-selected, provenance-tagged, generated files.
+- [ ] T3-09 API browser + object inspector (static metadata; no live COM claims).
+- [ ] T3-10 Rename analysis (report-only).
+- [ ] T3-11 Git status/diff/change indicators (read-only, contained).
+- [ ] T3-12 Git staging/commit (authorized, no push/reset) + incremental permission diff.
+- [ ] T3-13 Real-window acceptance extension + Phase 0–2 regression preservation.
+- [ ] T3-14 Closure evidence, docs, ADR updates, clean-checkout verification.
+
+## Planning deliverables
+
+- [x] Read the Phase 3 prompt and authoritative specifications against the implemented Phase 2 source.
+- [x] Dependency-ordered plan with IDs, architecture, security and performance criteria.
+- [x] Proposed dependency strategy (no new parser dependency; Git strategy options with approval required).
+- [ ] Operator approval of the plan, the incremental permission diff, any dependency and the derived metadata content.

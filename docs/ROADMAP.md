@@ -18,19 +18,18 @@ Exit gate: Mock and qualified native handshake. **Satisfied**: the qualified rea
 Dependency: Phase 0 exit gate is satisfied. Initial native development uses the qualified Extended-tier lab build.
 
 ## Phase 2 — Core IDE
-Status: **PLANNING.** See the [implementation plan](PHASE_02_PLAN.md).
-Scope: Workbench, project files, Monaco, API browser, native macro and C# run.
+Status: **COMPLETE** (closed 2026-11-30; see [ADR-036](adr/ADR-036.md) and the [exit review](PHASE_02_EXIT_REVIEW.md)).
+Scope delivered: Workbench, project files, Monaco, encoding-aware source editing, conflict and recovery workflows, controlled replacement, command registry/palette, native status representation. API browser and native macro/C# run remain qualification-gated (later-phase scope per the Phase 2 plan).
 
-Exit gate: End-to-end authorized run.
-
-Dependency: Phase 1 exit gate is satisfied; implementation awaits plan review.
+Exit gate: End-to-end authorized run — **satisfied**: 38/38 real-window acceptance checks, full pipeline exit 0, clean-checkout verification PASS.
 
 ## Phase 3 — Language tools
+Status: **PLANNING.** See the [implementation plan](PHASE_03_PLAN.md).
 Scope: VBA parser/LSP, metadata, inspector, Git and tests.
 
 Exit gate: Version-aware diagnostics and completion.
 
-Dependency: Phase 2 exit gate.
+Dependency: Phase 2 exit gate — **satisfied**; planning authorized, implementation not yet authorized.
 
 ## Phase 4 — Visual tools
 Scope: Form IR/runtime, graph editor/interpreter.

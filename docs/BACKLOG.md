@@ -10,8 +10,8 @@ Status: Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)); Phase 2 IN PROGRESS. Nativ
 | MVX-0004 | 1 | mock bridge | Implemented with deterministic scenarios including `mock.fault.badResult` and `mock.fault.dispatchThrow`; Playwright coverage of the mock-connected UI passes. |
 | MVX-0005 | 1 | authenticated IPC | Implemented; ten cross-process tests pass including handshake-replay and second-client-busy negatives. |
 | MVX-0006 | 1 | settings and trust | Trust enforced at the Rust boundary before dispatch; scoped grants persist; diagnostics persisted and rotated. |
-| MVX-0007 | 2 | Workbench | In progress: shell, explorer, tabs, search, session/layout persistence, real-window acceptance (21 checks) pass. Remaining: editor groups/splits, command palette, menus/context menus, focus management audit. |
-| MVX-0008 | 2 | project files | In progress: registration/history/persistence/recovery quotas, typed two-gated commands activated, handle-based filesystem security with transaction recovery. Remaining: encoding-aware save UI, external-conflict resolution UI, FRM/FRX import/export workflows. |
+| MVX-0007 | 2 | Workbench | **Complete** (Phase 2 closure): shell, explorer, tabs, search, session/layout persistence, editor groups with splits, command palette, menus/context menus, 38/38 real-window checks. MVX-0012 tracks the stylesheet-element CSP limitation. |
+| MVX-0008 | 2 | project files | **Complete** (Phase 2 closure): persistence, encoding-aware editing with refusal semantics, recovery autosave/restore/compare/discard, conflict diff workflows, controlled replacement, FRM/FRX integrity guards. |
 | MVX-0009 | 2 | Monaco | In progress: local worker bundle, model registry, VBA language, real-window evidence captured. Remaining: CSP `style-src` hash allowance decision (Monaco injects four inline-style blocks; see [permission diff](PHASE_02_PERMISSION_DIFF.md)), editor groups. |
 | MVX-0010 | 2 | API browser | Planned (later-phase scope per plan) |
 | MVX-0011 | 2 | native macro and C# run | Planned (execution requires qualification beyond Phase 2) |
@@ -40,6 +40,16 @@ Status: Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)); Phase 2 IN PROGRESS. Nativ
 | MVX-0034 | 8 | compatibility and signing | Planned |
 
 Tasks depend on previous phase gate. Each task requires relevant tests, documented actual outcomes and acceptance criteria from the phase prompt.
+
+
+## Accepted non-blocking deferrals (Phase 2 closure, 2026-11-30)
+
+| ID | Task | Acceptance criteria | Target milestone |
+|---|---|---|---|
+| MVX-0055 | Editor group drag-resize handles | Drag handles adjust group widths/heights; persisted in the layout snapshot; keyboard-resizable alternative documented. | Phase 4 or backlog sprint |
+| MVX-0056 | Monaco stylesheet-element CSP limitation | The three Monaco `<style>` element injections remain blocked by `default-src 'self'` (non-blocking visual limitation, measured in [ADR-037](adr/ADR-037.md)); accepted unless a mandatory functional blocker requires a broader exception. | Revisit on Monaco upgrade |
+| MVX-0057 | CI runner registration and execution | Self-hosted runner registered; `verify.ps1` runs in CI on push with published artifacts. | Infrastructure workstream |
+| MVX-0058 | Live qualified native status | The qualified read-only native connection state renders when an operator-issued native grant exists; recorded evidence never presented as live. | With native qualification phases |
 
 ## Deferred native qualification
 
