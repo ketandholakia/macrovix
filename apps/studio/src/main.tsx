@@ -58,6 +58,8 @@ function Workbench() {
   const [newFileName, setNewFileName] = useState("");
   const [searchPattern, setSearchPattern] = useState("");
   const [searchResults, setSearchResults] = useState<{ relativePath: string; line: number; text: string }[]>([]);
+  const [replacePattern, setReplacePattern] = useState("");
+  const [replacementProgress, setReplacementProgress] = useState<string>();
   const modelRegistry = useMemo(() => new ModelRegistry(), []);
   const editorRefs = useRef<Map<string, monaco.editor.IStandaloneCodeEditor>>(new Map());
   const monacoContainerRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -354,6 +356,71 @@ function Workbench() {
       addOutputEntry("info", `Searched ${visited} file(s); ${results.length} match(es).`);
     } catch {
       setError("The workspace search could not be completed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Controlled replacement: per-file read → transform → authorized save with
+   * the freshly read revision. Binary resources (.frx) are excluded. Each file
+   * is an independent atomic, revision-checked operation; partial outcomes are
+   * reported individually (no workspace-wide transaction is claimed). */
+  async function runReplacement() {
+    const pattern = searchPattern;
+    if (!pattern) return;
+    const confirmed = window.confirm(
+      `Replace "${pattern}" with "${replacePattern}" in the matched files? Each file is saved independently with revision validation; failures are reported per file.`,
+    );
+    if (!confirmed) {
+      setReplacementProgress("Replacement cancelled.");
+      addOutputEntry("info", "Replacement cancelled.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    const results: string[] = [];
+    let replaced = 0;
+    let refused = 0;
+    try {
+      for (const relativePath of [...new Set(searchResults.map((result) => result.relativePath))]) {
+        if (/\.frx$/i.test(relativePath)) {
+          results.push(`${relativePath}: skipped (binary resource)`);
+          continue;
+        }
+        try {
+          const read = await adapter.readDocument(relativePath);
+          const decoded = decodeBytes(read.bytes, read.encoding);
+          if (!decoded.text.toLowerCase().includes(pattern.toLowerCase())) {
+            results.push(`${relativePath}: skipped (changed since preview)`);
+            refused += 1;
+            continue;
+          }
+          const updated = decoded.text.replaceAll(pattern, replacePattern);
+          const encoded = encodeText(updated, read.encoding);
+          if (encoded.unrepresentable.length > 0) {
+            results.push(`${relativePath}: FAILED (unrepresentable characters for ${read.encoding})`);
+            refused += 1;
+            continue;
+          }
+          await adapter.saveDocument(relativePath, encoded.bytes);
+          results.push(`${relativePath}: replaced`);
+          replaced += 1;
+        } catch (error) {
+          const message = String(error);
+          if (message.includes("changed on disk")) {
+            results.push(`${relativePath}: FAILED (stale revision — the file changed externally)`);
+          } else if (message.includes("authorization")) {
+            results.push(`${relativePath}: FAILED (workbench write authorization not active)`);
+          } else {
+            results.push(`${relativePath}: FAILED (${message.slice(0, 60)})`);
+          }
+          refused += 1;
+        }
+      }
+      setReplacementProgress(`${replaced} file(s) replaced, ${refused} skipped/failed.`);
+      addOutputEntry("info", `Replacement: ${replaced} replaced, ${refused} skipped/failed.`);
+      await loadChildren("");
+      await loadChildren("src");
     } finally {
       setBusy(false);
     }
@@ -1096,6 +1163,23 @@ function Workbench() {
                 <li>No matches.</li>
               )}
             </ul>
+            <div className="explorer-actions">
+              <input
+                aria-label="Replacement text"
+                placeholder="Replace with…"
+                value={replacePattern}
+                onChange={(event) => setReplacePattern(event.currentTarget.value)}
+              />
+              <button
+                onClick={() => void runReplacement()}
+                disabled={busy || !searchPattern || searchResults.length === 0}
+              >
+                Replace All…
+              </button>
+            </div>
+            {replacementProgress && (
+              <p aria-label="Replacement result">{replacementProgress}</p>
+            )}
           </div>
         )}
         {view === "settings" && (
