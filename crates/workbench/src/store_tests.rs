@@ -162,6 +162,14 @@ fn session_and_layout_snapshots_round_trip_validated() {
                 selection_line: None,
                 selection_column: None,
             }]),
+            editor_groups: Some(vec![macrovix_protocol::EditorGroup {
+                tabs: vec![macrovix_protocol::DocumentIdentity {
+                    document_key: "src/main.bas".into(),
+                    relative_path: "src/main.bas".into(),
+                }],
+                active_tab_key: Some("src/main.bas".into()),
+            }]),
+            editor_view_states: Some(vec![]),
         };
         workbench
             .save_editor_session("prj-s1", &state)
@@ -183,6 +191,8 @@ fn session_and_layout_snapshots_round_trip_validated() {
             open_tabs: vec![],
             active_tab_key: None,
             editor_positions: Some(vec![]),
+            editor_groups: Some(vec![]),
+            editor_view_states: Some(vec![]),
         };
         workbench
             .save_editor_session("prj-s1", &updated)
