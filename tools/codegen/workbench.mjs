@@ -358,7 +358,9 @@ fn shaped(
     }
     // An empty charset means "no constraint" (only used by unshaped strings).
     if !tail_charset.is_empty()
-        && !value[prefix.len()..].chars().all(|character| tail_charset.contains(character))
+        && !value[prefix.len()..]
+            .chars()
+            .all(|character| tail_charset.contains(character))
     {
         return Err("contract violation");
     }
