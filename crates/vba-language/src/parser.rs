@@ -422,7 +422,7 @@ impl<'a> Parser<'a> {
         let is_function = folded == "function";
         let parameters = self.parse_parameter_list();
         let has_return_type = self.has_as_clause();
-        self.skip_procedure_body();
+        self.skip_procedure_body(&name_token.text);
         let container = String::from("(module)");
         self.symbols.push(self.span_symbol(
             name_token.text.clone(),
@@ -480,7 +480,7 @@ impl<'a> Parser<'a> {
         self.advance();
         let parameters = self.parse_parameter_list();
         let _ = self.has_as_clause();
-        self.skip_procedure_body();
+        self.skip_procedure_body(&name_token.text);
         let symbol_kind = match property_kind {
             PropertyKind::Get => SymbolKind::PropertyGet,
             PropertyKind::Let => SymbolKind::PropertyLet,
@@ -584,8 +584,11 @@ impl<'a> Parser<'a> {
     }
 
     /// Skip tokens until the matching "End <keyword>" at the same nesting
-    /// level; nested Sub/Function/If/For/Do/With/Select are tracked.
-    fn skip_procedure_body(&mut self) {
+    /// level; nested Sub/Function/If/For/Do/With/Select are tracked. Local
+    /// `Dim`/`Const` declarations encountered while skipping are recorded as
+    /// symbols (container = the enclosing procedure) so completion and hover
+    /// can resolve them.
+    fn skip_procedure_body(&mut self, container: &str) {
         self.depth += 1;
         if self.depth >= MAX_DEPTH {
             self.truncated = true;
@@ -617,6 +620,31 @@ impl<'a> Parser<'a> {
                     "sub" | "function" | "if" | "for" | "do" | "while" | "with" | "select"
                 ) {
                     block_depth += 1;
+                } else if folded == "dim" || folded == "const" {
+                    // Local declaration: `Dim name As type` / `Const name = ...`.
+                    // The name is the following identifier (or a keyword used
+                    // as a name — VBA allows some; only identifiers are
+                    // claimed here to avoid false symbols).
+                    if let Some(next) = self
+                        .tokens
+                        .get(self.position + 1)
+                        .filter(|next| next.kind == TokenKind::Identifier)
+                    {
+                        let name_token = next.clone();
+                        self.symbols.push(Symbol {
+                            name: name_token.text.clone(),
+                            kind: if folded == "const" {
+                                SymbolKind::Constant
+                            } else {
+                                SymbolKind::Variable
+                            },
+                            container: Some(container.to_string()),
+                            start_line: name_token.start_line,
+                            start_column: name_token.start_column,
+                            end_line: name_token.end_line,
+                            end_column: name_token.end_column,
+                        });
+                    }
                 }
             }
             self.advance();

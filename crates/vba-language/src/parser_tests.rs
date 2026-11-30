@@ -202,6 +202,15 @@ fn unsupported_constructs_are_not_semantic_errors() {
 }
 
 #[test]
+fn locals_inside_procedure_bodies_are_collected_with_container() {
+    let tokens = lex("Sub Main()\r\nDim count As Long\r\nEnd Sub\r\n");
+    let module = parse(&tokens);
+    assert!(module.symbols.iter().any(|symbol| symbol.name == "count"
+        && symbol.kind == SymbolKind::Variable
+        && symbol.container.as_deref() == Some("Main")));
+}
+
+#[test]
 fn ast_is_serializable() {
     let tokens = lex("Sub Main()\r\nEnd Sub\r\n");
     let module = parse(&tokens);

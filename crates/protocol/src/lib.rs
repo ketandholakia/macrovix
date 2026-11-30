@@ -1,10 +1,18 @@
 mod bridge_generated;
+mod language_generated;
 mod version_generated;
 mod workbench_generated;
 
 pub use bridge_generated::*;
 pub use version_generated::ProtocolVersion;
 pub use workbench_generated::*;
+
+/// Namespace for the language-service contracts: several type aliases
+/// (RelativePath, DocumentKey) intentionally match Phase 2 names but with
+/// language-specific bounds, so they are namespaced instead of glob-exported.
+pub mod language {
+    pub use crate::language_generated::*;
+}
 
 pub fn negotiate(local: ProtocolVersion, peer: ProtocolVersion) -> Option<ProtocolVersion> {
     (local.major == peer.major).then(|| ProtocolVersion {

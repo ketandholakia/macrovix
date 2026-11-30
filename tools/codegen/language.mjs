@@ -367,6 +367,7 @@ fn shaped(
     Ok(())
 }
 
+#[allow(dead_code)]
 fn bounded_u64(value: u64, minimum: u64, maximum: u64) -> Result<(), &'static str> {
     if value < minimum || value > maximum {
         return Err("contract violation");

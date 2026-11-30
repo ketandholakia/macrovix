@@ -78,9 +78,9 @@ export function isDiagnostic(value: unknown): value is Diagnostic {
   return true;
 }
 
-export type SymbolKind = "module" | "class" | "procedure" | "function" | "property-get" | "property-let" | "property-set" | "variable" | "constant" | "type" | "enum" | "enum-member" | "parameter";
+export type SymbolKind = "module" | "class" | "procedure" | "function" | "property-get" | "property-let" | "property-set" | "variable" | "constant" | "type" | "enum" | "enum-member" | "parameter" | "event";
 export function isSymbolKind(value: unknown): value is SymbolKind {
-  return value === "module" || value === "class" || value === "procedure" || value === "function" || value === "property-get" || value === "property-let" || value === "property-set" || value === "variable" || value === "constant" || value === "type" || value === "enum" || value === "enum-member" || value === "parameter";
+  return value === "module" || value === "class" || value === "procedure" || value === "function" || value === "property-get" || value === "property-let" || value === "property-set" || value === "variable" || value === "constant" || value === "type" || value === "enum" || value === "enum-member" || value === "parameter" || value === "event";
 }
 
 export interface Symbol {

@@ -2042,6 +2042,7 @@ dependencies = [
  "macrovix-platform-core",
  "macrovix-protocol",
  "macrovix-security",
+ "macrovix-vba-language",
  "serde",
  "serde_json",
  "sqlx",

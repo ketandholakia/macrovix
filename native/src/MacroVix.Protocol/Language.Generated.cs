@@ -86,7 +86,9 @@ public enum SymbolKind
     [JsonStringEnumMemberName("enum-member")]
     EnumMember,
     [JsonStringEnumMemberName("parameter")]
-    Parameter
+    Parameter,
+    [JsonStringEnumMemberName("event")]
+    Event
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]

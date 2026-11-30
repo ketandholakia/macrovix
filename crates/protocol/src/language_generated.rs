@@ -75,6 +75,8 @@ pub enum SymbolKind {
     EnumMember,
     #[serde(rename = "parameter")]
     Parameter,
+    #[serde(rename = "event")]
+    Event,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -305,6 +307,7 @@ fn shaped(
     Ok(())
 }
 
+#[allow(dead_code)]
 fn bounded_u64(value: u64, minimum: u64, maximum: u64) -> Result<(), &'static str> {
     if value < minimum || value > maximum {
         return Err("contract violation");

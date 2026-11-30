@@ -72,7 +72,7 @@
       "type": "string",
       "enum": [
         "module", "class", "procedure", "function", "property-get", "property-let",
-        "property-set", "variable", "constant", "type", "enum", "enum-member", "parameter"
+        "property-set", "variable", "constant", "type", "enum", "enum-member", "parameter", "event"
       ]
     },
     "Symbol": {
