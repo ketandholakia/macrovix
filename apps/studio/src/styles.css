@@ -12,6 +12,7 @@ button, select { font: inherit; }
   height: 100vh;
   grid-template:
     "header  header  header" auto
+    "menubar menubar menubar" auto
     "activity sidebar main" minmax(0, 1fr)
     "activity sidebar panel" auto
     "footer  footer  footer" auto
@@ -28,7 +29,98 @@ header {
   color: ButtonText;
   font-weight: 650;
   border-bottom: 1px solid ButtonBorder;
+  z-index: 30;
 }
+.menubar {
+  grid-area: menubar;
+  display: flex;
+  gap: 0.2rem;
+  padding: 0.15rem 0.5rem;
+  background: ButtonFace;
+  border-bottom: 1px solid ButtonBorder;
+  position: relative;
+  z-index: 30;
+}
+.menu-root { position: relative; }
+.menu-root > button { padding: 0.2rem 0.6rem; background: transparent; border: none; }
+.menu-dropdown {
+  position: absolute;
+  top: 100%;
+  inset-inline-start: 0;
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  background: Canvas;
+  border: 1px solid ButtonBorder;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+  z-index: 40;
+}
+.menu-dropdown button {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  text-align: start;
+  padding: 0.3rem 0.7rem;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+.menu-dropdown button:hover:not(:disabled) { background: Highlight; }
+.menu-dropdown button:disabled { opacity: 0.5; cursor: default; }
+.menu-shortcut { opacity: 0.7; margin-inline-start: auto; }
+.context-overlay { position: fixed; inset: 0; z-index: 50; }
+.context-menu {
+  position: fixed;
+  top: 0;
+  inset-inline-start: 0;
+  padding: 0.2rem 0;
+}
+.palette-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 6rem;
+  background: rgba(0, 0, 0, 0.35);
+  z-index: 60;
+}
+.palette {
+  width: min(560px, 92vw);
+  background: Canvas;
+  color: CanvasText;
+  border: 1px solid ButtonBorder;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+.palette input {
+  width: 100%;
+  padding: 0.55rem 0.7rem;
+  font: inherit;
+  background: Field;
+  color: FieldText;
+  border: none;
+  border-bottom: 1px solid ButtonBorder;
+}
+.palette ul {
+  list-style: none;
+  margin: 0;
+  padding: 0.2rem;
+  max-height: 320px;
+  overflow: auto;
+}
+.palette-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  width: 100%;
+  text-align: start;
+  padding: 0.35rem 0.6rem;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+.palette-item.active { background: Highlight; }
+.palette-item:disabled { opacity: 0.5; cursor: default; }
 .mark { display: inline-block; border-radius: 0.3rem; padding: 0.12rem 0.45rem; background: #193d78; color: white; }
 .header-project { flex: 1; text-align: center; font-weight: 500; opacity: 0.85; }
 .header-btn { padding: 0.35rem 0.7rem; }

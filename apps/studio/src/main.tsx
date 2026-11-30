@@ -5,6 +5,7 @@ import {
   bridgeLabel, endMock, loadSettings, saveSettings, startMock,
   type ActivityView, type EditorTab, type MockSession, type OutputEntry, type Settings, type Theme,
 } from "./bridge";
+import { commandsForMenu, getCommand, searchCommands, type WorkbenchActions } from "./commands";
 import { MockWorkbenchAdapter } from "./mock-adapter";
 import { ProductionWorkbenchAdapter, type WorkbenchLayoutState } from "./workbench-api";
 import { ModelRegistry, VBA_LANGUAGE_CONFIG, VBA_MONARCH_LANGUAGE } from "./editor";
@@ -54,6 +55,16 @@ function Workbench() {
   const positionsRef = useRef<Map<string, { line: number; column: number; selectionLine?: number; selectionColumn?: number }>>(new Map());
   /** Positions captured from the live model, merged into the session snapshot. */
   const livePositionsRef = useRef<Map<string, { line: number; column: number; selectionLine?: number; selectionColumn?: number }>>(new Map());
+  const newFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [palette, setPalette] = useState<{ open: boolean; query: string; index: number }>({
+    open: false,
+    query: "",
+    index: 0,
+  });
+  const [applicationMenu, setApplicationMenu] = useState<string>();
+  const [contextMenu, setContextMenu] = useState<
+    { kind: "explorer" | "tab"; relativePath: string; documentKey: string; x: number; y: number } | undefined
+  >();
 
   useEffect(() => {
     let active = true;
@@ -278,6 +289,87 @@ function Workbench() {
     }
   }
 
+  async function deleteFile(relativePath: string) {
+    if (!window.confirm(`Delete "${relativePath}"? This cannot be undone.`)) return;
+    setBusy(true);
+    setError("");
+    try {
+      await adapter.delete(relativePath);
+      await loadChildren("");
+      await loadChildren("src");
+      const key = relativePath.toLowerCase();
+      if (tabs.some((tab) => tab.documentKey === key)) closeTab(key);
+      addOutputEntry("info", `Deleted ${relativePath}.`);
+    } catch (error) {
+      setError(String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function renameFile(relativePath: string) {
+    const target = window.prompt(`Rename or move "${relativePath}" to (workspace-relative path):`, relativePath);
+    if (!target || target === relativePath) return;
+    setBusy(true);
+    setError("");
+    try {
+      await adapter.rename(relativePath, target);
+      await loadChildren("");
+      await loadChildren("src");
+      const oldKey = relativePath.toLowerCase();
+      const newKey = target.toLowerCase();
+      if (oldKey !== newKey && tabs.some((tab) => tab.documentKey === oldKey)) {
+        setTabs((prev) =>
+          prev.map((tab) =>
+            tab.documentKey === oldKey ? { ...tab, documentKey: newKey, relativePath: target } : tab,
+          ),
+        );
+        if (activeTabKey === oldKey) setActiveTabKey(newKey);
+      }
+      addOutputEntry("info", `Renamed ${relativePath} to ${target}.`);
+    } catch (error) {
+      setError(String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function focusNewFileInput() {
+    setView("explorer");
+    window.setTimeout(() => newFileInputRef.current?.focus(), 50);
+  }
+
+  const registryActions = useMemo(
+    () => ({
+      hasProject: () => Boolean(projectName),
+      hasActiveDocument: () => Boolean(activeTabKey),
+      hasDirtyDocuments: () => tabs.some((tab) => tab.dirty),
+      openDocuments: () => tabs.map((tab) => ({ documentKey: tab.documentKey, relativePath: tab.relativePath })),
+      run: (action: string, argument?: string) => {
+        switch (action) {
+          case "createProject":
+            return createProject();
+          case "focusNewFile":
+            return focusNewFileInput();
+          case "saveActive":
+            return saveActiveFile();
+          case "closeTab":
+            return closeTab(argument ?? activeTabKey ?? "");
+          case "deleteFile":
+            return void deleteFile(argument ?? "");
+          case "renameFile":
+            return void renameFile(argument ?? "");
+          case "showView":
+            return setView((argument ?? "welcome") as ActivityView);
+          default:
+            throw new Error(`Unknown action: ${action}`);
+        }
+      },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [projectName, activeTabKey, tabs],
+  );
+
   async function openFile(relativePath: string) {
     try {
       const bytes = await adapter.readDocument(relativePath);
@@ -407,9 +499,14 @@ function Workbench() {
     }
   }
 
-  // Ctrl+S / Cmd+S saves the active document.
+  // Ctrl+S / Cmd+S saves the active document; Ctrl+Shift+P opens the palette.
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "p") {
+        event.preventDefault();
+        setPalette({ open: true, query: "", index: 0 });
+        return;
+      }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
         void saveActiveFile();
@@ -507,7 +604,20 @@ function Workbench() {
             )}
           </>
         ) : (
-          <button className="tree-file" onClick={() => void openFile(entry.relativePath)}>
+          <button
+            className="tree-file"
+            onClick={() => void openFile(entry.relativePath)}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              setContextMenu({
+                kind: "explorer",
+                relativePath: entry.relativePath,
+                documentKey: entry.relativePath.toLowerCase(),
+                x: event.clientX,
+                y: event.clientY,
+              });
+            }}
+          >
             📄 {entry.relativePath.split("/").pop()}
           </button>
         )}
@@ -523,8 +633,42 @@ function Workbench() {
       <header>
         <span className="mark" aria-hidden="true">M</span> MacroVix Studio
         <span className="header-project">{projectName ?? "No project"}</span>
+        <button className="header-btn" onClick={() => setPalette({ open: true, query: "", index: 0 })} title="Ctrl+Shift+P">Commands</button>
         <button className="header-btn" onClick={() => void createProject()} disabled={busy}>New Project</button>
       </header>
+      <nav className="menubar" aria-label="Application menu">
+        {["File", "Edit", "View"].map((category) => (
+          <div key={category} className="menu-root">
+            <button
+              aria-haspopup="menu"
+              aria-expanded={applicationMenu === category}
+              onClick={() => setApplicationMenu(applicationMenu === category ? undefined : category)}
+            >
+              {category}
+            </button>
+            {applicationMenu === category && (
+              <div className="menu-dropdown" role="menu" aria-label={`${category} menu`}>
+                {commandsForMenu("application")
+                  .filter((command) => command.category === category)
+                  .map((command) => (
+                    <button
+                      key={command.id}
+                      role="menuitem"
+                      disabled={!command.enabled(registryActions)}
+                      onClick={() => {
+                        setApplicationMenu(undefined);
+                        void command.execute(registryActions);
+                      }}
+                    >
+                      {command.title}
+                      {command.shortcut && <span className="menu-shortcut">{command.shortcut}</span>}
+                    </button>
+                  ))}
+              </div>
+            )}
+          </div>
+        ))}
+      </nav>
       <nav className="activity-bar" aria-label="Activity">
         <button aria-label="Explorer" title="Explorer" aria-current={view === "explorer" ? "page" : undefined} onClick={() => setView("explorer")}>📁</button>
         <button aria-label="Search" title="Search" aria-current={view === "search" ? "page" : undefined} onClick={() => setView("search")}>🔍</button>
@@ -541,6 +685,7 @@ function Workbench() {
               <>
                 <div className="explorer-actions">
                   <input
+                    ref={newFileInputRef}
                     aria-label="New file name"
                     placeholder="Name.bas"
                     value={newFileName}
@@ -622,6 +767,16 @@ function Workbench() {
               tabIndex={0}
               className={`tab ${tab.documentKey === activeTabKey ? "active" : ""}`}
               onClick={() => setActiveTabKey(tab.documentKey)}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                setContextMenu({
+                  kind: "tab",
+                  relativePath: tab.relativePath,
+                  documentKey: tab.documentKey,
+                  x: event.clientX,
+                  y: event.clientY,
+                });
+              }}
               onKeyDown={(event) => { if (event.key === "Enter") setActiveTabKey(tab.documentKey); }}>
               {tab.dirty ? "● " : ""}{tab.relativePath}
               <button className="tab-close" aria-label={`Close ${tab.relativePath}`}
@@ -660,6 +815,92 @@ function Workbench() {
           </span>
         )}
       </footer>
+      {palette.open && (
+        <div className="palette-overlay" role="presentation"
+          onClick={() => { setPalette({ open: false, query: "", index: 0 }); editorRef.current?.focus(); }}>
+          <div className="palette" role="dialog" aria-label="Command palette"
+            onClick={(event) => event.stopPropagation()}>
+            <input
+              autoFocus
+              aria-label="Command search"
+              placeholder="Type a command…"
+              value={palette.query}
+              onChange={(event) => setPalette({ ...palette, query: event.currentTarget.value, index: 0 })}
+              onKeyDown={(event) => {
+                const results = searchCommands(palette.query);
+                if (event.key === "Escape") {
+                  setPalette({ open: false, query: "", index: 0 });
+                  editorRef.current?.focus();
+                  return;
+                }
+                if (event.key === "ArrowDown") {
+                  event.preventDefault();
+                  setPalette({ ...palette, index: Math.min(results.length - 1, palette.index + 1) });
+                  return;
+                }
+                if (event.key === "ArrowUp") {
+                  event.preventDefault();
+                  setPalette({ ...palette, index: Math.max(0, palette.index - 1) });
+                  return;
+                }
+                if (event.key === "Enter") {
+                  const command = results[palette.index];
+                  if (!command) return;
+                  setPalette({ open: false, query: "", index: 0 });
+                  if (!command.enabled(registryActions)) {
+                    addOutputEntry("warn", `${command.title} is not available right now.`);
+                    return;
+                  }
+                  void command.execute(registryActions);
+                }
+              }}
+            />
+            <ul aria-label="Command results">
+              {searchCommands(palette.query).map((command, index) => (
+                <li key={command.id}>
+                  <button
+                    className={index === palette.index ? "palette-item active" : "palette-item"}
+                    aria-current={index === palette.index}
+                    disabled={!command.enabled(registryActions)}
+                    onMouseEnter={() => setPalette({ ...palette, index })}
+                    onClick={() => {
+                      setPalette({ open: false, query: "", index: 0 });
+                      void command.execute(registryActions);
+                    }}
+                  >
+                    <span>{command.category}: {command.title}</span>
+                    {command.shortcut && <span className="menu-shortcut">{command.shortcut}</span>}
+                  </button>
+                </li>
+              ))}
+              {searchCommands(palette.query).length === 0 && <li>No matching commands.</li>}
+            </ul>
+          </div>
+        </div>
+      )}
+      {contextMenu && (
+        <div className="context-overlay" role="presentation" onClick={() => setContextMenu(undefined)}
+          onContextMenu={(event) => { event.preventDefault(); setContextMenu(undefined); }}>
+          <div className="menu-dropdown context-menu" role="menu"
+            aria-label={`${contextMenu.kind} context menu`}
+            style={{ left: contextMenu.x, top: contextMenu.y }}
+            onClick={(event) => event.stopPropagation()}>
+            {commandsForMenu(contextMenu.kind === "explorer" ? "explorerContext" : "tabContext").map((command) => (
+              <button
+                key={command.id}
+                role="menuitem"
+                disabled={!command.enabled(registryActions)}
+                onClick={() => {
+                  setContextMenu(undefined);
+                  void command.execute(registryActions, contextMenu.documentKey);
+                }}
+              >
+                {command.title}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
