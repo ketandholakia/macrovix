@@ -9,6 +9,7 @@ import { commandsForMenu, getCommand, searchCommands, type WorkbenchActions } fr
 import { MockWorkbenchAdapter } from "./mock-adapter";
 import { ProductionWorkbenchAdapter, type WorkbenchLayoutState } from "./workbench-api";
 import { ModelRegistry, VBA_LANGUAGE_CONFIG, VBA_MONARCH_LANGUAGE } from "./editor";
+import { RECORDED_NATIVE_BASELINE, nativeStatus } from "./native-status";
 import * as monaco from "monaco-editor";
 import "./styles.css";
 
@@ -748,14 +749,39 @@ function Workbench() {
             <button disabled={busy} onClick={() => void toggleMock()}>
               {session ? "Disconnect mock" : "Connect mock"}
             </button>
-            <h4>Capability diagnostics</h4>
+            <h4>Native status</h4>
+            <p aria-label="Connection state">
+              <strong>{(() => {
+                const status = nativeStatus(false, session ? { generation: session.session.generation } : undefined);
+                return status.state;
+              })()}</strong>
+              {" — "}{(() => {
+                const status = nativeStatus(false, session ? { generation: session.session.generation } : undefined);
+                return status.detail;
+              })()}
+            </p>
             {session ? (
-              <ul>{session.capabilities.map((item) =>
-                <li key={item.name}><strong>{item.name}</strong> · {item.status} — {item.evidence}</li>
-              )}</ul>
+              <>
+                <h5>Simulated capability report (not native evidence)</h5>
+                <ul aria-label="Simulated capabilities">{session.capabilities.map((item) =>
+                  <li key={item.name}><strong>{item.name}</strong> · {item.status} — {item.evidence}</li>
+                )}</ul>
+              </>
             ) : (
               <p>No bridge session. Native CorelDRAW connection is unavailable in this build.</p>
             )}
+            <h5>Recorded qualification evidence</h5>
+            <p aria-label="Recorded evidence banner">
+              Recorded evidence — <strong>not a live CorelDRAW session</strong>.
+            </p>
+            <p>{RECORDED_NATIVE_BASELINE.installation}</p>
+            <ul aria-label="Qualified native capabilities">
+              {RECORDED_NATIVE_BASELINE.capabilities.map((capability) => (
+                <li key={capability.operation}>
+                  <strong>{capability.operation}</strong> · {capability.status} ({capability.provenance})
+                </li>
+              ))}
+            </ul>
           </div>
         )}
       </aside>

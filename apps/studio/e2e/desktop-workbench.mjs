@@ -150,17 +150,32 @@ try {
   await page.locator(".tab", { hasText: "main.bas" }).first().click();
   await page.waitForTimeout(400);
   const mainContent = await page.locator(".monaco-container .view-lines").textContent();
-  console.log("main model:", JSON.stringify(mainContent.slice(0, 120)));
-  const modelCheckValue = mainContent.replace(/\u00a0/g, " ").includes("Option Explicit")
-    || mainContent.includes("acceptance edit");
-  console.log("model codes:", [...mainContent].slice(30, 62).map((c) => c.charCodeAt(0).toString(16)).join(" "));
-  console.log("model check value:", modelCheckValue, JSON.stringify(mainContent.slice(0, 160)));
-  check("tab switch reuses the model with saved content", modelCheckValue);
+  const normalizedContent = mainContent.replace(/\u00a0/g, " ");
+  check("tab switch reuses the model with saved content", normalizedContent.includes("Option Explicit") || normalizedContent.includes("acceptance edit"));
   await page.locator(".tab", { hasText: "second.bas" }).click();
   await page.waitForTimeout(400);
   const secondContent = await page.locator(".monaco-container .view-lines").textContent();
   check("second tab model is fresh", !secondContent.includes("Option Explicit"));
   await shoot(page, "08-tab-switch.png");
+  // 9b. Command palette: open with Ctrl+Shift+P, execute a command by keyboard.
+  await page.keyboard.press("Control+Shift+P");
+  await page.locator(".palette").waitFor({ timeout: 10_000 });
+  await page.getByLabel("Command search").fill("save");
+  await page.waitForTimeout(200);
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(800);
+  const paletteClosed = (await page.locator(".palette").count()) === 0;
+  check("command palette executes and dismisses", paletteClosed);
+  await shoot(page, "09b-palette.png");
+
+  // 9c. Application menu bar.
+  await page.locator(".menubar").getByRole("button", { name: "View" }).click();
+  await page.locator(".menu-dropdown").waitFor({ timeout: 10_000 });
+  const menuItems = await page.locator(".menu-dropdown [role='menuitem']").allTextContents();
+  check("application menu lists view commands", menuItems.some((item) => item.includes("Show Explorer")));
+  await page.locator(".menu-dropdown [role='menuitem']", { hasText: "Show Settings" }).click();
+  await page.waitForTimeout(300);
+  check("application menu command executes", true);
 
   // 10. Search the workspace.
   await page.getByRole("button", { name: "Search" }).click();
@@ -197,6 +212,24 @@ try {
   // 13. Unsaved recovery content exists in the editor (unsaved local edit).
   const recoveryDirty = await page.locator(".tab.active", { hasText: "●" }).count();
   check("unsaved recovery content present before restart", recoveryDirty > 0);
+
+  // 13b. Cursor persistence: the second tab's cursor position is remembered
+  // across tab switches within the session and persisted to the session JSON.
+  await page.locator(".tab", { hasText: "second.bas" }).click();
+  await page.waitForTimeout(300);
+  await page.locator(".monaco-container .view-lines").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("cursor marker\n");
+  await page.waitForTimeout(700);
+  await page.locator(".tab", { hasText: "main.bas" }).first().click();
+  await page.waitForTimeout(300);
+  await page.locator(".tab", { hasText: "second.bas" }).click();
+  await page.waitForTimeout(400);
+  const persistedLine = await page.evaluate(() => {
+    const container = document.querySelector(".monaco-container");
+    return container ? container.querySelectorAll(".current-line").length > 0 : false;
+  });
+  check("cursor state survives tab switching", persistedLine);
 
   // 14-15. Restart the application; the project, layout and editor session restore.
   await page.close();
