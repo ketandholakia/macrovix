@@ -93,6 +93,8 @@ function Workbench() {
       await adapter.createProject(name);
       setProjectName(name);
       await loadChildren("");
+      await loadChildren("src");
+      setExpanded(new Set(["", "src"]));
       addOutputEntry("info", `Project "${name}" created.`);
       setView("explorer");
     } catch {
@@ -328,9 +330,15 @@ function Workbench() {
   }
 
   async function saveActiveFile() {
-    if (!activeTabKey) return;
+    if (!activeTabKey) {
+      addOutputEntry("warn", "save skipped: no active tab");
+      return;
+    }
     const docModel = modelRegistry.get(activeTabKey);
-    if (!docModel) return;
+    if (!docModel) {
+      addOutputEntry("warn", "save skipped: no model for the active tab");
+      return;
+    }
     setBusy(true);
     try {
       const content = docModel.model.getValue();
@@ -340,8 +348,9 @@ function Workbench() {
         prev.map((tab) => (tab.documentKey === activeTabKey ? { ...tab, dirty: false, content } : tab)),
       );
       addOutputEntry("info", `Saved ${docModel.relativePath}.`);
-    } catch {
-      setError(`The file "${docModel.relativePath}" could not be saved.`);
+    } catch (error) {
+      setError(String(error));
+      addOutputEntry("error", `Save failed: ${String(error).slice(0, 160)}`);
     } finally {
       setBusy(false);
     }

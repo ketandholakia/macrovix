@@ -24,7 +24,7 @@ pub const MAX_RECENT_PROJECTS: usize = 10;
 
 /// One recovery buffer record; mirrors `editor_recovery_buffers`.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RecoveryBufferRecord {
     pub buffer_id: String,
     pub relative_path: String,

@@ -95,6 +95,11 @@ impl ProjectService {
         if value.is_empty() {
             return Err(ProjectError::InvalidWorkspace);
         }
+        // The exact "." names the workspace root itself (root directory
+        // listing); any other dotted shape is refused below.
+        if value == "." {
+            return Ok(self.root.clone());
+        }
         // The contract uses forward slashes; any backslash is a Windows-native path
         // fragment (including drive-relative and UNC shapes) and is refused before
         // Path parsing can reinterpret it as a separator.
@@ -953,8 +958,12 @@ pub fn document_revision_from_bytes(bytes: &[u8]) -> u64 {
         h[6] = h[6].wrapping_add(g);
         h[7] = h[7].wrapping_add(hh);
     }
-    // Truncate to u64: combine the first and fifth u32 words for a stable opaque token.
-    ((h[0] as u64) << 32) | (h[4] as u64)
+    // Truncate to a 53-bit opaque token: the first and fifth u32 words of the
+    // digest, masked to the JS-safe integer range the generated contract
+    // defines for revisions (values above 2^53-1 would lose precision in JSON
+    // transport and corrupt conflict detection).
+    let token = ((h[0] as u64) << 32) | (h[4] as u64);
+    token & ((1u64 << 53) - 1)
 }
 
 /// Full SHA-256 digest as 64 lowercase hex characters (for the recovery buffer).

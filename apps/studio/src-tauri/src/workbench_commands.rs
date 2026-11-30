@@ -163,17 +163,20 @@ async fn project_service(
 // ── Argument contracts (strict: unknown fields are refused by serde) ──────
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct ProjectRef {
     pub project_id: String,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct RelativeRef {
     pub project_id: String,
     pub relative_path: String,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct SaveDocumentArgs {
     pub project_id: String,
     pub relative_path: String,
@@ -182,6 +185,7 @@ pub(crate) struct SaveDocumentArgs {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct RenameDocumentArgs {
     pub project_id: String,
     pub from: String,
@@ -189,6 +193,7 @@ pub(crate) struct RenameDocumentArgs {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct DeleteDocumentArgs {
     pub project_id: String,
     pub relative_path: String,
@@ -197,24 +202,28 @@ pub(crate) struct DeleteDocumentArgs {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct SessionArgs {
     pub project_id: String,
     pub layout: LayoutState,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct RecoveryBufferArgs {
     pub project_id: String,
     pub buffer: RecoveryBufferRecord,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct DiscardRecoveryArgs {
     pub project_id: String,
     pub buffer_id: String,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct ImportPairArgs {
     pub project_id: String,
     pub relative_path: String,

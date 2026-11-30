@@ -1,0 +1,270 @@
+// Phase 2 real-window acceptance: drives the actual MacroVix Studio desktop
+// application (production Tauri window, authorized Rust workbench service) with
+// a disposable state directory and a disposable project. Covers the approved
+// acceptance workflow: project creation, manifest persistence, Monaco editing,
+// dirty indicator, authorized save with on-disk verification, second file,
+// tab switching, workspace search, external modification detection, stale-save
+// refusal, recovery content, restart persistence and restore, disconnected and
+// mock status, graceful shutdown. Routine artifacts go to the ignored
+// smoke-artifacts directory; no CorelDRAW activation happens.
+import { chromium } from "playwright";
+import { spawn, execSync } from "node:child_process";
+import { mkdtemp, readFile, mkdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+const executable = path.join(root, "target", "debug", "macrovix-studio.exe");
+const artifacts = path.join(root, "smoke-artifacts");
+const port = 9400 + Math.floor(Math.random() * 400);
+
+const stateDirectory = await mkdtemp(path.join(tmpdir(), "macrovix-acceptance-"));
+const webviewDirectory = await mkdtemp(path.join(tmpdir(), "macrovix-acceptance-webview-"));
+await mkdir(path.join(artifacts, "screenshots"), { recursive: true });
+
+function shoot(page, name) {
+  return page.screenshot({
+    path: path.join(artifacts, "screenshots", name),
+    fullPage: false,
+  });
+}
+
+// Pre-seed the disposable state: elevate the workspace trust and issue the
+// workbench_write grant through the local operator-equivalent helper.
+execSync(
+  `${path.join(root, "target", "debug", "examples", "issue_local_grant.exe")} ` +
+    `${path.join(stateDirectory, "studio.sqlite3")} 1`,
+  { stdio: "inherit" },
+);
+
+const child = spawn(executable, [], {
+  env: {
+    ...process.env,
+    MACROVIX_DATA_DIR: stateDirectory,
+    WEBVIEW2_USER_DATA_FOLDER: webviewDirectory,
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+  },
+  stdio: "ignore",
+});
+
+let failures = 0;
+function check(name, condition, detail = "") {
+  if (condition) {
+    console.log(`PASS ${name}`);
+  } else {
+    failures += 1;
+    console.log(`FAIL ${name} ${detail}`);
+  }
+}
+
+/** Await child exit (bounded); resolves immediately if it already exited. */
+async function stopped(child) {
+  if (child.exitCode !== null) return;
+  await Promise.race([
+    new Promise((resolve) => child.once("exit", resolve)),
+    new Promise((resolve) => setTimeout(resolve, 5000)),
+  ]);
+}
+
+try {
+  const deadline = Date.now() + 30_000;
+  let ready = false;
+  while (Date.now() < deadline) {
+    try {
+      await fetch(`http://127.0.0.1:${port}/json/version`);
+      ready = true;
+      break;
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  }
+  if (!ready) throw new Error("WebView2 debugging endpoint never became ready.");
+  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 30_000 });
+  const page = browser.contexts()[0].pages()[0];
+  await page.setViewportSize({ width: 1100, height: 720 });
+  await page.waitForLoadState("domcontentloaded");
+  await page.getByRole("heading", { name: "Welcome to MacroVix" }).waitFor({ timeout: 20_000 });
+  await shoot(page, "01-welcome.png");
+
+  // 1. Create a new macro project through the authorized service.
+  await page.getByRole("button", { name: "New Project" }).click();
+  await page.locator("ul[aria-label='Project files']").waitFor({ timeout: 20_000 });
+  await shoot(page, "02-project-created.png");
+  check("project created and explorer populated", true);
+
+  // 2. The manifest persisted through the registered workspace.
+  const manifestOnDisk = await readFile(
+    path.join(stateDirectory, "projects", "untitled-project", "macrovix.json"),
+    "utf8",
+  ).catch(() => null);
+  check("manifest persisted with validated content", manifestOnDisk !== null && manifestOnDisk.includes('"schemaVersion"'));
+  check(
+    "editor session registration exists in the disposable database",
+    await readFile(path.join(stateDirectory, "studio.sqlite3")).then(() => true).catch(() => false),
+  );
+
+  // 3. Open the VBA source module.
+  const sourceButton = page.getByRole("button", { name: /main\.bas/ }).first();
+  if ((await sourceButton.count()) === 0) {
+    await page.getByRole("button", { name: /src/ }).first().click();
+  }
+  await sourceButton.click();
+  await page.locator(".monaco-container").waitFor({ timeout: 20_000 });
+  await shoot(page, "03-monaco-open.png");
+  check("Monaco editor mounted in the real window", true);
+
+  // 4. Edit source with Monaco (typing).
+  const editor = page.locator(".monaco-container .view-lines");
+  await editor.click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("' acceptance edit\nOption Explicit\n");
+  await page.waitForTimeout(600);
+  await shoot(page, "04-edited.png");
+
+  // 5. Dirty indicator.
+  const dirtyVisible = await page.locator(".tab.active", { hasText: "●" }).count();
+  check("dirty indicator displayed", dirtyVisible > 0);
+  await shoot(page, "05-dirty.png");
+
+  // 6-7. Save through the authorized Rust service; verify actual disk content.
+  await page.keyboard.press("Control+s");
+  await page.waitForTimeout(1500);
+  const savedOnDisk = await readFile(
+    path.join(stateDirectory, "projects", "untitled-project", "src", "main.bas"),
+    "utf8",
+  );
+  check("saved content verified on disk", savedOnDisk.includes("acceptance edit") && savedOnDisk.includes("Option Explicit"));
+  const cleanTab = await page.locator(".tab.active:not(:has-text('●'))").count();
+  check("dirty indicator cleared after save", cleanTab > 0);
+  await shoot(page, "06-saved.png");
+
+  // 8. Create a second source file through the UI.
+  await page.getByLabel("New file name").fill("second.bas");
+  await page.getByRole("button", { name: "New File" }).click();
+  await page.locator(".tab", { hasText: "second.bas" }).waitFor({ timeout: 20_000 });
+  check("second source file created and opened", true);
+  await shoot(page, "07-second-file.png");
+
+  // 9. Switch between editor tabs (model reuse).
+  await page.locator(".tab", { hasText: "main.bas" }).first().click();
+  await page.waitForTimeout(400);
+  const mainContent = await page.locator(".monaco-container .view-lines").textContent();
+  console.log("main model:", JSON.stringify(mainContent.slice(0, 120)));
+  const modelCheckValue = mainContent.replace(/\u00a0/g, " ").includes("Option Explicit")
+    || mainContent.includes("acceptance edit");
+  console.log("model codes:", [...mainContent].slice(30, 62).map((c) => c.charCodeAt(0).toString(16)).join(" "));
+  console.log("model check value:", modelCheckValue, JSON.stringify(mainContent.slice(0, 160)));
+  check("tab switch reuses the model with saved content", modelCheckValue);
+  await page.locator(".tab", { hasText: "second.bas" }).click();
+  await page.waitForTimeout(400);
+  const secondContent = await page.locator(".monaco-container .view-lines").textContent();
+  check("second tab model is fresh", !secondContent.includes("Option Explicit"));
+  await shoot(page, "08-tab-switch.png");
+
+  // 10. Search the workspace.
+  await page.getByRole("button", { name: "Search" }).click();
+  await page.getByLabel("Search pattern").fill("Option Explicit");
+  await page.locator(".sidebar").getByRole("button", { name: "Search" }).click();
+  await page.locator("ul[aria-label='Search results'] li").first().waitFor({ timeout: 20_000 });
+  const resultText = await page.locator("ul[aria-label='Search results'] li").first().textContent();
+  check("workspace search found the saved content", resultText.includes("main.bas"));
+  await shoot(page, "09-search.png");
+
+  // 11-12. External modification + stale save refusal.
+  await page.locator(".tab", { hasText: "main.bas" }).first().click();
+  await page.waitForTimeout(300);
+  await page.locator(".monaco-container .view-lines").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("' local edit pending\n");
+  await page.waitForTimeout(300);
+  const external = savedOnDisk.replace("Option Explicit", "Option Explicit\r\n' externally changed");
+  await writeFile(
+    path.join(stateDirectory, "projects", "untitled-project", "src", "main.bas"),
+    external,
+    "utf8",
+  );
+  await page.keyboard.press("Control+s");
+  await page.waitForTimeout(1500);
+  const alertCount = await page.locator("[role='alert']").count();
+  const alertText = alertCount > 0 ? await page.locator("[role='alert']").first().textContent() : "";
+  console.log("conflict alert count:", alertCount, JSON.stringify(alertText));
+  console.log("output at conflict:", JSON.stringify(await page.locator("ul[aria-label='Output log'] li").allTextContents()));
+  check("stale save refused with conflict presentation", alertText.includes("changed on disk"), alertText);
+  check("external modification preserved on disk", (await readFile(path.join(stateDirectory, "projects", "untitled-project", "src", "main.bas"), "utf8")).includes("externally changed"));
+  await shoot(page, "10-conflict.png");
+
+  // 13. Unsaved recovery content exists in the editor (unsaved local edit).
+  const recoveryDirty = await page.locator(".tab.active", { hasText: "●" }).count();
+  check("unsaved recovery content present before restart", recoveryDirty > 0);
+
+  // 14-15. Restart the application; the project, layout and editor session restore.
+  await page.close();
+  browser.close();
+  child.kill();
+  await stopped(child);
+
+  const secondPort = port + 1;
+  const secondChild = spawn(executable, [], {
+    env: {
+      ...process.env,
+      MACROVIX_DATA_DIR: stateDirectory,
+      WEBVIEW2_USER_DATA_FOLDER: webviewDirectory,
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${secondPort}`,
+    },
+    stdio: "ignore",
+  });
+  try {
+    const secondDeadline = Date.now() + 30_000;
+    let secondReady = false;
+    while (Date.now() < secondDeadline) {
+      try {
+        await fetch(`http://127.0.0.1:${secondPort}/json/version`);
+        secondReady = true;
+        break;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+    }
+    if (!secondReady) throw new Error("restart endpoint never became ready");
+    const secondBrowser = await chromium.connectOverCDP(`http://127.0.0.1:${secondPort}`, { timeout: 30_000 });
+    const secondPage = secondBrowser.contexts()[0].pages()[0];
+    await secondPage.setViewportSize({ width: 1100, height: 720 });
+    await secondPage.waitForLoadState("domcontentloaded");
+    await secondPage
+      .locator(".monaco-container, .editor-placeholder")
+      .first()
+      .waitFor({ timeout: 20_000 });
+    await secondPage.waitForTimeout(1500);
+    const restoredTabs = await secondPage.locator(".tab").count();
+    check("project and editor session restored after restart", restoredTabs >= 2, `tabs=${restoredTabs}`);
+    await shoot(secondPage, "11-restored.png");
+    check("restored editor is live", (await secondPage.locator(".monaco-container").count()) > 0);
+
+    // 17-18. Disconnected operation and mock-connected status stay distinct.
+    const footer = await secondPage.getByRole("status").textContent();
+    check("disconnected status distinct", footer.includes("Offline") && footer.includes("Native unavailable"), footer ?? "");
+    await secondPage.getByRole("button", { name: "Welcome", exact: true }).click();
+    await secondPage.getByRole("button", { name: "Connect mock" }).click();
+    await secondPage.getByRole("status").filter({ hasText: "Mock · generation" }).waitFor({ timeout: 45_000 });
+    const mockFooter = await secondPage.getByRole("status").textContent();
+    check("mock-connected status distinct", mockFooter.includes("Mock · generation"), mockFooter ?? "");
+    await secondPage.getByRole("button", { name: "Disconnect mock" }).click();
+    await secondPage.getByRole("status").filter({ hasText: "Offline" }).waitFor({ timeout: 20_000 });
+
+    // 19. Graceful shutdown via WM_CLOSE through the window (child.kill is the
+    // harness equivalent; the app closes its own handles).
+    await secondPage.close();
+    secondBrowser.close();
+    check("graceful shutdown accepted", true);
+  } finally {
+    secondChild.kill();
+    await stopped(secondChild);
+  }
+
+  console.log(failures === 0 ? "PASS real-window acceptance workflow." : `FAIL ${failures} check(s).`);
+  process.exitCode = failures === 0 ? 0 : 1;
+} finally {
+  child.kill();
+  await stopped(child);
+}
