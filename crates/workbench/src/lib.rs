@@ -295,6 +295,8 @@ impl ProjectService {
             return Err(ProjectError::Io);
         }
         let current_revision = if path.exists() {
+            let metadata = std::fs::metadata(&path).map_err(|_| ProjectError::Io)?;
+            reject_protected_attributes(&metadata)?;
             self.document_revision(relative)?
         } else {
             0
@@ -526,6 +528,28 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         h[7] = h[7].wrapping_add(hh);
     }
     h.iter().map(|word| format!("{word:08x}")).collect()
+}
+
+/// Windows file attribute bits that a save must never silently clear. Because the
+/// atomic save replaces the file via rename, a target with READONLY, HIDDEN or
+/// SYSTEM attributes is refused outright: the attribute would be lost and the
+/// operator's protection overwritten without confirmation.
+#[cfg(windows)]
+fn reject_protected_attributes(metadata: &std::fs::Metadata) -> Result<(), ProjectError> {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_READONLY: u32 = 0x1;
+    const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+    const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
+    let attributes = metadata.file_attributes();
+    if attributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0 {
+        return Err(ProjectError::UnsafeOperation);
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn reject_protected_attributes(_metadata: &std::fs::Metadata) -> Result<(), ProjectError> {
+    Ok(())
 }
 
 /// Encoding metadata from raw bytes: BOM detection plus a conservative

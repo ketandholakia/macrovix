@@ -367,3 +367,262 @@ fn list_directory_reports_metadata_inside_the_workspace() {
         ProjectError::InvalidWorkspace
     );
 }
+
+#[test]
+fn revision_detects_same_size_modification_with_restored_timestamp() {
+    let (service, dir) = service("revision-same-size");
+    service
+        .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+        .unwrap();
+    let file = path("src/main.bas");
+    let original = b"Attribute VB_Name = \"main\"\r\nx = 1\r\n".to_vec();
+    std::fs::write(dir.join("src/main.bas"), &original).unwrap();
+    let original_revision = service.document_revision(&file).unwrap();
+
+    // Same length, different bytes — and the original modification time restored
+    // afterwards so size/mtime hints alone would report "unchanged".
+    let original_mtime = std::fs::metadata(dir.join("src/main.bas"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    let mut tampered = original.clone();
+    let last = tampered.len() - 1;
+    tampered[last] ^= 0x01;
+    assert_eq!(tampered.len(), original.len());
+    std::fs::write(dir.join("src/main.bas"), &tampered).unwrap();
+    let file_handle = std::fs::File::options()
+        .write(true)
+        .open(dir.join("src/main.bas"))
+        .unwrap();
+    file_handle
+        .set_times(std::fs::FileTimes::new().set_modified(original_mtime))
+        .unwrap();
+    drop(file_handle);
+
+    let tampered_revision = service.document_revision(&file).unwrap();
+    assert_ne!(
+        original_revision, tampered_revision,
+        "content hash must detect a same-size modification even with a restored timestamp"
+    );
+
+    // Restart determinism: a fresh service over the same workspace computes the
+    // same revision with no shared in-memory state.
+    let restarted = ProjectService::new(dir.clone());
+    assert_eq!(
+        restarted.document_revision(&file).unwrap(),
+        tampered_revision
+    );
+}
+
+#[test]
+fn save_refuses_readonly_targets_and_preserves_them() {
+    let (service, dir) = service("readonly-guard");
+    service
+        .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+        .unwrap();
+    let file_path = dir.join("src/main.bas");
+    let original = b"Attribute VB_Name = \"main\"\r\n' protected\r\n";
+    std::fs::write(&file_path, original).unwrap();
+    let mut permissions = std::fs::metadata(&file_path).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&file_path, permissions).unwrap();
+
+    let file = path("src/main.bas");
+    let revision = service.document_revision(&file).unwrap();
+    let attempt = service.save_document(&file, b"overwrite\r\n", revision);
+    assert!(
+        matches!(attempt, Err(ProjectError::UnsafeOperation)),
+        "read-only targets must be refused, got {attempt:?}"
+    );
+    let (bytes, _) = service.read_document(&file).unwrap();
+    assert_eq!(bytes, original, "content must be preserved untouched");
+    assert!(
+        std::fs::metadata(&file_path)
+            .unwrap()
+            .permissions()
+            .readonly(),
+        "the read-only attribute must survive the refused save"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn save_refuses_hidden_targets_and_preserves_the_attribute() {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetFileAttributesW(lpfilename: *const u16, dwfileattributes: u32) -> i32;
+    }
+    let (service, dir) = service("hidden-guard");
+    service
+        .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+        .unwrap();
+    let file_path = dir.join("src/main.bas");
+    let original = b"' hidden source\r\n";
+    std::fs::write(&file_path, original).unwrap();
+    let wide: Vec<u16> = file_path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    assert_ne!(
+        unsafe { SetFileAttributesW(wide.as_ptr(), 0x2) },
+        0,
+        "test setup could not set the hidden attribute"
+    );
+
+    let file = path("src/main.bas");
+    let revision = service.document_revision(&file).unwrap();
+    assert!(matches!(
+        service.save_document(&file, b"overwrite\r\n", revision),
+        Err(ProjectError::UnsafeOperation)
+    ));
+    let (bytes, _) = service.read_document(&file).unwrap();
+    assert_eq!(bytes, original);
+    use std::os::windows::fs::MetadataExt;
+    assert_eq!(
+        std::fs::metadata(&file_path).unwrap().file_attributes() & 0x2,
+        0x2,
+        "the hidden attribute must survive the refused save"
+    );
+}
+
+#[test]
+fn round_trip_preserves_encodings_and_line_endings_verbatim() {
+    let (service, _dir) = service("round-trip");
+    service
+        .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+        .unwrap();
+
+    let cases: Vec<(&str, Vec<u8>, &str, &str, bool)> = vec![
+        // (name, bytes, encoding, line_ending, has_bom)
+        (
+            "utf8-crlf",
+            b"Sub Main()\r\nEnd Sub\r\n".to_vec(),
+            "undetermined",
+            "crlf",
+            false,
+        ),
+        (
+            "utf8-lf",
+            b"Sub Main()\nEnd Sub\n".to_vec(),
+            "undetermined",
+            "lf",
+            false,
+        ),
+        (
+            "bom-crlf",
+            {
+                let mut bytes = vec![0xEF, 0xBB, 0xBF];
+                bytes.extend_from_slice(b"Sub Main()\r\nEnd Sub\r\n");
+                bytes
+            },
+            "utf-8-bom",
+            "crlf",
+            true,
+        ),
+        (
+            "bom-lf",
+            {
+                let mut bytes = vec![0xEF, 0xBB, 0xBF];
+                bytes.extend_from_slice(b"' comment\n");
+                bytes
+            },
+            "utf-8-bom",
+            "lf",
+            true,
+        ),
+        // windows-1252 text (é=0xE9, ’=0x92, smart quote) must survive untouched.
+        (
+            "cp1252",
+            vec![
+                b'A', b' ', 0x92, b'r', 0xE9, b's', b'u', b'm', 0xE9, b'\r', b'\n',
+            ],
+            "undetermined",
+            "crlf",
+            false,
+        ),
+        (
+            "no-endings",
+            b"' no line ending".to_vec(),
+            "undetermined",
+            "undetermined",
+            false,
+        ),
+        (
+            "mixed",
+            b"a\r\nb\nc\r".to_vec(),
+            "undetermined",
+            "mixed",
+            false,
+        ),
+    ];
+
+    for (name, bytes, encoding, line_ending, has_bom) in cases {
+        let file = path(&format!("src/{name}.bas"));
+        let revision = service.save_document(&file, &bytes, 0).unwrap();
+        let (read_back, metadata) = service.read_document(&file).unwrap();
+        assert_eq!(
+            read_back, bytes,
+            "{name}: saved bytes must round-trip verbatim"
+        );
+        assert_eq!(metadata.encoding.as_str(), encoding, "{name}");
+        assert_eq!(metadata.line_ending.as_str(), line_ending, "{name}");
+        assert_eq!(metadata.has_bom, has_bom, "{name}");
+        // A second save against the freshly-read revision keeps succeeding.
+        assert_eq!(
+            service.save_document(&file, &bytes, revision).unwrap(),
+            revision
+        );
+    }
+}
+
+#[test]
+fn round_trip_preserves_cls_and_frm_frx_binary_pair() {
+    let (service, _dir) = service("cls-frm-frx");
+    service
+        .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+        .unwrap();
+
+    let cls = b"VERSION 1.0 CLASS\r\nBEGIN\r\n  MultiUse = -1\r\nEND\r\nAttribute VB_Name = \"Sheet\"\r\n".to_vec();
+    let cls_file = path("src/Sheet.cls");
+    service.save_document(&cls_file, &cls, 0).unwrap();
+    let (read_back, metadata) = service.read_document(&cls_file).unwrap();
+    assert_eq!(read_back, cls, ".cls bytes must round-trip verbatim");
+    assert_eq!(metadata.line_ending.as_str(), "crlf");
+
+    // .frm text plus its binary .frx companion stream (arbitrary bytes, NULs and
+    // high bytes included). FRX is binary: never transcoded, never validated as text.
+    let frm = b"VERSION 5.00\r\nBegin {C62A69F0-16DC-11CE-9E98-00AA00574A4F} \r\n   Caption   =   \"Form\"\r\nEnd\r\n".to_vec();
+    let frx: Vec<u8> = (0u16..512)
+        .flat_map(|index| index.to_le_bytes())
+        .chain([0x89, 0x50, 0x4E, 0x47, 0x00, 0xFF])
+        .collect();
+    let frm_file = path("src/Form1.frm");
+    let frx_file = path("src/Form1.frx");
+    service.save_document(&frm_file, &frm, 0).unwrap();
+    service.save_document(&frx_file, &frx, 0).unwrap();
+    let (frm_back, _) = service.read_document(&frm_file).unwrap();
+    let (frx_back, frx_metadata) = service.read_document(&frx_file).unwrap();
+    assert_eq!(frm_back, frm);
+    assert_eq!(frx_back, frx, ".frx binary must round-trip byte-exact");
+    assert_eq!(
+        frx_metadata.line_ending.as_str(),
+        "mixed",
+        "binary streams report their raw line-ending statistics, never a text claim"
+    );
+
+    // Renaming the .frm leaves the .frx companion untouched: pairing is explicit,
+    // never an implicit side effect of the service.
+    service.rename(&frm_file, &path("src/Renamed.frm")).unwrap();
+    let (frx_after_rename, _) = service.read_document(&frx_file).unwrap();
+    assert_eq!(
+        frx_after_rename, frx,
+        "the .frx companion must stay untouched"
+    );
+    assert!(
+        service.read_document(&frm_file).is_err(),
+        "the old .frm name is gone"
+    );
+    assert!(service.read_document(&path("src/Renamed.frm")).is_ok());
+}
