@@ -1212,3 +1212,52 @@ fn recovery_after_external_modification_still_enforces_revision() {
         "the externally modified content is preserved for manual reconciliation"
     );
 }
+
+#[test]
+fn paired_rename_refuses_an_explicit_companion_reference() {
+    let (service, _dir) = service("frm-reference");
+    service
+        .create_project(&serde_json::from_value(json_request("Suite", None)).unwrap())
+        .unwrap();
+    // The FRM text explicitly references its companion resource by name.
+    let frm = b"VERSION 5.00\r\nBegin {C62A69F0-16DC-11CE-9E98-00AA00574A4F} \r\n   OleObjectBlob   =   \"Form1.frx\":0000\r\nEnd\r\n".to_vec();
+    let frx = b"\x00\x01\x02\x03".to_vec();
+    service
+        .import_document_pair(&path("src/Form1.frm"), &frm, &frx)
+        .unwrap();
+    assert_eq!(
+        service
+            .rename(&path("src/Form1.frm"), &path("src/Renamed.frm"))
+            .unwrap_err(),
+        ProjectError::PairedReferenceGuard,
+        "an explicit companion reference must refuse the paired rename"
+    );
+    // Nothing moved: both halves remain at their original names, byte-exact.
+    assert_eq!(
+        service.read_document(&path("src/Form1.frm")).unwrap().0,
+        frm,
+        "the FRM text is preserved untouched"
+    );
+    assert_eq!(
+        service.read_document(&path("src/Form1.frx")).unwrap().0,
+        frx
+    );
+    assert!(service.read_document(&path("src/Renamed.frm")).is_err());
+
+    // A form WITHOUT an explicit reference renames as a pair (convention pairing).
+    let plain = b"VERSION 5.00\r\nBegin {C62A69F0-16DC-11CE-9E98-00AA00574A4F} \r\n   Caption   =   \"Form\"\r\nEnd\r\n".to_vec();
+    service
+        .import_document_pair(&path("src/Plain.frm"), &plain, &frx)
+        .unwrap();
+    service
+        .rename(&path("src/Plain.frm"), &path("src/PlainMoved.frm"))
+        .unwrap();
+    assert_eq!(
+        service
+            .read_document(&path("src/PlainMoved.frx"))
+            .unwrap()
+            .0,
+        frx
+    );
+    assert!(service.read_document(&path("src/Plain.frx")).is_err());
+}

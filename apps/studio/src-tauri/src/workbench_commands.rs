@@ -91,6 +91,9 @@ fn redact(error: macrovix_workbench::ProjectError) -> &'static str {
         ProjectError::PairedCompanionGuard => {
             "The .frx companion would be orphaned. Delete it explicitly first or operate on the pair."
         }
+        ProjectError::PairedReferenceGuard => {
+            "The .frm source explicitly references its companion by name; renaming would break the reference and rewriting the source is not authorized."
+        }
         ProjectError::StaleRecoveryData => {
             "The previous save was interrupted. Restore or discard the recoverable prior content before saving."
         }
@@ -586,6 +589,8 @@ mod tests {
             ProjectError::Conflict,
             ProjectError::UnsafeOperation,
             ProjectError::PairedCompanionGuard,
+            ProjectError::PairedReferenceGuard,
+            ProjectError::StaleRecoveryData,
             ProjectError::Io,
         ] {
             let message = redact(error);

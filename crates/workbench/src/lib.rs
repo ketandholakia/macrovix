@@ -26,6 +26,9 @@ pub enum ProjectError {
     /// A paired-source operation was refused to avoid orphaning a companion
     /// (deleting a `.frm` while its `.frx` companion exists).
     PairedCompanionGuard,
+    /// The `.frm` source explicitly references its companion by name; a rename
+    /// would silently break that reference and no rewriting is authorized.
+    PairedReferenceGuard,
     /// An interrupted replacement left verified recovery data (`<name>.macrovix-old`
     /// with a valid recovery marker). The next mutation refuses until the
     /// operator restores or discards it explicitly.
@@ -47,6 +50,9 @@ impl ProjectError {
             }
             ProjectError::PairedCompanionGuard => {
                 "refusing to orphan the .frx companion of the .frm source; delete the companion explicitly first or operate on the pair"
+            }
+            ProjectError::PairedReferenceGuard => {
+                "the .frm source explicitly references its companion by name; renaming would break the reference and rewriting the source is not authorized"
             }
             ProjectError::StaleRecoveryData => {
                 "the previous save was interrupted; a .macrovix-old file holds recoverable prior content and must be restored or discarded explicitly before saving"
@@ -588,6 +594,13 @@ impl ProjectService {
             if companion_exists {
                 let companion_path = companion_source.unwrap();
                 let companion_target_path = target.with_extension("frx");
+                // Reference integrity: if the FRM source text explicitly names
+                // its companion file, a paired rename would silently break the
+                // reference and rewriting the source is not authorized — the
+                // operation refuses before anything moves.
+                if let Some(reference) = explicit_companion_reference(&source, &companion_path) {
+                    return Err(reference);
+                }
                 // A destination conflict on either half refuses the whole
                 // operation before anything moves.
                 if companion_target_path.exists() {
@@ -781,6 +794,29 @@ impl ProjectService {
         let _ = std::fs::remove_file(&marker);
         Ok(())
     }
+}
+
+/// Detect an explicit companion-name reference inside the FRM source text
+/// (ASCII and UTF-16 LE forms, case-insensitive). VBA pairs `.frm`/`.frx` by
+/// basename convention, but some forms reference the resource explicitly; a
+/// paired rename would then break the reference, and rewriting the source is
+/// not authorized, so the caller refuses.
+#[cfg(windows)]
+fn explicit_companion_reference(form_path: &Path, companion_path: &Path) -> Option<ProjectError> {
+    let bytes = std::fs::read(form_path).ok()?;
+    let companion_name = companion_path.file_name()?.to_string_lossy().to_lowercase();
+    let ascii = companion_name.as_bytes();
+    let utf16: Vec<u8> = companion_name
+        .encode_utf16()
+        .flat_map(|unit| unit.to_le_bytes())
+        .collect();
+    let lowercase = bytes.to_ascii_lowercase();
+    if lowercase.windows(ascii.len()).any(|window| window == ascii)
+        || lowercase.windows(utf16.len()).any(|window| window == utf16)
+    {
+        return Some(ProjectError::PairedReferenceGuard);
+    }
+    None
 }
 
 /// The reserved aside and recovery-marker paths for a document path.
