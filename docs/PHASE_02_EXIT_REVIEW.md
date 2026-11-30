@@ -63,13 +63,23 @@ no VBA execution, no laboratory GMS modification occurred during Phase 2.
 
 ## Remaining items (not marked complete)
 
-1. **Editor groups and split editors** (T2-05 remainder): multiple groups, horizontal/vertical splits, moving documents between groups, shared models across groups, group-aware session persistence. Single-group tabbed editing, safe dirty-tab closure, resizable panels and persistent panel dimensions are complete.
-2. **Encoding-aware save UI** (T2-07 remainder): explicit encoding selection for legacy windows-1252 sources, lossy-conversion refusal, BOM/line-ending-aware saving. Verbatim byte round-trips and metadata reporting are complete at the service level; the UI always edits/saves UTF-8 text today.
-3. **Conflict comparison interface** (T2-07 remainder): side-by-side editor-vs-disk compare with explicit reload/keep/merge actions. Conflict DETECTION with redacted presentation and on-disk preservation is complete and verified; the resolved save already re-enters the authoritative revision checks.
-4. **Controlled workspace replacement** (T2-09 remainder): preview, per-file revision validation and explicit confirmation over selected search results. The underlying authorized per-file save with revision verification exists; the aggregated UI does not.
-5. **Recovery-buffer restore/compare/discard UI** (T2-08 remainder): the refusing persistence layer, explicit discard API and fingerprint-consistency checks are complete; the presentation surface is not.
-6. **Live qualified read-only native connection state** (T2-10 remainder): the recorded-evidence representation is complete; the live state is gated on an operator-issued native grant and was never established during Phase 2 verification.
-7. **CSP `style-src` for Monaco — BLOCKED** (reported in [PHASE_02_PERMISSION_DIFF.md](PHASE_02_PERMISSION_DIFF.md) §6): Monaco's inline `style` attributes are layout-dependent and non-deterministic (11 distinct hashes over 57 messages in one session), so the approved four-hash allowance cannot cover them without `unsafe-inline` or an unbounded dynamic-style grant. CSP unchanged.
+1. **CSP `style-src-elem`/`style-src-attr` decision (operator gate)** — the
+   SecurityPolicyViolationEvent investigation (section 8 of the final report)
+   traced every violation to first-party bundled code (`style-src-elem` and
+   `style-src-attr`, both from `assets/index-*.js` — Monaco inside our own
+   bundle; 58 violations over a full editing session, 112 live inline style
+   attributes of which the Monaco editor surface owns the majority). The CSP
+   is unchanged pending the operator decision on the narrowly scoped
+   `style-src-attr` allowance; editing and saving work without it.
+2. **Editor group resizing by drag** — groups render side-by-side/below with
+   equal flex basis; drag-to-resize handles are not implemented (splits,
+   close-group, move-to-next-group, shared models and group persistence are).
+3. **Per-document encoding metadata for recovery buffers created before an
+   encoding change** — recovery records store the encoding at snapshot time;
+   restore uses UTF-8 for recovered content (recorded limitation).
+4. **Live qualified read-only native connection state** — gated on an
+   operator-issued native grant and intentionally never established during
+   Phase 2 verification.
 
 ## Constraints honored
 
