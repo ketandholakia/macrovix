@@ -500,6 +500,37 @@ try {
     await secondPage.getByRole("button", { name: "Disconnect mock" }).click();
     await secondPage.getByRole("status").filter({ hasText: "Offline" }).waitFor({ timeout: 20_000 });
 
+    // 20. Controlled replacement: the preview-time revision is authoritative.
+    // A file modified externally between preview and replacement is rejected
+    // with its external content preserved; nothing is re-read behind the user.
+    await secondPage.getByRole("button", { name: "Search" }).click();
+    await secondPage.getByLabel("Search pattern").fill("externally changed");
+    await secondPage.locator(".sidebar").getByRole("button", { name: "Search" }).click();
+    await secondPage.locator("ul[aria-label='Search results'] li", { hasText: "main.bas" }).waitFor({ timeout: 20_000 });
+    // External modification AFTER the preview (the search performed the read).
+    const secondPath = path.join(stateDirectory, "projects", "untitled-project", "src", "main.bas");
+    const externalContent = (await readFile(secondPath, "utf8")).replace(
+      "' externally changed",
+      "' externally changed\r\n' externally modified after preview",
+    );
+    await writeFile(secondPath, externalContent, "utf8");
+    await secondPage.getByLabel("Replacement text").fill("replaced marker");
+    secondPage.once("dialog", (dialog) => void dialog.accept());
+    await secondPage.getByRole("button", { name: "Replace All…" }).click();
+    await secondPage.locator("p[aria-label='Replacement result']").waitFor({ timeout: 20_000 });
+    const replacementResult = await secondPage.locator("p[aria-label='Replacement result']").textContent();
+    check(
+      "stale replacement rejected per file",
+      replacementResult.includes("0 file(s) replaced") && replacementResult.includes("1 skipped/failed"),
+      replacementResult ?? "",
+    );
+    const secondOnDisk = await readFile(secondPath, "utf8");
+    check(
+      "external content preserved after the rejected replacement",
+      secondOnDisk.includes("externally modified after preview") && !secondOnDisk.includes("replaced marker"),
+    );
+    await shoot(secondPage, "20-replacement-stale.png");
+
     // 19. Graceful shutdown via WM_CLOSE through the window (child.kill is the
     // harness equivalent; the app closes its own handles).
     await secondPage.close();
