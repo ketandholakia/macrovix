@@ -19,6 +19,28 @@ export interface CreatedProject {
   manifestPath: string;
 }
 
+/** Mirrors the generated LayoutState contract (exact fields, no extras). */
+export interface WorkbenchLayoutState {
+  sidebarWidth?: number;
+  bottomPanelHeight?: number;
+  openTabs: { documentKey: string; relativePath: string }[];
+  activeTabKey?: string;
+}
+
+export interface RecentProject {
+  projectId: string;
+  name: string;
+  manifestPath: string;
+  openedUtc: string;
+}
+
+export interface ProjectState {
+  registration: { projectId: string; name: string; manifestPath: string; createdUtc: string };
+  session: WorkbenchLayoutState | null;
+  layout: WorkbenchLayoutState | null;
+  recoveryBuffers: unknown[];
+}
+
 export class ProductionWorkbenchAdapter {
   private projectId?: string;
   /** Last-read revision per relative path (case-insensitive keys). */
@@ -93,6 +115,35 @@ export class ProductionWorkbenchAdapter {
 
   get projectName(): string {
     return this.currentProjectId ?? "";
+  }
+
+  /** Attach to an already-registered project (reopen path). */
+  openProject(projectId: string): void {
+    this.projectId = projectId;
+    this.revisions.clear();
+  }
+
+  async recentProjects(): Promise<RecentProject[]> {
+    const result = await invoke<{ recent: RecentProject[] }>("workbench_list_projects");
+    return result.recent;
+  }
+
+  async projectState(projectId: string): Promise<ProjectState> {
+    return invoke<ProjectState>("workbench_project_state", {
+      args: { projectId },
+    });
+  }
+
+  async saveEditorSession(layout: WorkbenchLayoutState): Promise<void> {
+    await invoke("workbench_save_editor_session", {
+      args: { projectId: this.requireProjectId(), layout },
+    });
+  }
+
+  async saveLayout(layout: WorkbenchLayoutState): Promise<void> {
+    await invoke("workbench_save_layout", {
+      args: { projectId: this.requireProjectId(), layout },
+    });
   }
 
   private requireProjectId(): string {

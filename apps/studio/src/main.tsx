@@ -6,7 +6,7 @@ import {
   type ActivityView, type EditorTab, type MockSession, type OutputEntry, type Settings, type Theme,
 } from "./bridge";
 import { MockWorkbenchAdapter } from "./mock-adapter";
-import { ProductionWorkbenchAdapter } from "./workbench-api";
+import { ProductionWorkbenchAdapter, type WorkbenchLayoutState } from "./workbench-api";
 import { ModelRegistry, VBA_LANGUAGE_CONFIG, VBA_MONARCH_LANGUAGE } from "./editor";
 import * as monaco from "monaco-editor";
 import "./styles.css";
@@ -43,9 +43,13 @@ function Workbench() {
   const [outputEntries, setOutputEntries] = useState<OutputEntry[]>([]);
   const [tree, setTree] = useState<Record<string, DirEntries>>({});
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [newFileName, setNewFileName] = useState("");
+  const [searchPattern, setSearchPattern] = useState("");
+  const [searchResults, setSearchResults] = useState<{ relativePath: string; line: number; text: string }[]>([]);
   const modelRegistry = useMemo(() => new ModelRegistry(), []);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<HTMLDivElement | null>(null);
+  const restoreAttempted = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -93,6 +97,160 @@ function Workbench() {
       setView("explorer");
     } catch {
       setError("The project could not be created.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Startup restore: reopen the most recent project with its persisted editor
+  // session and layout. Runs once; a production-only adapter requirement.
+  useEffect(() => {
+    if (busy || restoreAttempted.current) return;
+    if (adapter instanceof MockWorkbenchAdapter) return;
+    restoreAttempted.current = true;
+    (async () => {
+      try {
+        const recent = await adapter.recentProjects();
+        const latest = recent[0];
+        if (!latest) return;
+        adapter.openProject(latest.projectId);
+        setProjectName(latest.name);
+        await loadChildren("");
+        setExpanded(new Set([""]));
+        const state = await adapter.projectState(latest.projectId);
+        if (state.layout?.sidebarWidth) setSidebarWidth(state.layout.sidebarWidth);
+        if (state.layout?.bottomPanelHeight) setPanelHeight(state.layout.bottomPanelHeight);
+        const session = state.session ?? state.layout;
+        if (session) {
+          const restored: EditorTab[] = [];
+          for (const tab of session.openTabs) {
+            try {
+              const bytes = await adapter.readDocument(tab.relativePath);
+              const content = new TextDecoder().decode(bytes);
+              const key = tab.relativePath.toLowerCase();
+              modelRegistry.getOrCreate(key, tab.relativePath, content);
+              restored.push({ documentKey: key, relativePath: tab.relativePath, content, dirty: false });
+            } catch {
+              // The file no longer exists; the session entry is skipped.
+            }
+          }
+          setTabs(restored);
+          if (session.activeTabKey) {
+            setActiveTabKey(session.activeTabKey.toLowerCase());
+          } else {
+            setActiveTabKey(restored.at(-1)?.documentKey);
+          }
+          setView("explorer");
+          addOutputEntry("info", `Reopened "${latest.name}" with ${restored.length} document(s).`);
+        }
+      } catch {
+        // No project, no authorization or an offline store: stay on welcome.
+      }
+    })();
+  }, [busy, adapter, modelRegistry]);
+
+  // Debounced editor-session persistence (tabs + active document).
+  useEffect(() => {
+    if (adapter instanceof MockWorkbenchAdapter) return;
+    if (!adapter.currentProjectId) return;
+    const handle = window.setTimeout(() => {
+      const layout: WorkbenchLayoutState = {
+        openTabs: tabs.map((tab) => ({ documentKey: tab.documentKey, relativePath: tab.relativePath })),
+        ...(activeTabKey ? { activeTabKey } : {}),
+      };
+      adapter.saveEditorSession(layout).catch(() => {
+        addOutputEntry("warn", "The editor session could not be persisted.");
+      });
+    }, 400);
+    return () => window.clearTimeout(handle);
+  }, [adapter, tabs, activeTabKey]);
+
+  // Debounced layout persistence (dimensions + tab list).
+  useEffect(() => {
+    if (adapter instanceof MockWorkbenchAdapter) return;
+    if (!adapter.currentProjectId) return;
+    const handle = window.setTimeout(() => {
+      const layout: WorkbenchLayoutState = {
+        sidebarWidth,
+        bottomPanelHeight: panelHeight,
+        openTabs: tabs.map((tab) => ({ documentKey: tab.documentKey, relativePath: tab.relativePath })),
+        ...(activeTabKey ? { activeTabKey } : {}),
+      };
+      adapter.saveLayout(layout).catch(() => {
+        addOutputEntry("warn", "The layout could not be persisted.");
+      });
+    }, 400);
+    return () => window.clearTimeout(handle);
+  }, [adapter, tabs, activeTabKey, sidebarWidth, panelHeight]);
+
+  async function createFile() {
+    const name = newFileName.trim();
+    if (!name) return;
+    const relative = tree[""]?.some((entry) => !entry.isDirectory && entry.relativePath.split("/").pop() === name)
+      ? `src/${name}`
+      : `src/${name}`;
+    setBusy(true);
+    setError("");
+    try {
+      await adapter.saveDocument(relative, new TextEncoder().encode(""));
+      setNewFileName("");
+      await loadChildren("");
+      await openFile(relative);
+      addOutputEntry("info", `Created ${relative}.`);
+    } catch {
+      setError(`The file "${relative}" could not be created.`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Bounded workspace search through the authorized read-only commands. */
+  async function runSearch() {
+    const pattern = searchPattern.toLowerCase();
+    if (!pattern) return;
+    setBusy(true);
+    setError("");
+    setSearchResults([]);
+    try {
+      const MAX_FILES = 64;
+      const MAX_BYTES = 256 * 1024;
+      const results: { relativePath: string; line: number; text: string }[] = [];
+      const queue = [""];
+      let visited = 0;
+      while (queue.length > 0 && visited < MAX_FILES && results.length < 20) {
+        const current = queue.shift()!;
+        const entries = tree[current] ?? (await adapter.listDirectory(current));
+        setTree((prev) => ({ ...prev, [current]: entries }));
+        for (const entry of entries) {
+          if (entry.isDirectory) {
+            if (queue.length < 16) queue.push(entry.relativePath);
+            continue;
+          }
+          if (visited >= MAX_FILES) break;
+          visited += 1;
+          if (!/\.(bas|cls|frm|md|json|txt)$/i.test(entry.relativePath)) continue;
+          const bytes = await adapter.readDocument(entry.relativePath);
+          if (bytes.length > MAX_BYTES) continue;
+          const text = new TextDecoder().decode(bytes);
+          const lines = text.split(/\r\n|\n|\r/);
+          for (let index = 0; index < lines.length; index += 1) {
+            const line = lines[index];
+            if (line !== undefined && line.toLowerCase().includes(pattern)) {
+              results.push({
+                relativePath: entry.relativePath,
+                line: index + 1,
+                text: line.trim(),
+              });
+              if (results.length >= 20) break;
+            }
+          }
+          if (results.length >= 20) break;
+        }
+      }
+      setSearchResults(results);
+      addOutputEntry("info", `Searched ${visited} file(s); ${results.length} match(es).`);
+    } catch {
+      setError("The workspace search could not be completed.");
     } finally {
       setBusy(false);
     }
@@ -320,7 +478,19 @@ function Workbench() {
           <div className="sidebar-section">
             <h3>Project Explorer</h3>
             {projectName ? (
-              <ul aria-label="Project files">{renderTree("", 0)}</ul>
+              <>
+                <div className="explorer-actions">
+                  <input
+                    aria-label="New file name"
+                    placeholder="Name.bas"
+                    value={newFileName}
+                    onChange={(event) => setNewFileName(event.currentTarget.value)}
+                    onKeyDown={(event) => { if (event.key === "Enter") void createFile(); }}
+                  />
+                  <button onClick={() => void createFile()} disabled={busy || !newFileName.trim()}>New File</button>
+                </div>
+                <ul aria-label="Project files">{renderTree("", 0)}</ul>
+              </>
             ) : (
               <p>No project open.</p>
             )}
@@ -329,7 +499,28 @@ function Workbench() {
         {view === "search" && (
           <div className="sidebar-section">
             <h3>Search</h3>
-            <p>Search arrives with the command registry slice.</p>
+            <div className="explorer-actions">
+              <input
+                aria-label="Search pattern"
+                placeholder="Search the workspace"
+                value={searchPattern}
+                onChange={(event) => setSearchPattern(event.currentTarget.value)}
+                onKeyDown={(event) => { if (event.key === "Enter") void runSearch(); }}
+              />
+              <button onClick={() => void runSearch()} disabled={busy || !searchPattern}>Search</button>
+            </div>
+            <ul aria-label="Search results">
+              {searchResults.map((result) => (
+                <li key={`${result.relativePath}:${result.line}`}>
+                  <button className="tree-file" onClick={() => void openFile(result.relativePath)}>
+                    {result.relativePath}:{result.line} — {result.text.slice(0, 60)}
+                  </button>
+                </li>
+              ))}
+              {searchResults.length === 0 && searchPattern.length > 0 && !busy && (
+                <li>No matches.</li>
+              )}
+            </ul>
           </div>
         )}
         {view === "settings" && (

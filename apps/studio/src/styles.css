@@ -71,6 +71,16 @@ header {
 .sidebar-section h3, .sidebar-section h4 { margin: 0.2rem 0 0.5rem; }
 .sidebar-section label { display: flex; flex-direction: column; gap: 0.3rem; }
 .sidebar-section ul { list-style: none; margin: 0; padding: 0; }
+.explorer-actions { display: flex; gap: 0.3rem; margin-bottom: 0.5rem; }
+.explorer-actions input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.3rem 0.5rem;
+  font: inherit;
+  background: Field;
+  color: FieldText;
+  border: 1px solid ButtonBorder;
+}
 .tree-dir, .tree-file, .tree-loading {
   display: block;
   width: 100%;
