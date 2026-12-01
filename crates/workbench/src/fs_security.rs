@@ -85,6 +85,50 @@ unsafe extern "system" {
         fileinformation: *const u8,
         buffersize: u32,
     ) -> i32;
+    fn ReplaceFileW(
+        replacedfilename: *const u16,
+        replacementfilename: *const u16,
+        backupfilename: *const u16,
+        flags: u32,
+        exclude: *mut core::ffi::c_void,
+        reserved: *mut core::ffi::c_void,
+    ) -> i32;
+    fn GetLastError() -> u32;
+}
+
+/// Replace an existing same-volume file using Win32 ReplaceFileW. Callers
+/// must hold verified ancestor identities, own an exclusive same-directory
+/// replacement file, and provide a unique backup path for reconciliation.
+pub(crate) fn replace_file_with_backup(
+    replaced: &Path,
+    replacement: &Path,
+    backup: &Path,
+) -> Result<(), u32> {
+    let replaced: Vec<u16> = replaced.as_os_str().encode_wide().chain(Some(0)).collect();
+    let replacement: Vec<u16> = replacement
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    let backup: Vec<u16> = backup.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: all paths are owned, NUL-terminated UTF-16 buffers for the
+    // duration of the call. The reserved parameters are documented as null.
+    let ok = unsafe {
+        ReplaceFileW(
+            replaced.as_ptr(),
+            replacement.as_ptr(),
+            backup.as_ptr(),
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if ok != 0 {
+        Ok(())
+    } else {
+        // SAFETY: GetLastError is valid immediately after the failed API call.
+        Err(unsafe { GetLastError() })
+    }
 }
 
 /// `BY_HANDLE_FILE_INFORMATION` (winbase.h). All fields are 4-byte DWORDs with
@@ -102,6 +146,41 @@ struct ByHandleFileInformation {
     nnumberoflinks: u32,
     nfileindexhigh: u32,
     nfileindexlow: u32,
+}
+
+pub(crate) struct HandleFileInfo {
+    pub identity: FileIdentity,
+    pub number_of_links: u32,
+}
+
+/// Query the identity, reparse attributes and hard-link count from an already
+/// opened handle so callers do not race a path-based metadata lookup.
+pub(crate) fn handle_file_info(file: &std::fs::File) -> Result<HandleFileInfo, ProjectError> {
+    let mut info = ByHandleFileInformation {
+        dwfileattributes: 0,
+        ftcreationtime: [0; 2],
+        ftlastaccesstime: [0; 2],
+        ftlastwritetime: [0; 2],
+        dvolumeserialnumber: 0,
+        nfilesizehigh: 0,
+        nfilesizelow: 0,
+        nnumberoflinks: 0,
+        nfileindexhigh: 0,
+        nfileindexlow: 0,
+    };
+    // SAFETY: the File owns a valid Windows handle and info is the exact
+    // BY_HANDLE_FILE_INFORMATION output layout used by the API.
+    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+    if ok == 0 {
+        return Err(ProjectError::Io);
+    }
+    Ok(HandleFileInfo {
+        identity: FileIdentity {
+            volume_serial: info.dvolumeserialnumber,
+            index: ((info.nfileindexhigh as u64) << 32) | u64::from(info.nfileindexlow),
+        },
+        number_of_links: info.nnumberoflinks,
+    })
 }
 
 /// `FILE_RENAME_INFO` (winbase.h): the fixed header is written manually into a

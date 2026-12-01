@@ -1,8 +1,9 @@
 //! Bounded, read-only Git inspection for a registered workspace.
 //!
-//! This module is not wired to a Tauri command until the incremental command
-//! permission proposal is approved. It invokes only fixed Git argument shapes,
-//! never a shell or caller-provided arguments, and limits process time/output.
+//! Read-only inspection is wired to the two approved Tauri commands. Mutation
+//! mechanics are framework-independent and remain unregistered until separate
+//! T3-12 permission approval. All Git calls use structured arguments and bounded
+//! process execution.
 
 use serde::Serialize;
 use std::{
@@ -54,6 +55,8 @@ pub struct GitDiff {
     pub staged: String,
     pub unstaged: String,
 }
+
+pub mod mutation;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GitInspectionError {
@@ -233,6 +236,7 @@ fn inspect_workspace_with_executable(
 
 struct WorkspaceContext {
     root: PathBuf,
+    repo_root: PathBuf,
     workspace_prefix: String,
 }
 
@@ -278,6 +282,7 @@ fn workspace_context(
 
     Ok(WorkspaceContext {
         root,
+        repo_root,
         workspace_prefix,
     })
 }
@@ -552,6 +557,16 @@ fn run_git_allow_status(
     args: &[&str],
     max_bytes: usize,
 ) -> Result<(Vec<u8>, ExitStatus), GitInspectionError> {
+    run_git_allow_status_with_env(executable, root, args, max_bytes, &[])
+}
+
+fn run_git_allow_status_with_env(
+    executable: &Path,
+    root: &Path,
+    args: &[&str],
+    max_bytes: usize,
+    extra_env: &[(&std::ffi::OsStr, &std::ffi::OsStr)],
+) -> Result<(Vec<u8>, ExitStatus), GitInspectionError> {
     let mut command = Command::new(executable);
     command
         .args(args)
@@ -571,6 +586,9 @@ fn run_git_allow_status(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    for (key, value) in extra_env {
+        command.env(key, value);
+    }
     let mut child = command.spawn().map_err(|_| GitInspectionError::Failed)?;
     let stdout = child.stdout.take().ok_or(GitInspectionError::Failed)?;
     let exceeded = Arc::new(AtomicBool::new(false));

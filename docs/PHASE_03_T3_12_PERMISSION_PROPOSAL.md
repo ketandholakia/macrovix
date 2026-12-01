@@ -1,9 +1,9 @@
 # T3-12 explicit Git stage/commit permission proposal
 
-Status: **PROPOSED — NOT APPROVED, NOT IMPLEMENTED, NOT REGISTERED, NOT
-ACTIVATED.** T3-11's read-only commands are active (exact 27-entry ACL); this
-proposal remains a separate future approval. No Git mutation command or
-permission is currently available.
+Status: **T3-12 IN PROGRESS — NOT APPROVED, NOT REGISTERED, NOT ACTIVATED.**
+T3-11's read-only commands remain active (exact 27-entry ACL). The
+framework-independent Rust prototype and disposable tests are not a qualified
+or callable app service. Production mutation activation remains unauthorized.
 
 ## Proposed incremental scope
 
@@ -15,8 +15,8 @@ permission is currently available.
 | Authorization | Both capability permission and per-call Rust policy. Require a registered project, trusted workspace, and a live `workbench_write` grant for every mutation. No trust or grant is inferred from UI confirmation. |
 | Stage input | Bounded, explicit list of workspace-relative paths; validate containment and use literal pathspecs. No `--all`, `-A`, wildcard, or caller-supplied option. Refuse unsupported/untracked edge cases rather than widening scope. |
 | Commit input | Bounded, non-empty operator-authored message; commit only the explicitly staged index state. No implicit stage-all, amendment, signing configuration, or identity/credential collection. |
-| Hook/security decision | Commit hooks are untrusted repository code and will not run from the app. If a separately approved app-driven commit implementation is ever pursued, it must disable hooks for that invocation only by directing `core.hooksPath` to a verified empty directory owned by the operation, never edit/delete an existing hook, user/global Git configuration or repository configuration, and disclose in the confirmation UI that hooks are bypassed. A disposable-repository sentinel suite must prove pre-commit, prepare-commit-msg, commit-msg, post-commit and reference-transaction sentinels do not run, the existing hooks/config remain byte-identical, and ordinary user Git operations remain unaffected. Any inability to establish the operation-scoped override fails closed. This is a design decision only; no commit implementation or permission is approved. |
-| Recovery | Surface exact success/failure state; never automatically retry an ambiguous commit. Reconcile the resulting HEAD/index/status before offering another mutation. |
+| Hook/security decision | Commit hooks are untrusted repository code and will not run from the app. The unregistered prototype disables hooks for its local commit operation only by directing `core.hooksPath` to a verified empty directory; it does not edit existing hooks or configuration. The disposable-repository sentinel suite must prove pre-commit, prepare-commit-msg, commit-msg, post-commit and reference-transaction sentinels do not run, existing hooks/config remain byte-identical, and ordinary user Git operations remain unaffected. Confirmation must disclose the bypass. Any inability to establish the operation-scoped override fails closed. This is a design decision only; no command or permission is approved. |
+| Recovery | Surface exact success/failure state; never automatically retry an ambiguous commit. Reconcile the resulting HEAD/index/status before offering another mutation. Index installation must be atomic or have a durable, tested recovery protocol; deleting the old index as a fallback is prohibited. |
 | Tests | Permission-denial and missing-grant cases; literal path containment; stage only explicit selected files; commit-message bounds; unchanged unrelated files; operation-scoped hook bypass with sentinel tests in disposable repositories only; ambiguous failure no replay; deny push/reset/force command shapes. Never exercise app-driven commits in a user repository. |
 
 ## Exact proposed permission diff
@@ -70,10 +70,185 @@ Only after T3-11 activation and separate approval:
 +commands.deny = ["git_commit"]
 ```
 
-No production command wiring, stage/commit implementation, dependency,
+No production command wiring, approved stage/commit implementation, dependency,
 migration, privilege exception, push, or unrelated Git behavior is authorized
 by this proposal. A disposable-repository mechanics probe may validate Git's
 fixed-argument and operation-scoped hook-override semantics; it does not test
 the MacroVix implementation or authorize production mutation. The hook policy
 above requires separate review of exact implementation and tests before any
 stage/commit permission activation.
+
+## Current prototype status (2026-12-01)
+
+The unregistered Rust service prototype uses explicit literal-path staging, exact
+selected-file hashes, staged-diff preview, state tokens, per-boundary
+authorization callbacks, and local commit creation without invoking hooks.
+The focused disposable-repository mutation suite is **15/15**. Windows
+installation of an existing index uses `ReplaceFileW` with a unique
+same-directory backup; the disposable compatible-reader case passes, and an
+incompatible reader returns Win32 sharing violation 32 without changing the
+index. The previous index backup is verified before cleanup, and a leftover
+`index.macrovix-recovery-*` artifact blocks further staging/commits. Unborn
+repositories use fail-if-exists handle-relative rename.
+
+Failure injection covers candidate preparation, lock acquisition, the boundary
+before installation, and immediately after `ReplaceFileW`; the latter proves
+the backup artifact is retained and another mutation is refused. This is not
+yet a qualified recovery guarantee: it does not simulate process termination
+at every replacement/backup-cleanup instruction, and broader durability and
+outcome-classification tests remain required. The mutation suite also passed
+three consecutive runs with 16 test threads. No claim is made about network or
+non-NTFS filesystems. The module remains unregistered; the
+exact ACL is still 27. The prototype is not app-service qualification, mutation
+authorization, or permission approval. Existing configured hooks are never
+modified, and commits must disclose the operation-scoped hook bypass.
+
+## Windows index installation and sharing diagnosis
+
+The original `ERROR_SHARING_VIOLATION` (32) was not permission to weaken the
+workspace filesystem gate. The first self-conflict came from holding ordinary
+read-only-share directory handles across Git's staging/install operation.
+Windows sharing is symmetric: Git's lock/index opens requested access not
+allowed by those handles. Git-specific directory pins now use
+`VerifiedHandle::open_pinned_directory`: `GENERIC_READ` with
+`FILE_SHARE_READ | FILE_SHARE_WRITE` (no `FILE_SHARE_DELETE`). This permits
+creation/replacement of children while preventing rename/deletion of the
+verified workspace and `.git` directories. Selected source files remain
+separately pinned with their restrictive read-only sharing; no global
+`fs_security` share mode was relaxed.
+
+The conventional `.git/index.lock` is acquired with create-new/exclusive
+semantics (`CREATE_NEW` through `OpenOptions::create_new`) and a Windows
+`FILE_SHARE_READ` share mode. The open handle's volume/file identity is recorded.
+Git stages only explicit literal paths in a private temporary index; the
+candidate is hashed and its staged paths/diff validated. After rechecking the
+preview token, source hashes, authorization and pinned directory identities,
+the candidate bytes are written to `index.lock` and `sync_all` is called. The
+lock handle is closed only for installation; the owned lock is disarmed only
+after verified install, or when an ambiguous recovery artifact must be
+preserved. Ordinary cleanup reopens the path and deletes only if its handle
+identity matches the recorded identity.
+
+For an existing index, the old path-based handle rename failed when a compatible
+reader denied delete sharing. The replacement now calls Win32 `ReplaceFileW`
+with `index` as the replaced file, `index.lock` as replacement and a unique
+same-directory recovery backup. A compatible reader that shares delete can
+coexist; an incompatible reader fails with 32 and leaves the old index intact.
+After success the service verifies the installed candidate digest, backup
+digest, and absence of `index.lock`; it reads the backup through a verified
+handle and removes only that verified backup. Any partial/ambiguous state
+returns recovery-required and retains the backup. No delete-then-rename fallback
+exists. For an unborn index, a verified candidate handle uses
+`SetFileInformationByHandle(FILE_RENAME_INFO)` with fail-if-exists semantics.
+
+The correction and its boundaries are implemented in:
+
+* `crates/workbench/src/git/mutation.rs` — private-index staging, operation
+  authorization and source revalidation, exclusive lock ownership, Windows
+  replacement/backup verification, commit journal and read-only reconciliation.
+* `crates/workbench/src/git.rs` — repository-root context and a narrowly scoped
+  environment extension for the already allowlisted Git child process; the
+  absolute executable/version/hash pin and sanitized environment remain.
+* `crates/workbench/src/fs_security.rs` — only the Git-specific `ReplaceFileW`
+  wrapper and handle-derived identity/link-count query were added. Existing
+  workspace target/ancestor pins, reparse rejection, containment checks,
+  revision handling and interrupted replacement recovery are unchanged.
+
+Verified behavior is limited to the disposable NTFS tests described below.
+Architectural assumptions are that cooperating Git writers honor `index.lock`
+and that local NTFS `ReplaceFileW` provides atomic name visibility. A
+non-cooperating process can race the path-based replacement; digest/backup
+verification detects many such races after the syscall but cannot prevent every
+external write. Such a result is recovery-required; the preserved backup is not
+automatically restored over a changed index.
+
+## Process-termination and commit recovery qualification
+
+The test binary can launch an isolated child test process with an explicit
+checkpoint name. The child writes and flushes a temporary checkpoint record,
+atomically renames it into place, then blocks on its private stdin pipe. The
+parent observes that record, captures artifact identities where applicable,
+and calls `kill` only on that exact paused test child. No Git child is active at
+these barriers; unrelated Git processes and CorelDRAW are never terminated.
+
+Staging checkpoints cover before lock acquisition, after lock acquisition,
+during private candidate preparation, after candidate validation, immediately
+before install, after `ReplaceFileW` but before backup cleanup, after install,
+and before success reporting. The restart assertions check semantic index
+entries/tree, unrelated staged files, selected staged bytes, unchanged working
+files, valid Git connectivity, index-lock identity and temporary/backup
+artifacts. An orphan `index.lock` is never auto-removed: because the service
+cannot distinguish its dead operation from a foreign process using only the
+filename, it reports Busy and requires operator inspection. A verified
+`index.macrovix-recovery-*` backup blocks further mutation; automatic restore or
+discard is not implemented.
+
+A separate concurrent-writer test pauses before MacroVix lock acquisition,
+stages a different file with a second Git process, and resumes the owned child.
+The stale-state gate preserves the external writer's exact index bytes and
+staged path, refuses MacroVix's operation, and leaves working files unchanged.
+The test removes its private candidate only after checking its captured handle
+identity.
+
+Commit attempts create `.git/macrovix-commit-recovery.log` exclusively before
+object creation, and append/sync intent, object id, reference-update intent and
+published-reference events. A surviving marker blocks stage and commit. The
+read-only `reconcile_commit_recovery` inspection classifies a recorded attempt
+as no commit object created, object unreferenced, reference published, or
+outcome uncertain by validating the commit object's tree/parent and inspecting
+the recorded branch. It never clears the marker, resets a ref, or retries.
+Successful commits remove the marker only after observing the expected local
+ref and `HEAD`; if the success response is then lost, the old preview cannot be
+reused because the staged state/HEAD changed. Test checkpoints cover before and
+after commit-object creation, before and after the local reference update, and
+before success-result reporting. The tests verify HEAD, branch, parent, tree,
+index entries and worktree after restart, and prove a retry does not advance
+HEAD again.
+
+These are **process-termination** tests, not operating-system crash or
+power-loss tests. `sync_all`/`FlushFileBuffers` is used for the candidate index
+and each journal event; `ReplaceFileW` is called with flags `0`, not a claimed
+write-through/power-loss mode. No parent-directory flush is performed or
+qualified. The tests establish no sudden-power-loss guarantee. Git's normal
+index/ref lock and object recovery behavior remains applicable; interrupted
+artifacts are preserved for explicit reconciliation. Atomic visibility,
+process-crash consistency, buffer flushing and power-loss durability are
+separate claims; only the first three are partially evidenced here, and
+operating-system crash durability is not established.
+
+## Filesystem security and authorization reconciliation
+
+The diff does not change ordinary `VerifiedHandle::open_pinned`,
+`open_pinned_directory`, `pin_ancestors`, `WorkspaceGuard`, revision tokens,
+reparse-point handling, containment, hard-link policy or workspace replacement
+recovery. Git refuses selected hard-linked and reparse files as a stricter
+operation-specific limitation. Existing filesystem security tests run in the
+workspace suite. Stage/commit require both the future Tauri capability and a
+live Rust per-call authorizer for the registered workspace/project, trusted
+workspace, and unexpired/unrevoked `workbench_write` grant. Read-only access,
+UI confirmation and the mutation snapshot do not confer permission. The
+prototype checks authorization initially and again immediately before its
+mutation boundary; its tests cover denial and revocation. No app command
+invokes this service.
+
+Git child execution remains bound to the pinned absolute Git executable,
+qualified version and SHA-256; fixed argument arrays; sanitized allowlisted
+environment; null stdin by default; bounded output and time; no shell, network,
+push, arbitrary subcommands, external filters, signing tools or repository
+hooks. Commit hooks are bypassed only for that operation through a verified
+empty `core.hooksPath`, with explicit future UI disclosure required.
+
+## Qualification record and remaining gates
+
+The original 15 mutation cases remain preserved; the expanded disposable
+mutation suite contains 20 tests. Stage and commit process-termination
+checkpoint tests each passed twice with 16-thread scheduling. The full
+`scripts/verify.ps1` run passed, including workspace tests (workbench 146 passed,
+1 ignored), and both real-window suites passed (desktop-workbench 71 checks;
+Git inspection 6/6). The independent concurrent-writer test, formatting and
+strict workspace clippy passed. The pre-existing large Monaco bundle and
+synthetic MIDL optional-parameter warnings remain. Process termination does
+not establish OS-crash or power-loss durability; no power-failure simulation
+was performed. Production activation remains blocked pending explicit
+permission/product integration approval and any separately required
+durability qualification.
