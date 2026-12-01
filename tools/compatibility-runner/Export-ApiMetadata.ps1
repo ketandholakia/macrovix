@@ -27,7 +27,8 @@
 param(
     [string[]] $TypeLibraryPath = @('C:\Program Files\Corel\CorelDRAW Graphics Suite 2021\Programs64\TypeLibs\VGCoreAuto.tlb'),
     [string] $ProductVersion = '23.5.0.506',
-    [string] $OutputPath = (Join-Path $env:LOCALAPPDATA "com.macrovix.studio/api-metadata/$ProductVersion.json")
+    [string] $OutputPath = (Join-Path $env:LOCALAPPDATA "com.macrovix.studio/api-metadata/$ProductVersion.json"),
+    [string] $DiagnosticsPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -57,6 +58,7 @@ if (-not ('MacroVix.Metadata.ApiMetadataExporter' -as [type])) {
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
@@ -74,6 +76,9 @@ namespace MacroVix.Metadata
         private const int MaxNameChars = 255;
         private const int MaxTypes = 4096;
         private const int MaxMembersPerType = 512;
+        private const int MaxFunctionDescriptorsPerType = 4096;
+        private const int MaxVariableDescriptorsPerType = 4096;
+        private const int MaxImplementedTypesPerType = 128;
         private const int MaxParametersPerMember = 64;
         private const int MaxDescriptorDepth = 16;
         private static int typeInfosVisited;
@@ -93,7 +98,80 @@ namespace MacroVix.Metadata
         private static int functionDescriptorsReleased;
         private static int variableDescriptorsAcquired;
         private static int variableDescriptorsReleased;
+        private static int libraryAttributesAcquired;
+        private static int libraryAttributesReleased;
+        private static int referencedTypeInfosAcquired;
+        private static int referencedTypeInfosReleased;
+        private static int typeLibrariesAcquired;
+        private static int typeLibrariesReleased;
+        private static int typeInfosAcquired;
+        private static int typeInfosReleased;
+        private static int currentTypeInfoIndex = -1;
+        private static int currentMemberIndex = -1;
+        private static int currentVariableIndex = -1;
+        private static FileStream diagnosticStream;
+        private static StreamWriter diagnosticWriter;
+        private static int diagnosticLines;
+        private static long diagnosticBytes;
+        private const int MaxDiagnosticLines = 100000;
+        private const long MaxDiagnosticBytes = 16 * 1024 * 1024;
         public static string LastStatistics { get; private set; } = string.Empty;
+
+        public static void ConfigureDiagnostics(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                throw new ArgumentException("A diagnostic path is required.");
+            diagnosticStream = new FileStream(
+                path, FileMode.CreateNew, FileAccess.Write, FileShare.Read,
+                4096, FileOptions.WriteThrough);
+            diagnosticWriter = new StreamWriter(diagnosticStream, new UTF8Encoding(false));
+            diagnosticLines = 0;
+            diagnosticBytes = 0;
+            WriteCheckpoint("diagnostics_started", "none", -1);
+        }
+
+        public static void CloseDiagnostics()
+        {
+            WriteCheckpoint("diagnostics_closed", "none", -1);
+            diagnosticWriter?.Dispose();
+            diagnosticWriter = null;
+            diagnosticStream = null;
+        }
+
+        private static void WriteCheckpoint(string stage, string category, int vt)
+        {
+            if (diagnosticWriter == null || diagnosticLines >= MaxDiagnosticLines ||
+                diagnosticBytes >= MaxDiagnosticBytes) return;
+            string line = "stage=" + stage +
+                ";typeIndex=" + currentTypeInfoIndex.ToString(CultureInfo.InvariantCulture) +
+                ";memberIndex=" + currentMemberIndex.ToString(CultureInfo.InvariantCulture) +
+                ";variableIndex=" + currentVariableIndex.ToString(CultureInfo.InvariantCulture) +
+                ";category=" + category +
+                ";vt=" + vt.ToString(CultureInfo.InvariantCulture) +
+                ";typeInfos=" + typeInfosVisited.ToString(CultureInfo.InvariantCulture) +
+                ";funcVisited=" + functionDescriptorsVisited.ToString(CultureInfo.InvariantCulture) +
+                ";funcAcquired=" + functionDescriptorsAcquired.ToString(CultureInfo.InvariantCulture) +
+                ";funcReleased=" + functionDescriptorsReleased.ToString(CultureInfo.InvariantCulture) +
+                ";typeAttr=" + typeAttributesAcquired.ToString(CultureInfo.InvariantCulture) + "/" +
+                    typeAttributesReleased.ToString(CultureInfo.InvariantCulture) +
+                ";varDesc=" + variableDescriptorsAcquired.ToString(CultureInfo.InvariantCulture) + "/" +
+                    variableDescriptorsReleased.ToString(CultureInfo.InvariantCulture) +
+                ";libAttr=" + libraryAttributesAcquired.ToString(CultureInfo.InvariantCulture) + "/" +
+                    libraryAttributesReleased.ToString(CultureInfo.InvariantCulture) +
+                ";typeInfoRefs=" + typeInfosAcquired.ToString(CultureInfo.InvariantCulture) + "/" +
+                    typeInfosReleased.ToString(CultureInfo.InvariantCulture) +
+                ";refTypeInfoRefs=" + referencedTypeInfosAcquired.ToString(CultureInfo.InvariantCulture) + "/" +
+                    referencedTypeInfosReleased.ToString(CultureInfo.InvariantCulture) +
+                ";typeLibRefs=" + typeLibrariesAcquired.ToString(CultureInfo.InvariantCulture) + "/" +
+                    typeLibrariesReleased.ToString(CultureInfo.InvariantCulture) +
+                ";members=" + membersPublished.ToString(CultureInfo.InvariantCulture) +
+                ";enums=" + enumValuesPublished.ToString(CultureInfo.InvariantCulture);
+            diagnosticWriter.WriteLine(line);
+            diagnosticWriter.Flush();
+            diagnosticStream.Flush(true);
+            diagnosticLines++;
+            diagnosticBytes = diagnosticStream.Position;
+        }
 
         private static readonly string[] IUnknownMembers =
         {
@@ -142,6 +220,10 @@ namespace MacroVix.Metadata
             enumValuesPublished = 0;
             ResetDetailedStatistics();
             LastStatistics = string.Empty;
+            currentTypeInfoIndex = -1;
+            currentMemberIndex = -1;
+            currentVariableIndex = -1;
+            WriteCheckpoint("export_started", "typelib", -1);
             if (paths.Length != sha256.Length)
                 throw new ArgumentException("One SHA-256 digest per type library is required.");
             var libraries = new List<PublishedLibrary>();
@@ -160,7 +242,9 @@ namespace MacroVix.Metadata
                 ";enumValues=" + enumValuesPublished.ToString(CultureInfo.InvariantCulture) +
                 ";types=" + types.Count.ToString(CultureInfo.InvariantCulture) +
                 DetailedStatistics(types.Values);
-            return Render(productVersion, libraries, types.Values.ToList(), capturedUtc, probe);
+            string rendered = Render(productVersion, libraries, types.Values.ToList(), capturedUtc, probe);
+            WriteCheckpoint("export_complete", "typelib", -1);
+            return rendered;
         }
 
         // Offline regression entry point used only with a MIDL-generated fixture.
@@ -174,6 +258,10 @@ namespace MacroVix.Metadata
             enumValuesPublished = 0;
             ResetDetailedStatistics();
             LastStatistics = string.Empty;
+            currentTypeInfoIndex = -1;
+            currentMemberIndex = -1;
+            currentVariableIndex = -1;
+            WriteCheckpoint("synthetic_export_started", "typelib", -1);
             var libraries = new List<PublishedLibrary>();
             var types = new Dictionary<string, PublishedType>(StringComparer.OrdinalIgnoreCase);
             ReadLibrary(path, new string('0', 64), "0.0", libraries, types, false);
@@ -230,13 +318,29 @@ namespace MacroVix.Metadata
             string path, string sha256, string productVersion, List<PublishedLibrary> libraries,
             Dictionary<string, PublishedType> types, bool enforceQualifiedIdentity)
         {
+            WriteCheckpoint("load_typelib", "file", -1);
             LoadTypeLibEx(path, DoNotRegister, out ITypeLib library);
+            if (library == null)
+                throw new InvalidOperationException("LoadTypeLibEx returned an empty type-library reference.");
+            typeLibrariesAcquired++;
             try
             {
+                WriteCheckpoint("get_library_attributes", "TYPELIBATTR", -1);
                 library.GetLibAttr(out IntPtr attributePointer);
+                if (attributePointer == IntPtr.Zero)
+                    throw new InvalidOperationException("The type library returned an empty attribute pointer.");
+                libraryAttributesAcquired++;
                 TYPELIBATTR attributes;
-                try { attributes = Marshal.PtrToStructure<TYPELIBATTR>(attributePointer); }
-                finally { library.ReleaseTLibAttr(attributePointer); }
+                try
+                {
+                    WriteCheckpoint("decode_library_attributes", "TYPELIBATTR", -1);
+                    attributes = Marshal.PtrToStructure<TYPELIBATTR>(attributePointer);
+                }
+                finally
+                {
+                    library.ReleaseTLibAttr(attributePointer);
+                    libraryAttributesReleased++;
+                }
                 // The prior non-activating inventory read of this file recorded
                 // VGCore's embedded typelib version as 23.5. The registry's
                 // typelib key version (17.5) is a distinct namespace; validate
@@ -262,21 +366,41 @@ namespace MacroVix.Metadata
                     throw new InvalidOperationException("Type library exceeds the approved type-count bound.");
                 for (int index = 0; index < count; index++)
                 {
+                    currentTypeInfoIndex = index;
+                    currentMemberIndex = -1;
+                    currentVariableIndex = -1;
                     typeInfosVisited++;
+                    WriteCheckpoint("get_type_info", "ITypeInfo", -1);
                     library.GetTypeInfo(index, out ITypeInfo info);
+                    if (info == null)
+                        throw new InvalidOperationException("The type library returned an empty type-info reference.");
+                    typeInfosAcquired++;
                     try
                     {
                         library.GetDocumentation(index, out string name, out _, out _, out _);
                         if (!IsPublishedName(name)) continue;
+                        WriteCheckpoint("get_type_attributes", "TYPEATTR", -1);
                         info.GetTypeAttr(out IntPtr pointer);
+                        if (pointer == IntPtr.Zero)
+                            throw new InvalidOperationException("ITypeInfo returned an empty TYPEATTR pointer.");
                         typeAttributesAcquired++;
                         TYPEATTR attributes2;
-                        try { attributes2 = Marshal.PtrToStructure<TYPEATTR>(pointer); }
+                        try
+                        {
+                            WriteCheckpoint("decode_type_attributes", "TYPEATTR", -1);
+                            attributes2 = Marshal.PtrToStructure<TYPEATTR>(pointer);
+                        }
                         finally
                         {
                             info.ReleaseTypeAttr(pointer);
                             typeAttributesReleased++;
                         }
+                        if (attributes2.cFuncs < 0 || attributes2.cVars < 0 ||
+                            attributes2.cImplTypes < 0 ||
+                            attributes2.cFuncs > MaxFunctionDescriptorsPerType ||
+                            attributes2.cVars > MaxVariableDescriptorsPerType ||
+                            attributes2.cImplTypes > MaxImplementedTypesPerType)
+                            throw new InvalidOperationException("Type info exceeds an approved descriptor-count bound.");
                         string kind = KindOf(attributes2.typekind);
                         if (kind == null) continue;
                         var published = new PublishedType { Name = name, Kind = kind };
@@ -286,9 +410,14 @@ namespace MacroVix.Metadata
                         {
                             for (int implIndex = 0; implIndex < attributes2.cImplTypes; implIndex++)
                             {
+                                WriteCheckpoint("get_impl_type_flags", "HREFTYPE", -1);
                                 info.GetImplTypeFlags(implIndex, out IMPLTYPEFLAGS flags);
                                 info.GetRefTypeOfImplType(implIndex, out int referenceIndex);
+                                WriteCheckpoint("resolve_impl_type", "HREFTYPE", referenceIndex);
                                 info.GetRefTypeInfo(referenceIndex, out ITypeInfo reference);
+                                if (reference == null)
+                                    throw new InvalidOperationException("ITypeInfo returned an empty referenced type-info reference.");
+                                referencedTypeInfosAcquired++;
                                 try
                                 {
                                     reference.GetDocumentation(-1, out string interfaceName, out _, out _, out _);
@@ -305,7 +434,11 @@ namespace MacroVix.Metadata
                                             published.Implements.Add(interfaceName);
                                     }
                                 }
-                                finally { Marshal.ReleaseComObject(reference); }
+                                finally
+                                {
+                                    Marshal.ReleaseComObject(reference);
+                                    referencedTypeInfosReleased++;
+                                }
                             }
                             // A coclass with no default interface carries no safe API relation.
                             if (attributes2.typekind == TYPEKIND.TKIND_COCLASS &&
@@ -324,13 +457,20 @@ namespace MacroVix.Metadata
                         }
                         if (!types.ContainsKey(published.Name)) types.Add(published.Name, published);
                     }
-                    finally { Marshal.ReleaseComObject(info); }
+                    finally
+                    {
+                        Marshal.ReleaseComObject(info);
+                        typeInfosReleased++;
+                        WriteCheckpoint("release_type_info", "ITypeInfo", -1);
+                    }
                 }
             }
             finally
             {
                 // This process owns the loaded library; no live application RCW exists.
                 Marshal.ReleaseComObject(library);
+                typeLibrariesReleased++;
+                WriteCheckpoint("release_typelib", "ITypeLib", -1);
             }
         }
 
@@ -338,14 +478,23 @@ namespace MacroVix.Metadata
         {
             for (int slot = 0; slot < attributes.cFuncs; slot++)
             {
+                currentMemberIndex = slot;
+                WriteCheckpoint("get_function_descriptor", "FUNCDESC", -1);
                 info.GetFuncDesc(slot, out IntPtr pointer);
+                if (pointer == IntPtr.Zero)
+                    throw new InvalidOperationException("ITypeInfo returned an empty FUNCDESC pointer.");
                 functionDescriptorsAcquired++;
                 try
                 {
                     functionDescriptorsVisited++;
+                    WriteCheckpoint("decode_function_descriptor", "FUNCDESC", -1);
                     FUNCDESC function = Marshal.PtrToStructure<FUNCDESC>(pointer);
-                    if (function.cParams > MaxParametersPerMember)
+                    if (function.cParams < 0 || function.cParams > MaxParametersPerMember)
                         throw new InvalidOperationException("Member exceeds the approved parameter-count bound.");
+                    if (function.cParamsOpt < -1 || function.cParamsOpt > function.cParams)
+                        throw new InvalidOperationException("Member has an invalid optional-parameter count.");
+                    if (function.cParams > 0 && function.lprgelemdescParam == IntPtr.Zero)
+                        throw new InvalidOperationException("Member parameter descriptors are missing.");
                     // FUNCFLAG_FRESTRICTED = 0x1: not intended for macro/script use.
                     if ((function.wFuncFlags & 1) != 0)
                     {
@@ -363,7 +512,7 @@ namespace MacroVix.Metadata
                         iunknownMembersExcluded++;
                         continue;
                     }
-                    int vtableSlot = function.oVft >= 0 ? function.oVft / 8 : slot;
+                    int vtableSlot = function.oVft >= 0 ? function.oVft / IntPtr.Size : slot;
                     if (vtableSlot > 4096 || published.Members.Count >= MaxMembersPerType)
                         throw new InvalidOperationException("Interface exceeds the approved member-count bound.");
                     published.Members.Add((
@@ -385,10 +534,15 @@ namespace MacroVix.Metadata
         {
             for (int slot = 0; slot < attributes.cVars; slot++)
             {
+                currentVariableIndex = slot;
+                WriteCheckpoint("get_variable_descriptor", "VARDESC", -1);
                 info.GetVarDesc(slot, out IntPtr pointer);
+                if (pointer == IntPtr.Zero)
+                    throw new InvalidOperationException("ITypeInfo returned an empty VARDESC pointer.");
                 variableDescriptorsAcquired++;
                 try
                 {
+                    WriteCheckpoint("decode_variable_descriptor", "VARDESC", -1);
                     VARDESC variable = Marshal.PtrToStructure<VARDESC>(pointer);
                     info.GetDocumentation(variable.memid, out string name, out _, out _, out _);
                     if (!IsPublishedName(name))
@@ -398,7 +552,13 @@ namespace MacroVix.Metadata
                     }
                     object value = null;
                     if (variable.varkind == VARKIND.VAR_CONST && variable.desc.lpvarValue != IntPtr.Zero)
+                    {
+                        // lpvarValue is a borrowed VARIANT* owned by this VARDESC.
+                        // Marshal only the documented scalar enum constant; the
+                        // VARDESC remains held until ReleaseVarDesc in finally.
+                        WriteCheckpoint("decode_enum_variant", "VARIANT", -1);
                         value = Marshal.GetObjectForNativeVariant(variable.desc.lpvarValue);
+                    }
                     string numeric = value == null ? null : Convert.ToString(value, CultureInfo.InvariantCulture);
                     published.EnumMembers.Add(new PublishedEnumMember { Name = name, Value = numeric });
                     enumValuesPublished++;
@@ -434,8 +594,11 @@ namespace MacroVix.Metadata
             for (int index = 0; index < function.cParams; index++)
             {
                 parametersDescribed++;
-                ELEMDESC element = Marshal.PtrToStructure<ELEMDESC>(
-                    IntPtr.Add(function.lprgelemdescParam, index * Marshal.SizeOf<ELEMDESC>()));
+                int elementSize = Marshal.SizeOf<ELEMDESC>();
+                int offset = checked(index * elementSize);
+                IntPtr elementPointer = IntPtr.Add(function.lprgelemdescParam, offset);
+                WriteCheckpoint("decode_parameter_element", "ELEMDESC/PARAMDESC", -1);
+                ELEMDESC element = Marshal.PtrToStructure<ELEMDESC>(elementPointer);
                 PARAMFLAG flags = element.desc.paramdesc.wParamFlags;
                 bool isIn = (flags & PARAMFLAG.PARAMFLAG_FIN) != 0;
                 bool isOut = (flags & PARAMFLAG.PARAMFLAG_FOUT) != 0;
@@ -444,7 +607,7 @@ namespace MacroVix.Metadata
                     ? (bool?)true : null;
                 string parameterName = index + 1 < names.Length ? names[index + 1] : null;
                 parameters.Add("{\"name\":" + (IsPublishedName(parameterName) ? Quote(parameterName) : "null") +
-                    ",\"typeDescriptor\":" + RenderType(info, element.tdesc) +
+                    ",\"typeDescriptor\":" + RenderType(info, element.tdesc, 0, new HashSet<IntPtr>()) +
                     ",\"direction\":" + Quote(direction) +
                     ",\"optional\":" + (optional.HasValue ? optional.Value.ToString().ToLowerInvariant() : "null") + "}");
             }
@@ -457,31 +620,87 @@ namespace MacroVix.Metadata
                 ",\"vtableSlot\":" + vtableSlot.ToString(CultureInfo.InvariantCulture) +
                 ",\"descriptorStatus\":\"available\",\"parameters\":[" + string.Join(",", parameters) +
                 "],\"returnType\":" + (hasReturn
-                    ? RenderType(info, function.elemdescFunc.tdesc) : "{\"kind\":\"unavailable\"}") +
+                    ? RenderType(info, function.elemdescFunc.tdesc, 0, new HashSet<IntPtr>())
+                    : "{\"kind\":\"unavailable\"}") +
                 ",\"accessorGroup\":" + accessor + "}";
         }
 
-        private static string RenderType(ITypeInfo info, TYPEDESC descriptor, int depth = 0)
+        // lpValue overlays three different native union members. It is a pointer
+        // only for VT_PTR / VT_SAFEARRAY; for VT_USERDEFINED it contains the
+        // 32-bit HREFTYPE scalar, even in this x64 process.
+        private static int DecodeHRefType(IntPtr unionValue)
+        {
+            return IntPtr.Size == 4
+                ? unionValue.ToInt32()
+                : unchecked((int)(uint)unionValue.ToInt64());
+        }
+
+        public static int DecodeHRefTypeForTests(long rawValue)
+        {
+            return DecodeHRefType(new IntPtr(rawValue));
+        }
+
+        private static string RenderNestedType(
+            ITypeInfo info,
+            IntPtr nestedPointer,
+            int depth,
+            HashSet<IntPtr> activePointers,
+            bool isSafeArray)
+        {
+            string category = isSafeArray ? "SAFEARRAY element TYPEDESC" : "pointer target TYPEDESC";
+            if (nestedPointer == IntPtr.Zero)
+                return Unsupported("null " + category);
+            if (!activePointers.Add(nestedPointer))
+                return Unsupported("cyclic " + category);
+            try
+            {
+                WriteCheckpoint("decode_nested_typedesc", category, -1);
+                TYPEDESC nested = Marshal.PtrToStructure<TYPEDESC>(nestedPointer);
+                string value = RenderType(info, nested, depth + 1, activePointers);
+                return isSafeArray
+                    ? "{\"kind\":\"array\",\"value\":" + value + "}"
+                    : "{\"kind\":\"pointer\",\"value\":" + value + "}";
+            }
+            finally
+            {
+                activePointers.Remove(nestedPointer);
+            }
+        }
+
+        private static string RenderType(
+            ITypeInfo info,
+            TYPEDESC descriptor,
+            int depth,
+            HashSet<IntPtr> activePointers)
         {
             if (depth > MaxDescriptorDepth)
                 return Unsupported("descriptor nesting limit");
             short vt = descriptor.vt;
+            string category = vt switch
+            {
+                26 => "VT_PTR",
+                27 => "VT_SAFEARRAY",
+                28 => "VT_CARRAY",
+                29 => "VT_USERDEFINED",
+                _ => "primitive-or-unsupported"
+            };
+            WriteCheckpoint("decode_typedesc", category, vt);
             if (vt == 26) // VT_PTR
-            {
-                TYPEDESC nested = Marshal.PtrToStructure<TYPEDESC>(descriptor.lpValue);
-                return "{\"kind\":\"pointer\",\"value\":" + RenderType(info, nested, depth + 1) + "}";
-            }
+                return RenderNestedType(info, descriptor.lpValue, depth, activePointers, false);
             if (vt == 27) // VT_SAFEARRAY
-            {
-                TYPEDESC nested = Marshal.PtrToStructure<TYPEDESC>(descriptor.lpValue);
-                return "{\"kind\":\"array\",\"value\":" + RenderType(info, nested, depth + 1) + "}";
-            }
-            if (vt == 28) return Unsupported("C-array descriptor");
+                return RenderNestedType(info, descriptor.lpValue, depth, activePointers, true);
+            if (vt == 28)
+                return Unsupported("fixed C-array descriptor (ARRAYDESC not decoded)");
             if (vt == 29) // VT_USERDEFINED: href to a type info in the same typelib
             {
+                int referenceType = DecodeHRefType(descriptor.lpValue);
+                WriteCheckpoint("resolve_user_defined", "HREFTYPE", referenceType);
                 try
                 {
-                    info.GetRefTypeInfo(Marshal.ReadInt32(descriptor.lpValue), out ITypeInfo referenced);
+                    info.GetRefTypeInfo(referenceType, out ITypeInfo referenced);
+                    if (referenced == null)
+                        return "{\"kind\":\"unavailable\"}";
+                    referencedTypeInfosAcquired++;
                     try
                     {
                         referenced.GetDocumentation(-1, out string referencedName, out _, out _, out _);
@@ -489,11 +708,16 @@ namespace MacroVix.Metadata
                             ? "{\"kind\":\"user-defined\",\"value\":" + Quote(referencedName) + "}"
                             : "{\"kind\":\"unavailable\"}";
                     }
-                    finally { Marshal.ReleaseComObject(referenced); }
+                    finally
+                    {
+                        Marshal.ReleaseComObject(referenced);
+                        referencedTypeInfosReleased++;
+                    }
                 }
-                catch
+                catch (COMException)
                 {
                     caughtDescriptorExceptions++;
+                    WriteCheckpoint("user_defined_unavailable", "HREFTYPE", referenceType);
                     return "{\"kind\":\"unavailable\"}";
                 }
             }
@@ -523,6 +747,14 @@ namespace MacroVix.Metadata
             functionDescriptorsReleased = 0;
             variableDescriptorsAcquired = 0;
             variableDescriptorsReleased = 0;
+            libraryAttributesAcquired = 0;
+            libraryAttributesReleased = 0;
+            referencedTypeInfosAcquired = 0;
+            referencedTypeInfosReleased = 0;
+            typeLibrariesAcquired = 0;
+            typeLibrariesReleased = 0;
+            typeInfosAcquired = 0;
+            typeInfosReleased = 0;
         }
 
         private static string DetailedStatistics(IEnumerable<PublishedType> types)
@@ -544,7 +776,15 @@ namespace MacroVix.Metadata
                 ";funcDesc=" + functionDescriptorsAcquired.ToString(CultureInfo.InvariantCulture) + "/" +
                     functionDescriptorsReleased.ToString(CultureInfo.InvariantCulture) +
                 ";varDesc=" + variableDescriptorsAcquired.ToString(CultureInfo.InvariantCulture) + "/" +
-                    variableDescriptorsReleased.ToString(CultureInfo.InvariantCulture);
+                    variableDescriptorsReleased.ToString(CultureInfo.InvariantCulture) +
+                ";libAttr=" + libraryAttributesAcquired.ToString(CultureInfo.InvariantCulture) + "/" +
+                    libraryAttributesReleased.ToString(CultureInfo.InvariantCulture) +
+                ";refTypeInfo=" + referencedTypeInfosAcquired.ToString(CultureInfo.InvariantCulture) + "/" +
+                    referencedTypeInfosReleased.ToString(CultureInfo.InvariantCulture) +
+                ";typeInfo=" + typeInfosAcquired.ToString(CultureInfo.InvariantCulture) + "/" +
+                    typeInfosReleased.ToString(CultureInfo.InvariantCulture) +
+                ";typeLib=" + typeLibrariesAcquired.ToString(CultureInfo.InvariantCulture) + "/" +
+                    typeLibrariesReleased.ToString(CultureInfo.InvariantCulture);
         }
 
         private static string PrimitiveName(short vt)
@@ -725,8 +965,23 @@ $digests = foreach ($path in $TypeLibraryPath) {
     (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 $capturedUtc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
-$json = [MacroVix.Metadata.ApiMetadataExporter]::Export(
-    $TypeLibraryPath, $digests, $ProductVersion, $capturedUtc, 'Export-ApiMetadata.ps1@1')
+$outputDirectory = Split-Path -Parent $OutputPath
+if (-not $outputDirectory) { $outputDirectory = (Get-Location).Path }
+if (-not (Test-Path -LiteralPath $outputDirectory)) {
+    New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
+}
+if (-not $DiagnosticsPath) {
+    $DiagnosticsPath = Join-Path $outputDirectory (
+        (Split-Path -Leaf $OutputPath) + '.' + [guid]::NewGuid().ToString('N') + '.diagnostics.log')
+}
+[MacroVix.Metadata.ApiMetadataExporter]::ConfigureDiagnostics($DiagnosticsPath)
+try {
+    $json = [MacroVix.Metadata.ApiMetadataExporter]::Export(
+        $TypeLibraryPath, $digests, $ProductVersion, $capturedUtc, 'Export-ApiMetadata.ps1@1')
+}
+finally {
+    [MacroVix.Metadata.ApiMetadataExporter]::CloseDiagnostics()
+}
 
 $dataset = $json | ConvertFrom-Json
 $publishedTypes = @($dataset.types).Count
@@ -739,12 +994,20 @@ $publishedEnums = @($dataset.types | ForEach-Object { $_.enumMembers }).Count
 $interfaceRelationships = @($dataset.types | ForEach-Object { $_.implements }).Count
 
 $directory = Split-Path -Parent $OutputPath
-if ($directory -and -not (Test-Path -LiteralPath $directory)) {
-    New-Item -ItemType Directory -Path $directory -Force | Out-Null
+if (-not $directory) { $directory = (Get-Location).Path }
+$stagedPath = Join-Path $directory ((Split-Path -Leaf $OutputPath) + '.' + [guid]::NewGuid().ToString('N') + '.staged')
+try {
+    [System.IO.File]::WriteAllText($stagedPath, $json, [System.Text.UTF8Encoding]::new($false))
+    Move-Item -LiteralPath $stagedPath -Destination $OutputPath -Force
 }
-Set-Content -LiteralPath $OutputPath -Value $json -Encoding utf8NoBOM
+finally {
+    if (Test-Path -LiteralPath $stagedPath) {
+        Remove-Item -LiteralPath $stagedPath -Force
+    }
+}
 
 Write-Host "Wrote local API metadata dataset: $OutputPath"
+Write-Host "Descriptor diagnostics: $DiagnosticsPath"
 Write-Host "product=$ProductVersion types=$publishedTypes members=$publishedMembers parameters=$publishedParameters returns=$publishedReturns enumValues=$publishedEnums interfaceRelationships=$interfaceRelationships libraries=$($TypeLibraryPath.Count) captured=$capturedUtc"
 Write-Host "extraction=$([MacroVix.Metadata.ApiMetadataExporter]::LastStatistics)"
 Write-Host 'Local machine data only: never commit the generated dataset.'

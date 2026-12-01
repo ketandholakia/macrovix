@@ -1,6 +1,20 @@
 #Requires -Version 7.5
+param(
+    [switch] $Worker
+)
 
 $ErrorActionPreference = 'Stop'
+if (-not $Worker) {
+    # Descriptor marshaling is native-memory-sensitive by definition. Run only
+    # the disposable synthetic fixture exercise in a child PowerShell process
+    # so an access violation cannot kill the caller or the Studio test runner.
+    $childPwsh = Join-Path $PSHOME 'pwsh.exe'
+    & $childPwsh -NoProfile -File $PSCommandPath -Worker
+    if ($LASTEXITCODE -ne 0) {
+        throw "The isolated synthetic metadata worker failed with exit $LASTEXITCODE."
+    }
+    exit 0
+}
 if (-not $IsWindows -or -not [Environment]::Is64BitProcess) {
     throw 'Run the offline metadata exporter regression test in 64-bit PowerShell on Windows.'
 }
@@ -27,6 +41,15 @@ if ($canonicalHash -ne $golden.sha256) {
     throw "C# exporter canonical hash differs from the shared golden fixture: $canonicalHash"
 }
 Write-Host "PASS shared canonical bytes and SHA-256: $canonicalHash"
+$hrefProbe = [MacroVix.Metadata.ApiMetadataExporter]::DecodeHRefTypeForTests([long]0x12345678)
+if ($hrefProbe -ne 0x12345678) {
+    throw "The 64-bit HREFTYPE union scalar was decoded incorrectly: $hrefProbe"
+}
+$highBitHrefProbe = [MacroVix.Metadata.ApiMetadataExporter]::DecodeHRefTypeForTests([long]0xFEDCBA98)
+if ($highBitHrefProbe -ne -19088744) {
+    throw "The unsigned HREFTYPE bit pattern was not preserved through the COM int representation: $highBitHrefProbe"
+}
+Write-Host 'PASS x64 HREFTYPE union decoding uses a scalar, not a pointer dereference'
 
 $sdk = '10.0.26100.0'
 $midl = Join-Path ${env:ProgramFiles(x86)} "Windows Kits/10/bin/$sdk/x64/midl.exe"
@@ -44,6 +67,12 @@ $idlText = @'
 import "oaidl.idl";
 import "ocidl.idl";
 
+typedef enum FixtureMode
+{
+    FixtureModeDefault = 0,
+    FixtureModeAdvanced = 1
+} FixtureMode;
+
 [
     object,
     uuid(5B1E2F71-8B89-4B51-9B69-2F48D55B01A1),
@@ -58,6 +87,15 @@ interface IFixtureMetadata : IDispatch
 
     [id(2)]
     HRESULT Add([in] LONG left, [in] LONG right, [out, retval] LONG *result);
+
+    [id(3)]
+    HRESULT SetMode([in] FixtureMode mode);
+
+    [id(4)]
+    HRESULT SetOptional([in, optional] LONG *value);
+
+    [id(5)]
+    HRESULT EchoValues([in] SAFEARRAY(BSTR) *values);
 };
 
 [
@@ -109,25 +147,50 @@ if ($midlExit -ne 0 -or
     throw "MIDL failed to produce the synthetic type library (exit $midlExit)."
 }
 
-$json = [MacroVix.Metadata.ApiMetadataExporter]::ExportSyntheticForTests($tlb)
+$diagnosticsPath = Join-Path $work 'synthetic-descriptor-diagnostics.log'
+[MacroVix.Metadata.ApiMetadataExporter]::ConfigureDiagnostics($diagnosticsPath)
+try {
+    $json = [MacroVix.Metadata.ApiMetadataExporter]::ExportSyntheticForTests($tlb)
+}
+finally {
+    [MacroVix.Metadata.ApiMetadataExporter]::CloseDiagnostics()
+}
 $stats = [MacroVix.Metadata.ApiMetadataExporter]::LastStatistics
-if ($stats -notmatch 'functionDescriptors=(\d+)' -or [int]$Matches[1] -lt 2) {
+if ($stats -notmatch 'functionDescriptors=(\d+)' -or [int]$Matches[1] -lt 5) {
     throw "Synthetic function descriptor count was not recorded correctly: $stats"
 }
-if ($stats -notmatch 'members=(\d+)' -or [int]$Matches[1] -lt 2) {
+if ($stats -notmatch 'members=(\d+)' -or [int]$Matches[1] -lt 5) {
     throw "Synthetic published member count was not recorded correctly: $stats"
 }
 foreach ($expected in @(
-    'typeAttr=2/2',
-    'funcDesc=9/9',
-    'varDesc=0/0',
+    'typeAttr=',
+    'funcDesc=12/12',
+    'varDesc=2/2',
+    'libAttr=1/1',
     'membersExcluded=7',
     'membersExcludedRestricted=7',
-    'parametersDescribed=2',
-    'returnsDescribed=2'
+    'parametersDescribed=5',
+    'returnsDescribed=5',
+    'refTypeInfo=3/3',
+    'typeInfo=3/3',
+    'typeLib=1/1'
 )) {
     if ($stats -notmatch [regex]::Escape($expected)) {
         throw "Synthetic descriptor accounting did not include '$expected': $stats"
+    }
+}
+$balanced = [regex]::Match($stats, 'refTypeInfo=(\d+)/(\d+)')
+if (-not $balanced.Success -or $balanced.Groups[1].Value -ne $balanced.Groups[2].Value) {
+    throw "Referenced ITypeInfo ownership was not balanced: $stats"
+}
+$typeAttributes = [regex]::Match($stats, 'typeAttr=(\d+)/(\d+)')
+if (-not $typeAttributes.Success -or $typeAttributes.Groups[1].Value -ne $typeAttributes.Groups[2].Value) {
+    throw "TYPEATTR ownership was not balanced: $stats"
+}
+$trace = Get-Content -LiteralPath $diagnosticsPath -Raw
+foreach ($checkpoint in @('decode_typedesc', 'resolve_user_defined', 'release_type_info')) {
+    if (-not $trace.Contains("stage=$checkpoint")) {
+        throw "Synthetic crash diagnostics omitted checkpoint '$checkpoint'."
     }
 }
 $dataset = $json | ConvertFrom-Json
@@ -139,8 +202,8 @@ $publishedParameters = @($dataset.types | ForEach-Object { $_.members } |
 $publishedReturns = @($dataset.types | ForEach-Object { $_.members } |
     Where-Object { $_.returnType.kind -ne 'unavailable' }).Count
 $publishedRelationships = @($dataset.types | ForEach-Object { $_.implements }).Count
-if ($publishedTypes -ne 2 -or $publishedMembers -ne 2 -or
-    $publishedParameters -ne 2 -or $publishedReturns -ne 2 -or
+if ($publishedTypes -lt 3 -or $publishedMembers -ne 5 -or
+    $publishedParameters -ne 5 -or $publishedReturns -ne 5 -or
     $publishedRelationships -ne 2) {
     throw "Synthetic published aggregate counts were inconsistent: types=$publishedTypes members=$publishedMembers parameters=$publishedParameters returns=$publishedReturns relationships=$publishedRelationships"
 }
@@ -159,6 +222,24 @@ if (-not ($interface.members | Where-Object {
     $_.returnType.kind -eq 'primitive' -and $_.returnType.value -eq 'String'
 })) {
     throw 'The synthetic property descriptor was not decoded correctly.'
+}
+if (-not ($interface.members | Where-Object {
+    $_.name -eq 'SetMode' -and $_.parameters[0].typeDescriptor.kind -eq 'user-defined' -and
+    $_.parameters[0].typeDescriptor.value -eq 'FixtureMode'
+})) {
+    throw 'The synthetic user-defined enum parameter was not resolved from its 32-bit HREFTYPE.'
+}
+if (-not ($interface.members | Where-Object {
+    $_.name -eq 'SetOptional' -and $_.parameters[0].typeDescriptor.kind -eq 'pointer' -and
+    $_.parameters[0].optional -eq $true
+})) {
+    throw 'The nested pointer or optional parameter descriptor was not decoded.'
+}
+if (-not ($interface.members | Where-Object {
+    $_.name -eq 'EchoValues' -and $_.parameters[0].typeDescriptor.kind -eq 'pointer' -and
+    $_.parameters[0].typeDescriptor.value.kind -eq 'array'
+})) {
+    throw 'The SAFEARRAY and pointer descriptor nesting was not decoded.'
 }
 Write-Host "PASS synthetic MIDL typelib descriptor extraction: $stats"
 
