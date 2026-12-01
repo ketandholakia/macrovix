@@ -138,6 +138,13 @@ namespace MacroVix.Metadata
             diagnosticStream = null;
         }
 
+        // File.Move without overwrite is the fail-if-exists commit boundary for
+        // staged output. A destination created after preflight is never replaced.
+        public static void MoveStagedOutput(string stagedPath, string destinationPath)
+        {
+            File.Move(stagedPath, destinationPath);
+        }
+
         private static void WriteCheckpoint(string stage, string category, int vt)
         {
             if (diagnosticWriter == null || diagnosticLines >= MaxDiagnosticLines ||
@@ -998,7 +1005,7 @@ if (-not $directory) { $directory = (Get-Location).Path }
 $stagedPath = Join-Path $directory ((Split-Path -Leaf $OutputPath) + '.' + [guid]::NewGuid().ToString('N') + '.staged')
 try {
     [System.IO.File]::WriteAllText($stagedPath, $json, [System.Text.UTF8Encoding]::new($false))
-    Move-Item -LiteralPath $stagedPath -Destination $OutputPath -Force
+    [MacroVix.Metadata.ApiMetadataExporter]::MoveStagedOutput($stagedPath, $OutputPath)
 }
 finally {
     if (Test-Path -LiteralPath $stagedPath) {

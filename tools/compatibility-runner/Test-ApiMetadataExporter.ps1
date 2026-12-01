@@ -63,6 +63,33 @@ $idl = Join-Path $work 'SyntheticMetadata.idl'
 $tlb = Join-Path $work 'SyntheticMetadata.tlb'
 $emptyIdl = Join-Path $work 'SyntheticEmptyMetadata.idl'
 $emptyTlb = Join-Path $work 'SyntheticEmptyMetadata.tlb'
+
+$existingOutput = Join-Path $work 'existing-output.json'
+$existingStage = Join-Path $work 'existing-stage.json'
+[System.IO.File]::WriteAllText($existingOutput, 'preserve')
+[System.IO.File]::WriteAllText($existingStage, 'replace')
+$overwriteRefused = $false
+try {
+    [MacroVix.Metadata.ApiMetadataExporter]::MoveStagedOutput($existingStage, $existingOutput)
+}
+catch [System.IO.IOException] {
+    $overwriteRefused = $true
+}
+if (-not $overwriteRefused -or
+    [System.IO.File]::ReadAllText($existingOutput) -cne 'preserve' -or
+    -not (Test-Path -LiteralPath $existingStage)) {
+    throw 'Staged output promotion overwrote or consumed an existing destination.'
+}
+$newOutput = Join-Path $work 'new-output.json'
+$newStage = Join-Path $work 'new-stage.json'
+[System.IO.File]::WriteAllText($newStage, 'new-output')
+[MacroVix.Metadata.ApiMetadataExporter]::MoveStagedOutput($newStage, $newOutput)
+if ([System.IO.File]::ReadAllText($newOutput) -cne 'new-output' -or
+    (Test-Path -LiteralPath $newStage)) {
+    throw 'Staged output promotion did not atomically install a new destination.'
+}
+Write-Host 'PASS staged metadata output refuses overwrite and installs new paths'
+
 $idlText = @'
 import "oaidl.idl";
 import "ocidl.idl";
