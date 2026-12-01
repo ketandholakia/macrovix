@@ -1,8 +1,9 @@
 # T3-12 explicit Git stage/commit permission proposal
 
 Status: **PROPOSED — NOT APPROVED, NOT IMPLEMENTED, NOT REGISTERED, NOT
-ACTIVATED.** This is a separate future approval from T3-11's read-only proposal.
-No Git mutation command or permission is currently available.
+ACTIVATED.** T3-11's read-only commands are active (exact 27-entry ACL); this
+proposal remains a separate future approval. No Git mutation command or
+permission is currently available.
 
 ## Proposed incremental scope
 
@@ -10,13 +11,13 @@ No Git mutation command or permission is currently available.
 |---|---|
 | Commands | `git_stage` and `git_commit` only; no push, pull, fetch, reset, clean, rebase, amend, force, or arbitrary Git command |
 | Permissions | `allow-git-stage` and `allow-git-commit`, `main` window only |
-| ACL | Conditional on T3-11 approval and activation: exact 27-entry ACL becomes exactly 29 |
+| ACL | Conditional on separate approval: exact 27-entry ACL becomes exactly 29 |
 | Authorization | Both capability permission and per-call Rust policy. Require a registered project, trusted workspace, and a live `workbench_write` grant for every mutation. No trust or grant is inferred from UI confirmation. |
 | Stage input | Bounded, explicit list of workspace-relative paths; validate containment and use literal pathspecs. No `--all`, `-A`, wildcard, or caller-supplied option. Refuse unsupported/untracked edge cases rather than widening scope. |
 | Commit input | Bounded, non-empty operator-authored message; commit only the explicitly staged index state. No implicit stage-all, amendment, signing configuration, or identity/credential collection. |
-| Hook/security decision | Git commit hooks can execute repository code. The product must either refuse commits when hooks could run or obtain an explicit security exception defining hook behavior. This proposal does not silently disable or bypass hooks; that decision is a separate security approval gate. |
+| Hook/security decision | Commit hooks are untrusted repository code and will not run from the app. If a separately approved app-driven commit implementation is ever pursued, it must disable hooks for that invocation only by directing `core.hooksPath` to a verified empty directory owned by the operation, never edit/delete an existing hook, user/global Git configuration or repository configuration, and disclose in the confirmation UI that hooks are bypassed. A disposable-repository sentinel suite must prove pre-commit, prepare-commit-msg, commit-msg, post-commit and reference-transaction sentinels do not run, the existing hooks/config remain byte-identical, and ordinary user Git operations remain unaffected. Any inability to establish the operation-scoped override fails closed. This is a design decision only; no commit implementation or permission is approved. |
 | Recovery | Surface exact success/failure state; never automatically retry an ambiguous commit. Reconcile the resulting HEAD/index/status before offering another mutation. |
-| Tests | Permission-denial and missing-grant cases; literal path containment; stage only explicit selected files; commit-message bounds; unchanged unrelated files; hook-policy refusal; ambiguous failure no replay; deny push/reset/force command shapes. |
+| Tests | Permission-denial and missing-grant cases; literal path containment; stage only explicit selected files; commit-message bounds; unchanged unrelated files; operation-scoped hook bypass with sentinel tests in disposable repositories only; ambiguous failure no replay; deny push/reset/force command shapes. Never exercise app-driven commits in a user repository. |
 
 ## Exact proposed permission diff
 
@@ -70,5 +71,9 @@ Only after T3-11 activation and separate approval:
 ```
 
 No production command wiring, stage/commit implementation, dependency,
-migration, hook bypass, privilege exception, push, or unrelated Git behavior is
-authorized by this proposal.
+migration, privilege exception, push, or unrelated Git behavior is authorized
+by this proposal. A disposable-repository mechanics probe may validate Git's
+fixed-argument and operation-scoped hook-override semantics; it does not test
+the MacroVix implementation or authorize production mutation. The hook policy
+above requires separate review of exact implementation and tests before any
+stage/commit permission activation.

@@ -12,6 +12,7 @@ use std::time::SystemTime;
 use tauri::{Manager, State, Url, WebviewWindowBuilder};
 use tokio::sync::Mutex;
 
+mod git_commands;
 mod language_commands;
 mod metadata_commands;
 mod workbench_commands;
@@ -345,6 +346,8 @@ fn main() {
             language_commands::language_workspace_symbols,
             language_commands::language_rename_impact,
             metadata_commands::metadata_query,
+            git_commands::git_status,
+            git_commands::git_diff,
         ])
         .run(tauri::generate_context!())
         .expect("Studio desktop runtime");
@@ -406,7 +409,7 @@ mod security_tests {
     /// operator-approved command set. The Phase 2 workbench commands were
     /// activated after operator approval of the matching diff, and the T3-07
     /// language commands were added after their reviewed diffs —
-    /// 25 explicit permissions in total: main window only, no wildcards, no
+    /// 27 explicit permissions in total: main window only, no wildcards, no
     /// shell, filesystem-plugin, HTTP, dialog or process permissions.
     #[test]
     fn capability_grants_exactly_the_approved_allowlist() {
@@ -429,6 +432,8 @@ mod security_tests {
             [
                 "allow-connect-mock",
                 "allow-disconnect-mock",
+                "allow-git-diff",
+                "allow-git-status",
                 "allow-language-analyze",
                 "allow-language-completion",
                 "allow-language-hover",
@@ -504,6 +509,8 @@ mod security_tests {
             "language_workspace_symbols",
             "language_rename_impact",
             "metadata_query",
+            "git_status",
+            "git_diff",
         ] {
             let identifier = command.replace('_', "-");
             assert!(
@@ -587,6 +594,10 @@ mod security_tests {
             "language_hover",
             "language_signature",
             "language_workspace_symbols",
+            "language_rename_impact",
+            "metadata_query",
+            "git_status",
+            "git_diff",
         ] {
             assert!(
                 build.contains(&format!(r#""{command}""#)),
@@ -600,7 +611,7 @@ mod security_tests {
     /// Unapproved language commands (navigation/rename/api-browser) must stay
     /// absent from both the manifest and the capability grants.
     #[test]
-    fn language_commands_are_read_only_and_exactly_granted() {
+    fn language_and_git_commands_are_read_only_and_exactly_granted() {
         let capabilities: Value =
             serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
         let granted: Vec<String> = capabilities["permissions"]
@@ -628,7 +639,6 @@ mod security_tests {
             "allow-language-references",
             "allow-language-rename-check",
             "allow-language-apply-rename",
-            "allow-git-status",
         ] {
             assert!(
                 !granted.contains(&unapproved.to_string()),
@@ -637,6 +647,31 @@ mod security_tests {
         }
         // No wildcard permissions anywhere.
         assert!(granted.iter().all(|grant| !grant.contains('*')));
+    }
+
+    #[test]
+    fn git_permission_diff_is_exactly_two_main_window_read_only_commands() {
+        let capabilities: Value =
+            serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
+        assert_eq!(capabilities["windows"], json!(["main"]));
+        let mut git_grants: Vec<&str> = capabilities["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|permission| permission.as_str().unwrap())
+            .filter(|permission| permission.starts_with("allow-git-"))
+            .collect();
+        git_grants.sort_unstable();
+        assert_eq!(git_grants, ["allow-git-diff", "allow-git-status"]);
+        let build = include_str!("../build.rs");
+        let main = include_str!("main.rs");
+        for command in ["git_status", "git_diff"] {
+            assert!(build.contains(&format!(r#""{command}""#)));
+            assert!(main.contains(&format!("git_commands::{command}")));
+        }
+        assert!(!build.contains(r#""git_file_history""#));
+        assert!(!build.contains(r#""git_stage""#));
+        assert!(!build.contains(r#""git_commit""#));
     }
 
     /// The registry admission gate as wired into `connect_mock`: a mock report stays

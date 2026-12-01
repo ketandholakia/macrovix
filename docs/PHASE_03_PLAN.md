@@ -1,9 +1,9 @@
 # Phase 3 — Language tools implementation plan
 
-Status: **IN PROGRESS** (T3-01..T3-10 accepted; T3-09 production extraction,
-strict-loader, real-window and full verification gates passed. T3-11 has an
-unregistered offline Git inspection prototype; T3-11/T3-12 activation gates
-remain separate. T3-14 clean-checkout verification is pending). Production
+Status: **IN PROGRESS** (T3-01..T3-11 accepted; T3-09 production extraction,
+strict-loader, real-window and full verification gates passed. T3-11's two
+read-only Git commands are activated; T3-12 remains a separate unapproved
+mutation design/testing slice. T3-14 clean-checkout verification is pending). Production
 metadata remains local-only.
 Authoritative scope: [the Phase 3 prompt](../prompts/phase-03.md)
 (VBA parser/LSP, metadata, inspector, Git, tests; acceptance = version-aware
@@ -94,16 +94,16 @@ flowchart TD
 | `language_definition` / `language_references` | Navigation | Read-only | Workspace-index backed |
 | `language_workspace_symbols` | Symbol query | Read-only | Bounded results |
 | `language_rename_impact` | Rename impact candidates | Read-only | Individually approved T3-10 command; bounded lexical candidates only; no edits |
-| `metadata_query` | Version-selected local API metadata | Read-only | Approved and activated 2026-12-01; main window only, no caller path; included in the current exact 25-command ACL |
-| `git_status` / `git_diff` | Workspace status/diff | Read-only | Proposed only; exact two-command diff, main window only, inactive pending executable/environment/repository-containment review |
+| `metadata_query` | Version-selected local API metadata | Read-only | Approved and activated 2026-12-01; main window only, no caller path |
+| `git_status` / `git_diff` | Workspace status/diff | Read-only | Approved and activated as exactly two commands; main window only; exact 27-command ACL; pinned Git 2.56.1.windows.1 only |
 | `git_stage` / `git_commit` | Explicit user-initiated mutations | Write (WorkbenchWrite) | Separate proposal only; inactive pending security evidence/approval; no push/pull/reset/force |
 
 The five original `language_*` commands were approved and activated in T3-07.
 `metadata_query` was approved and activated in T3-09. The separately approved
 T3-10 `language_rename_impact` command grants report-only lexical candidate
-analysis; it does not authorize source edits. Other navigation and Git
-commands remain unregistered and require their own reviewed incremental
-permission diff.
+analysis; it does not authorize source edits. T3-11 grants only Git status and
+diff. Git stage/commit remain unregistered and require a separate reviewed
+incremental permission diff.
 
 ## Metadata strategy
 
@@ -192,7 +192,7 @@ permission diff.
 | T3-10 | Rename analysis (report-only) | T3-06 |
 | T3-11 | Git status/diff (read-only) + change indicators | T3-01 |
 | T3-12 | Git staging/commit (authorized) + incremental permission diff | T3-11 |
-| T3-13 | Real-window acceptance extension + regression preservation | T3-04..T3-12 |
+| T3-13 | Real-window acceptance extension + regression preservation | T3-04..T3-11 |
 | T3-14 | Closure evidence, docs, ADR updates, clean-checkout verification | T3-13 |
 
 ## Dependencies (proposed — approval required, none installed during planning)

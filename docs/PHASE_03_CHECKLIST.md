@@ -1,10 +1,9 @@
 # Phase 3 — Language tools checklist
 
-**Status: IN PROGRESS.** T3-01..T3-10 are complete. T3-09's single authorized
+**Status: IN PROGRESS.** T3-01..T3-11 are complete. T3-09's single authorized
 production extraction, strict local loader, production-data real-window checks
 and full verification passed. T3-14 clean-checkout evidence remains pending.
-T3-11 has an offline read-only service prototype, but its production permission
-proposal is not approved. Acceptance criteria and evidence in
+T3-11 has exactly two activated read-only Git permissions. Acceptance criteria and evidence in
 [PHASE_03_PLAN.md](PHASE_03_PLAN.md); actual results in
 [PHASE_03_EVIDENCE.md](PHASE_03_EVIDENCE.md).
 
@@ -18,9 +17,9 @@ proposal is not approved. Acceptance criteria and evidence in
 - [x] T3-08 CorelDRAW API metadata: version-selected, provenance-tagged, generated files. **Complete (option A)**: `crates/workbench/src/metadata.rs` (bounded, provenance-only-`recorded-evidence` store with exact/fallback/unsupported selection and a capture-time-independent content hash) plus the read-only, non-activating local extractor `tools/compatibility-runner/Export-ApiMetadata.ps1`; 14 deterministic tests. No derived dataset is committed and the extractor is never run by verification.
 - [x] T3-09 API browser + object inspector (static metadata; no live COM claims). The single newly authorized extraction passed identity preflight and completed once; the 728-type/5,212-member result passed strict Rust loading, six production-data local-window checks and full verification. T3-08's 4,106 member keys are all preserved; added entries are property accessors. T3-09 is complete within local-only static metadata scope; no further production reads/extractions are authorized. Metadata stays local-only. See [evidence](PHASE_03_EVIDENCE.md).
 - [x] T3-10 Rename analysis (report-only). Pure Rust service, strict generated request/result contracts, the individually approved `language_rename_impact` / `allow-language-rename-impact` main-window permission, Rust-authorized handler, frontend adapter and report-only UI are implemented. Exact production ACL is 25 permissions. Full verification and extended real-window acceptance passed, including a positive indexed cross-module call-site report and absence of any mutation action. No rename mutation exists. See [the approved scope](PHASE_03_T3_10_PERMISSION_PROPOSAL.md) and [evidence](PHASE_03_EVIDENCE.md).
-- [ ] T3-11 Git status/diff/change indicators (read-only, contained). **Prototype only:** fixed-argv Rust service and four synthetic Git tests pass; not registered or callable from the UI. Exact `git_status` / `git_diff` permission proposal awaits approval; see [proposal](PHASE_03_T3_11_PERMISSION_PROPOSAL.md).
+- [x] T3-11 Git status/diff/change indicators (read-only, contained). Exact absolute executable/version pin, sanitized child environment, fail-closed repository/filter policy, two typed authorized commands, and read-only UI are integrated. Exactly `git_status` and `git_diff` were added (ACL 25 → 27); see [proposal](PHASE_03_T3_11_PERMISSION_PROPOSAL.md) and evidence. No Git mutation permission is active.
 - [ ] T3-12 Git staging/commit (authorized, no push/reset) + incremental permission diff. **Not implemented or registered:** separate stage/commit permission and hook-policy proposal awaits approval; see [proposal](PHASE_03_T3_12_PERMISSION_PROPOSAL.md).
-- [ ] T3-13 Real-window acceptance extension + Phase 0–2 regression preservation. T3-10's final extended suite passes 71/71; remaining Git-window acceptance depends on approval and activation of T3-11/T3-12.
+- [x] T3-13 Real-window acceptance extension + Phase 0–2 regression preservation. The extended production-window suite passes **71/71**, T3-11 Git-window acceptance passes **6/6**, and the full verification pipeline passes with the exact 27-command ACL. No Git mutation is available.
 - [ ] T3-14 Closure evidence, docs, ADR updates, clean-checkout verification.
 
 ## Planning deliverables

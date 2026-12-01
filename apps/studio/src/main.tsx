@@ -13,6 +13,7 @@ import { ModelRegistry, VBA_LANGUAGE_CONFIG, VBA_MONARCH_LANGUAGE } from "./edit
 import { LanguageProviders } from "./language-providers";
 import type { RenameImpactResult } from "../../../packages/protocol/src/language.generated";
 import { ApiBrowserPanel } from "./api-browser-panel";
+import { GitInspectionPanel } from "./git-panel";
 import type { MetadataState } from "./api-browser";
 import { RECORDED_NATIVE_BASELINE, nativeStatus } from "./native-status";
 import * as monaco from "monaco-editor";
@@ -1331,6 +1332,7 @@ function Workbench() {
         <button aria-label="Search" title="Search" aria-current={view === "search" ? "page" : undefined} onClick={() => setView("search")}>🔍</button>
         <button aria-label="Symbols" title="Workspace symbols" aria-current={view === "symbols" ? "page" : undefined} onClick={() => setView("symbols")}>ƒ</button>
         <button aria-label="API Browser" title="API Browser and static inspector" aria-current={view === "api" ? "page" : undefined} onClick={() => setView("api")}>API</button>
+        <button aria-label="Git" title="Read-only Git inspection" aria-current={view === "git" ? "page" : undefined} onClick={() => setView("git")}>Git</button>
         <button aria-label="Recovery" title="Recovery" aria-current={view === "recovery" ? "page" : undefined} onClick={() => setView("recovery")}>⚑</button>
         <button aria-label="Settings" title="Settings" aria-current={view === "settings" ? "page" : undefined} onClick={() => setView("settings")}>⚙</button>
         <button aria-label="Welcome" title="Welcome" aria-current={view === "welcome" ? "page" : undefined} onClick={() => setView("welcome")}>⌂</button>
@@ -1468,6 +1470,12 @@ function Workbench() {
           </div>
         )}
         {view === "api" && <ApiBrowserPanel state={metadataState} />}
+        {view === "git" && (
+          <GitInspectionPanel
+            adapter={adapter instanceof ProductionWorkbenchAdapter ? adapter : undefined}
+            projectId={adapter instanceof ProductionWorkbenchAdapter ? adapter.currentProjectId : undefined}
+          />
+        )}
         {view === "settings" && (
           <div className="sidebar-section">
             <h3>Settings</h3>

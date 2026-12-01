@@ -26,6 +26,8 @@ fn main() {
             "language_workspace_symbols",
             "language_rename_impact",
             "metadata_query",
+            "git_status",
+            "git_diff",
         ]),
     ))
     .expect("Studio Tauri build configuration");

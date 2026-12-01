@@ -10,11 +10,50 @@ fn futures_block_on<F: std::future::Future>(future: F) -> F::Output {
 
 fn next_database(name: &str) -> std::path::PathBuf {
     static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    std::env::temp_dir().join(format!(
-        "macrovix-mig-{name}-{}-{sequence}.sqlite",
-        std::process::id()
-    ))
+    loop {
+        let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "macrovix-mig-{name}-{}-{nonce}-{sequence}.sqlite",
+            std::process::id()
+        ));
+        // Reserve the database filename exclusively. Process IDs and per-run
+        // counters are not enough: stale files from prior test runs can survive
+        // and parallel scheduling changes which fixture receives a sequence.
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => {
+                drop(file);
+                return path;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => panic!("could not reserve a unique test database: {error}"),
+        }
+    }
+}
+
+#[test]
+fn parallel_database_fixtures_reserve_distinct_paths() {
+    let paths = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..16)
+            .map(|_| scope.spawn(|| next_database("parallel-fixture")))
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    let unique: std::collections::HashSet<_> = paths.iter().collect();
+    assert_eq!(unique.len(), paths.len());
+    for path in paths {
+        std::fs::remove_file(path).unwrap();
+    }
 }
 
 /// Store::open runs migrations 0001–0003 including the workbench tables.

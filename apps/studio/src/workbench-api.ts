@@ -73,6 +73,17 @@ export interface ProjectState {
   }[];
 }
 
+export interface GitFileStatus {
+  relativePath: string;
+  indexStatus: string;
+  worktreeStatus: string;
+}
+
+export interface GitDiff {
+  staged: string;
+  unstaged: string;
+}
+
 export class ProductionWorkbenchAdapter {
   private projectId?: string;
   /** Last-read revision token per relative path (case-insensitive keys). */
@@ -89,6 +100,18 @@ export class ProductionWorkbenchAdapter {
 
   get currentProjectId(): string | undefined {
     return this.projectId;
+  }
+
+  async gitStatus(): Promise<GitFileStatus[]> {
+    return invoke<GitFileStatus[]>("git_status", {
+      args: { projectId: this.requireProjectId() },
+    });
+  }
+
+  async gitDiff(): Promise<GitDiff> {
+    return invoke<GitDiff>("git_diff", {
+      args: { projectId: this.requireProjectId() },
+    });
   }
 
   async listDirectory(relativePath: string): Promise<DirectoryEntry[]> {
