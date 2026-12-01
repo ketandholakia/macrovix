@@ -1,9 +1,10 @@
 # Phase 3 — Language tools implementation plan
 
-Status: **IN PROGRESS** (T3-01..T3-08 and T3-10 accepted; T3-09 offline recovery
-is implemented and regression-tested but remains **NOT QUALIFIED**; T3-11 has
-an unregistered, offline Git inspection prototype). Production metadata
-qualification and Git command activation remain separate approval gates.
+Status: **IN PROGRESS** (T3-01..T3-10 accepted; T3-09 production extraction,
+strict-loader, real-window and full verification gates passed. T3-11 has an
+unregistered offline Git inspection prototype; T3-11/T3-12 activation gates
+remain separate. T3-14 clean-checkout verification is pending). Production
+metadata remains local-only.
 Authoritative scope: [the Phase 3 prompt](../prompts/phase-03.md)
 (VBA parser/LSP, metadata, inspector, Git, tests; acceptance = version-aware
 diagnostics and completion) reconciled against [PROJECT_FORMAT](PROJECT_FORMAT.md),
@@ -94,8 +95,8 @@ flowchart TD
 | `language_workspace_symbols` | Symbol query | Read-only | Bounded results |
 | `language_rename_impact` | Rename impact candidates | Read-only | Individually approved T3-10 command; bounded lexical candidates only; no edits |
 | `metadata_query` | Version-selected local API metadata | Read-only | Approved and activated 2026-12-01; main window only, no caller path; included in the current exact 25-command ACL |
-| `git_status` / `git_diff` / `git_file_history` | Workspace status/diff | Read-only | Workspace-contained |
-| `git_stage` / `git_commit` | Explicit user-initiated mutations | Write (WorkbenchWrite) | No push/pull/reset/force |
+| `git_status` / `git_diff` | Workspace status/diff | Read-only | Proposed only; exact two-command diff, main window only, inactive pending executable/environment/repository-containment review |
+| `git_stage` / `git_commit` | Explicit user-initiated mutations | Write (WorkbenchWrite) | Separate proposal only; inactive pending security evidence/approval; no push/pull/reset/force |
 
 The five original `language_*` commands were approved and activated in T3-07.
 `metadata_query` was approved and activated in T3-09. The separately approved
