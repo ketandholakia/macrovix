@@ -1055,6 +1055,7 @@ impl From<std::io::Error> for ProjectError {
 mod fs_security;
 pub mod language;
 pub mod language_index;
+pub mod metadata;
 pub mod source_text;
 mod store;
 #[cfg(test)]

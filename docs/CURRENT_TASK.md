@@ -4,9 +4,11 @@
 
 Phase 2 closed after the mandatory-feature round and final reconciliation: encoding-aware editing, recovery autosave/restore/compare/discard, conflict diff workflows, editor groups with shared models, controlled replacement with preview-revision semantics, the approved `style-src-attr 'unsafe-inline'` CSP allowance ([ADR-037](adr/ADR-037.md)), 38/38 real-window acceptance checks, full pipeline exit 0 (2026-11-30, twice), clean-checkout verification PASS.
 
-**Active:** T3-08 CorelDRAW API metadata — service-layer/planning parts only (provenance, build `23.5.0.506` identity, extraction methodology, schema, representative records, licensing/redistribution analysis, version boundaries, deterministic generation tests). The derived-metadata **content** needs operator review before it can be accepted; no proprietary binary or type library is redistributed and no metadata is committed while its licensing is unresolved. T3-09..T3-14 remain unauthorized.
+**Active:** T3-08 complete under approved option A (metadata service layer + local, non-activating extractor; no derived dataset committed). Next: T3-09 API browser + object inspector (static metadata only, no live COM claims) — **not yet authorized**.
 
 T3-07 delivered and verified: five approved read-only language commands (exact allowlist 18 → 23, main window, zero filesystem scope), Rust-side authorization, buffer-version and sequence-gated diagnostics, Monaco markers/completion/hover/signature/workspace symbols over the existing model registry, 54/54 real-window checks, `verify.ps1` exit 0, Phase 0 regression 141/141.
+
+T3-08 delivered: `crates/workbench/src/metadata.rs` (bounded, provenance-only store with exact/fallback/unsupported selection, canonical order and content hash) and `tools/compatibility-runner/Export-ApiMetadata.ps1` (read-only `LoadTypeLibEx(REGKIND_NONE)`, explicit operator request only). Local extraction evidence: 728 types / 4,106 members, deterministic across runs; the dataset is local machine data and is not committed. See [PHASE_03_METADATA_REVIEW.md](PHASE_03_METADATA_REVIEW.md).
 
 ## Historical Phase 0 milestones
 

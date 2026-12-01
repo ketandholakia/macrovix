@@ -1,10 +1,24 @@
 # Phase 3 — Derived CorelDRAW API metadata (T3-08 review package)
 
-Status: **DRAFT FOR CONTENT REVIEW — NOT ACCEPTED.** No derived metadata is
-committed, no proprietary binary or type library is redistributed, and no live
-CorelDRAW capability is claimed. Implementation of the metadata store and the
-API browser stays gated on the decisions in
-[Open review decisions](#open-review-decisions).
+Status: **ACCEPTED (2026-12-01) — option A implemented.** The operator chose
+option A (generate locally, redistribute nothing), deferred parameter/return
+descriptors to T3-09, and restricted extractor runs to explicit operator
+request. The metadata service layer and the local extractor are implemented and
+tested; **no derived dataset is committed**, no proprietary binary or type
+library is redistributed, and no live CorelDRAW capability is claimed.
+
+| Decision | Accepted answer |
+|---|---|
+| Redistribution option | **A** - nothing derived is committed; the operator runs the read-only extractor against their own qualified installation and the dataset stays local |
+| Descriptor scope | **T3-09** - T3-08 publishes names, kinds, arities and vtable slots only (`ELEMDESC`/`VARDESC` extraction deferred) |
+| Extractor execution | **Explicit operator request only** - never invoked by `verify.ps1`, CI or the build |
+| Dataset key | `productVersion` from the dataset identity, with the source type-library GUID and SHA-256 recorded; a file name is never trusted as a version claim |
+
+Implementation: `crates/workbench/src/metadata.rs` (schema, bounds, canonical
+order, content hash, exact/fallback/unsupported selection, provenance labels)
+and `tools/compatibility-runner/Export-ApiMetadata.ps1` (read-only,
+non-activating exporter). The rest of this document is the reviewed design that
+the implementation follows.
 
 This package answers the Phase 3 gate "derived metadata content" from
 [PHASE_03_PLAN.md](PHASE_03_PLAN.md#metadata-strategy): provenance, the
@@ -193,19 +207,22 @@ policy, so all of these run without CorelDRAW):
     `unsupported` with provenance and the IDE stays functional (Studio operates
     without CorelDRAW).
 
-## 8. Open review decisions
+## 8. Accepted decisions (2026-12-01)
 
-1. **Option A, B or C** in §5 (recommendation: A).
-2. Whether the extractor may be re-run against the qualified installation as a
-   normal build step (read-only, non-activating) or only on explicit operator
-   request.
-3. Whether parameter types/return types (the `ELEMDESC`/`VARDESC` extension) are
-   in T3-08 scope or deferred to T3-09 (the API browser renders whatever exists,
-   so a name/kind-only dataset is already useful).
-4. Whether the metadata store is keyed by `productVersion` alone or by
-   `(productVersion, typeLibraryGuid)` - the recommendation is both, so a
-   patched installation cannot silently mix datasets.
+1. **Option A** in §5: generate locally, redistribute nothing.
+2. The extractor runs **only on explicit operator request** - never from
+   `verify.ps1`, CI or the build.
+3. Parameter and return-type descriptors (`ELEMDESC`/`VARDESC`) are **deferred
+   to T3-09**; T3-08 publishes names, kinds, arities and vtable slots only.
+4. The dataset is keyed by `productVersion` read from the dataset identity, and
+   each source type library records its GUID and SHA-256; a file name is never
+   trusted as a version claim.
 
-Until these are answered, T3-08 remains **in progress, content not accepted**:
-the review package and the deterministic-test design are complete, the dataset
-is not.
+## 9. Implementation status
+
+| Component | State |
+|---|---|
+| `crates/workbench/src/metadata.rs` | Implemented: bounded schema (`deny_unknown_fields`), provenance rules (`read-only-typelib` only, `documentationIncluded: false`, `IUnknown` filtering, coclass→interface resolution), canonical order and byte-stable serialization, capture-time-independent content hash, exact/fallback/unsupported selection with rendered provenance labels, fail-closed loading (a malformed dataset is an error even when another would match). |
+| `tools/compatibility-runner/Export-ApiMetadata.ps1` | Implemented: standalone `LoadTypeLibEx(REGKIND_NONE)` read, no registration, no `CoCreateInstance`, no activation; emits the canonical local dataset. Never run by verification. |
+| Deterministic tests | 14 in-crate tests covering ordering independence, byte-stable serialization, hash stability, documentation refusal, `IUnknown` refusal (and look-alike retention), coclass resolution, case-insensitive duplicate refusal, resource bounds, the full selection matrix, empty/missing store, broken datasets, invalid requests and provenance labels. One `#[ignore]`d end-to-end test loads a locally generated dataset from `MACROVIX_API_METADATA_DIR`. |
+| Operator evidence (2026-12-01) | Local extraction of the qualified installation: 728 published types, 4,106 members, one library; two consecutive runs produced byte-identical datasets apart from the capture time; the ignored end-to-end test passed against that dataset. The dataset stayed in a session temp directory and is not committed. |
