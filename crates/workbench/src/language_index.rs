@@ -168,6 +168,14 @@ pub struct SweepBatch {
     pub cancelled: bool,
 }
 
+impl SweepBatch {
+    /// Set the capture sequence (the command layer pins 0 for a fresh build
+    /// so the batch applies to every entry).
+    pub fn set_captured_seq(&mut self, captured_seq: u64) {
+        self.captured_seq = captured_seq;
+    }
+}
+
 /// Monotonic duplicate-module-name report for the workspace.
 pub fn duplicate_module_names(entries: &[(String, String)]) -> Vec<String> {
     let mut counts: HashMap<String, usize> = HashMap::new();
@@ -225,7 +233,12 @@ impl WorkspaceIndex {
     }
 
     /// Validate a canonical relative path: bounded, forward slashes only, no
-    /// traversal, no drive/device components.
+    /// traversal, no drive/device components. Public so the command layer can
+    /// validate document identities before any index access.
+    pub fn validate_relative_path(relative_path: &str) -> Result<(), IndexError> {
+        Self::validate_path(relative_path)
+    }
+
     fn validate_path(relative_path: &str) -> Result<(), IndexError> {
         if relative_path.is_empty() || relative_path.len() > 260 {
             return Err(IndexError::InvalidPath);
@@ -453,180 +466,9 @@ impl WorkspaceIndex {
     /// members (declaration order) so visibility comes from the declaring
     /// statement, not from inferred symbols.
     pub fn workspace_symbols(&self, prefix: &str) -> Vec<IndexedSymbol> {
-        let folded = prefix.to_ascii_lowercase();
-        let mut seen: HashSet<(u32, u32)> = HashSet::new();
-        let mut results = Vec::new();
-        'modules: for (path, entry) in &self.entries {
-            for member in &entry.parsed.members {
-                if results.len() >= MAX_WORKSPACE_RESULTS {
-                    break 'modules;
-                }
-                let (name, kind, visibility, start_line, start_column, end_line, end_column) =
-                    match member {
-                        ModuleMember::Procedure {
-                            name,
-                            is_function,
-                            visibility,
-                            start_line,
-                            start_column,
-                            end_line,
-                            end_column,
-                            ..
-                        } => (
-                            name,
-                            if *is_function {
-                                SymbolKind::Function
-                            } else {
-                                SymbolKind::Procedure
-                            },
-                            visibility,
-                            start_line,
-                            start_column,
-                            end_line,
-                            end_column,
-                        ),
-                        ModuleMember::Property {
-                            name,
-                            property_kind,
-                            visibility,
-                            start_line,
-                            start_column,
-                            end_line,
-                            end_column,
-                            ..
-                        } => (
-                            name,
-                            match property_kind {
-                                PropertyKind::Get => SymbolKind::PropertyGet,
-                                PropertyKind::Let => SymbolKind::PropertyLet,
-                                PropertyKind::Set => SymbolKind::PropertySet,
-                            },
-                            visibility,
-                            start_line,
-                            start_column,
-                            end_line,
-                            end_column,
-                        ),
-                        ModuleMember::Variable {
-                            name,
-                            is_constant,
-                            visibility,
-                            start_line,
-                            start_column,
-                            end_line,
-                            end_column,
-                            ..
-                        } => (
-                            name,
-                            if *is_constant {
-                                SymbolKind::Constant
-                            } else {
-                                SymbolKind::Variable
-                            },
-                            visibility,
-                            start_line,
-                            start_column,
-                            end_line,
-                            end_column,
-                        ),
-                        ModuleMember::TypeDefinition {
-                            name,
-                            visibility,
-                            start_line,
-                            start_column,
-                            end_line,
-                            end_column,
-                            ..
-                        } => (
-                            name,
-                            SymbolKind::Type,
-                            visibility,
-                            start_line,
-                            start_column,
-                            end_line,
-                            end_column,
-                        ),
-                        ModuleMember::Enumeration {
-                            name,
-                            visibility,
-                            start_line,
-                            start_column,
-                            end_line,
-                            end_column,
-                            ..
-                        } => (
-                            name,
-                            SymbolKind::Enum,
-                            visibility,
-                            start_line,
-                            start_column,
-                            end_line,
-                            end_column,
-                        ),
-                        ModuleMember::Declare {
-                            name,
-                            visibility,
-                            start_line,
-                            start_column,
-                            end_line,
-                            end_column,
-                            ..
-                        } => (
-                            name,
-                            SymbolKind::Function,
-                            visibility,
-                            start_line,
-                            start_column,
-                            end_line,
-                            end_column,
-                        ),
-                        ModuleMember::Event {
-                            name,
-                            visibility,
-                            start_line,
-                            start_column,
-                            end_line,
-                            end_column,
-                            ..
-                        } => (
-                            name,
-                            SymbolKind::Event,
-                            visibility,
-                            start_line,
-                            start_column,
-                            end_line,
-                            end_column,
-                        ),
-                        _ => continue,
-                    };
-                if !name.to_ascii_lowercase().starts_with(&folded) {
-                    continue;
-                }
-                if !seen.insert((*start_line, *start_column)) {
-                    continue;
-                }
-                results.push(IndexedSymbol {
-                    relative_path: path.clone(),
-                    module_name: entry.module_name.clone(),
-                    module_kind: entry.kind,
-                    module_option_private: entry.option_private_module,
-                    name: name.clone(),
-                    kind,
-                    visibility: *visibility,
-                    start_line: *start_line,
-                    start_column: *start_column,
-                    end_line: *end_line,
-                    end_column: *end_column,
-                    parameters: Vec::new(),
-                    return_type_text: None,
-                    type_text: None,
-                    accessor_kind: None,
-                });
-            }
-        }
-        results
+        workspace_symbols_from_entries(&self.entries, prefix)
     }
-
+    // The member-walk body continues as the free function below.
     /// Bounded reference query: (path, line, column) use sites of a folded
     /// name across the workspace, in deterministic order.
     pub fn references(&self, name: &str) -> Vec<(String, u32, u32)> {
@@ -651,6 +493,185 @@ impl WorkspaceIndex {
             .collect();
         duplicate_module_names(&entries)
     }
+}
+
+/// Bounded workspace-symbol query by folded-name prefix over index entries.
+fn workspace_symbols_from_entries(
+    entries: &BTreeMap<String, ModuleEntry>,
+    prefix: &str,
+) -> Vec<IndexedSymbol> {
+    let folded = prefix.to_ascii_lowercase();
+    let mut seen: HashSet<(u32, u32)> = HashSet::new();
+    let mut results = Vec::new();
+    'modules: for (path, entry) in entries {
+        for member in &entry.parsed.members {
+            if results.len() >= MAX_WORKSPACE_RESULTS {
+                break 'modules;
+            }
+            let (name, kind, visibility, start_line, start_column, end_line, end_column) =
+                match member {
+                    ModuleMember::Procedure {
+                        name,
+                        is_function,
+                        visibility,
+                        start_line,
+                        start_column,
+                        end_line,
+                        end_column,
+                        ..
+                    } => (
+                        name,
+                        if *is_function {
+                            SymbolKind::Function
+                        } else {
+                            SymbolKind::Procedure
+                        },
+                        visibility,
+                        start_line,
+                        start_column,
+                        end_line,
+                        end_column,
+                    ),
+                    ModuleMember::Property {
+                        name,
+                        property_kind,
+                        visibility,
+                        start_line,
+                        start_column,
+                        end_line,
+                        end_column,
+                        ..
+                    } => (
+                        name,
+                        match property_kind {
+                            PropertyKind::Get => SymbolKind::PropertyGet,
+                            PropertyKind::Let => SymbolKind::PropertyLet,
+                            PropertyKind::Set => SymbolKind::PropertySet,
+                        },
+                        visibility,
+                        start_line,
+                        start_column,
+                        end_line,
+                        end_column,
+                    ),
+                    ModuleMember::Variable {
+                        name,
+                        is_constant,
+                        visibility,
+                        start_line,
+                        start_column,
+                        end_line,
+                        end_column,
+                        ..
+                    } => (
+                        name,
+                        if *is_constant {
+                            SymbolKind::Constant
+                        } else {
+                            SymbolKind::Variable
+                        },
+                        visibility,
+                        start_line,
+                        start_column,
+                        end_line,
+                        end_column,
+                    ),
+                    ModuleMember::TypeDefinition {
+                        name,
+                        visibility,
+                        start_line,
+                        start_column,
+                        end_line,
+                        end_column,
+                        ..
+                    } => (
+                        name,
+                        SymbolKind::Type,
+                        visibility,
+                        start_line,
+                        start_column,
+                        end_line,
+                        end_column,
+                    ),
+                    ModuleMember::Enumeration {
+                        name,
+                        visibility,
+                        start_line,
+                        start_column,
+                        end_line,
+                        end_column,
+                        ..
+                    } => (
+                        name,
+                        SymbolKind::Enum,
+                        visibility,
+                        start_line,
+                        start_column,
+                        end_line,
+                        end_column,
+                    ),
+                    ModuleMember::Declare {
+                        name,
+                        visibility,
+                        start_line,
+                        start_column,
+                        end_line,
+                        end_column,
+                        ..
+                    } => (
+                        name,
+                        SymbolKind::Function,
+                        visibility,
+                        start_line,
+                        start_column,
+                        end_line,
+                        end_column,
+                    ),
+                    ModuleMember::Event {
+                        name,
+                        visibility,
+                        start_line,
+                        start_column,
+                        end_line,
+                        end_column,
+                        ..
+                    } => (
+                        name,
+                        SymbolKind::Event,
+                        visibility,
+                        start_line,
+                        start_column,
+                        end_line,
+                        end_column,
+                    ),
+                    _ => continue,
+                };
+            if !name.to_ascii_lowercase().starts_with(&folded) {
+                continue;
+            }
+            if !seen.insert((*start_line, *start_column)) {
+                continue;
+            }
+            results.push(IndexedSymbol {
+                relative_path: path.clone(),
+                module_name: entry.module_name.clone(),
+                module_kind: entry.kind,
+                module_option_private: entry.option_private_module,
+                name: name.clone(),
+                kind,
+                visibility: *visibility,
+                start_line: *start_line,
+                start_column: *start_column,
+                end_line: *end_line,
+                end_column: *end_column,
+                parameters: Vec::new(),
+                return_type_text: None,
+                type_text: None,
+                accessor_kind: None,
+            });
+        }
+    }
+    results
 }
 
 /// Project-internal visibility for cross-module lookup.
@@ -680,6 +701,12 @@ fn module_candidates(parsed: &Module, folded: &str) -> Vec<macrovix_vba_language
 impl IndexSnapshot {
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// Bounded workspace-symbol query against the snapshot (same member-walk
+    /// rules as the live index).
+    pub fn workspace_symbols(&self, prefix: &str) -> Vec<IndexedSymbol> {
+        workspace_symbols_from_entries(&self.entries, prefix)
     }
 
     /// Cross-module lookup against the snapshot; same rules as the index.

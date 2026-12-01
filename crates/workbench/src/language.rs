@@ -495,6 +495,19 @@ fn map_symbol_kind(kind: macrovix_vba_language::SymbolKind) -> String {
     }
 }
 
+/// Contract-facing helpers for the command layer (T3-07): kind text and
+/// deterministic display labels for indexed symbols.
+pub fn symbol_kind_text_for(kind: SymbolKind) -> String {
+    symbol_kind_text(kind)
+}
+
+pub fn display_label_for(
+    resolved: &macrovix_vba_language::ResolvedSymbol,
+    maximum: usize,
+) -> String {
+    display_label(resolved, maximum)
+}
+
 fn symbol_kind_text(kind: SymbolKind) -> String {
     match kind {
         SymbolKind::Procedure | SymbolKind::Function => String::from("procedure"),

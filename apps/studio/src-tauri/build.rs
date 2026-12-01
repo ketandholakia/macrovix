@@ -19,6 +19,11 @@ fn main() {
             "workbench_save_layout",
             "workbench_save_recovery_buffer",
             "workbench_discard_recovery_buffer",
+            "language_analyze",
+            "language_completion",
+            "language_hover",
+            "language_signature",
+            "language_workspace_symbols",
         ]),
     ))
     .expect("Studio Tauri build configuration");

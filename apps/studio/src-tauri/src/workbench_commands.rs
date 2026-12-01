@@ -118,7 +118,7 @@ fn validate_bytes(bytes: &[u8]) -> Result<(), &'static str> {
 /// Resolve the registered project to its authoritative `ProjectService`.
 /// The project directory is derived from the database registration by the
 /// broker; the frontend never supplies a filesystem path.
-async fn project_service(
+pub(crate) async fn project_service(
     studio: &Studio,
     project_id: &str,
 ) -> Result<ProjectService, &'static str> {
@@ -622,6 +622,7 @@ mod tests {
             workbench_services: Mutex::new(std::collections::HashMap::new()),
             gate_log: None,
             gate_sequence: std::sync::atomic::AtomicU64::new(0),
+            language_indexes: std::sync::Mutex::new(std::collections::BTreeMap::new()),
         };
         // Unknown workspace: everything is refused.
         assert!(authorize_workbench(&studio, false).await.is_err());

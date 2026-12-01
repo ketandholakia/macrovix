@@ -344,6 +344,38 @@ public sealed record SignatureHelpResult
     public required string Provenance { get; init; }
 }
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record WorkspaceSymbolsRequest
+{
+    [JsonPropertyName("requestId")]
+    public required string RequestId { get; init; }
+
+    [JsonPropertyName("bufferVersion")]
+    public required uint BufferVersion { get; init; }
+
+    [JsonPropertyName("query")]
+    public required string Query { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record WorkspaceSymbolsResult
+{
+    [JsonPropertyName("requestId")]
+    public required string RequestId { get; init; }
+
+    [JsonPropertyName("bufferVersion")]
+    public required uint BufferVersion { get; init; }
+
+    [JsonPropertyName("generation")]
+    public required uint Generation { get; init; }
+
+    [JsonPropertyName("symbols")]
+    public required IReadOnlyList<Symbol> Symbols { get; init; }
+
+    [JsonPropertyName("truncated")]
+    public required bool Truncated { get; init; }
+}
+
 public static class LanguageTypes
 {
     public static readonly string[] TypeNames = new[]
@@ -372,6 +404,8 @@ public static class LanguageTypes
         "SignatureInformation",
         "SignatureHelpRequest",
         "SignatureHelpResult",
+        "WorkspaceSymbolsRequest",
+        "WorkspaceSymbolsResult",
     };
 
     public static bool IsKnown(string type) => TypeNames.Contains(type);
@@ -404,6 +438,8 @@ public static class LanguageTypes
             "SignatureInformation" => Try<SignatureInformation>(value, BoundsSignatureInformation),
             "SignatureHelpRequest" => Try<SignatureHelpRequest>(value, BoundsSignatureHelpRequest),
             "SignatureHelpResult" => Try<SignatureHelpResult>(value, BoundsSignatureHelpResult),
+            "WorkspaceSymbolsRequest" => Try<WorkspaceSymbolsRequest>(value, BoundsWorkspaceSymbolsRequest),
+            "WorkspaceSymbolsResult" => Try<WorkspaceSymbolsResult>(value, BoundsWorkspaceSymbolsResult),
             _ => false
         };
     }
@@ -543,4 +579,8 @@ public static class LanguageTypes
     private static bool BoundsSignatureHelpRequest(SignatureHelpRequest value) => (value.RequestId.EnumerateRunes().Count() >= 1 && value.RequestId.EnumerateRunes().Count() <= 64) && (value.DocumentKey.EnumerateRunes().Count() >= 1 && value.DocumentKey.EnumerateRunes().Count() <= 260) && (value.BufferVersion <= 4294967295) && (value.Text.EnumerateRunes().Count() <= 2097152) && (value.Line >= 1 && value.Line <= 1000000) && (value.Column <= 100000);
 
     private static bool BoundsSignatureHelpResult(SignatureHelpResult value) => (value.RequestId.EnumerateRunes().Count() >= 1 && value.RequestId.EnumerateRunes().Count() <= 64) && (value.BufferVersion <= 4294967295) && (value.Signatures.All(BoundsSignatureInformation)) && (value.ActiveSignature <= 255) && (value.ActiveParameter <= 255);
+
+    private static bool BoundsWorkspaceSymbolsRequest(WorkspaceSymbolsRequest value) => (value.RequestId.EnumerateRunes().Count() >= 1 && value.RequestId.EnumerateRunes().Count() <= 64) && (value.BufferVersion <= 4294967295) && (value.Query.EnumerateRunes().Count() <= 64);
+
+    private static bool BoundsWorkspaceSymbolsResult(WorkspaceSymbolsResult value) => (value.RequestId.EnumerateRunes().Count() >= 1 && value.RequestId.EnumerateRunes().Count() <= 64) && (value.BufferVersion <= 4294967295) && (value.Symbols.All(BoundsSymbol));
 }

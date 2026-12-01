@@ -221,6 +221,24 @@ pub struct SignatureHelpResult {
     pub provenance: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkspaceSymbolsRequest {
+    pub request_id: String,
+    pub buffer_version: u32,
+    pub query: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkspaceSymbolsResult {
+    pub request_id: String,
+    pub buffer_version: u32,
+    pub generation: u32,
+    pub symbols: Vec<Symbol>,
+    pub truncated: bool,
+}
+
 pub const LANGUAGE_TYPES: &[&str] = &[
     "DocumentKey",
     "RelativePath",
@@ -246,6 +264,8 @@ pub const LANGUAGE_TYPES: &[&str] = &[
     "SignatureInformation",
     "SignatureHelpRequest",
     "SignatureHelpResult",
+    "WorkspaceSymbolsRequest",
+    "WorkspaceSymbolsResult",
 ];
 
 pub fn is_known_language_type(type_: &str) -> bool {
@@ -333,6 +353,14 @@ pub fn check_language_value(type_: &str, value: &serde_json::Value) -> Result<()
         "SignatureHelpResult" => {
             let parsed = object::<SignatureHelpResult>(value)?;
             bounds_signature_help_result(&parsed)
+        }
+        "WorkspaceSymbolsRequest" => {
+            let parsed = object::<WorkspaceSymbolsRequest>(value)?;
+            bounds_workspace_symbols_request(&parsed)
+        }
+        "WorkspaceSymbolsResult" => {
+            let parsed = object::<WorkspaceSymbolsResult>(value)?;
+            bounds_workspace_symbols_result(&parsed)
         }
         _ => Err("unknown workbench type"),
     }
@@ -526,5 +554,21 @@ fn bounds_signature_help_result(value: &SignatureHelpResult) -> Result<(), &'sta
     }
     bounded_u32(value.active_signature, 0, 255)?;
     bounded_u32(value.active_parameter, 0, 255)?;
+    Ok(())
+}
+
+fn bounds_workspace_symbols_request(value: &WorkspaceSymbolsRequest) -> Result<(), &'static str> {
+    bounded(&value.request_id, 1, 64)?;
+    bounded_u32(value.buffer_version, 0, 4294967295)?;
+    bounded(&value.query, 0, 64)?;
+    Ok(())
+}
+
+fn bounds_workspace_symbols_result(value: &WorkspaceSymbolsResult) -> Result<(), &'static str> {
+    bounded(&value.request_id, 1, 64)?;
+    bounded_u32(value.buffer_version, 0, 4294967295)?;
+    for item in &value.symbols {
+        bounds_symbol(item)?;
+    }
     Ok(())
 }

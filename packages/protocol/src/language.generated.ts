@@ -317,6 +317,38 @@ export function isSignatureHelpResult(value: unknown): value is SignatureHelpRes
   return true;
 }
 
+export interface WorkspaceSymbolsRequest {
+  readonly requestId: RequestId;
+  readonly bufferVersion: BufferVersion;
+  readonly query: string;
+}
+export function isWorkspaceSymbolsRequest(value: unknown): value is WorkspaceSymbolsRequest {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["requestId","bufferVersion","query"].includes(key))) return false;
+  if (!(isRequestId(value.requestId))) return false;
+  if (!(isBufferVersion(value.bufferVersion))) return false;
+  if (!(isStringLength(value.query, 0, 64))) return false;
+  return true;
+}
+
+export interface WorkspaceSymbolsResult {
+  readonly requestId: RequestId;
+  readonly bufferVersion: BufferVersion;
+  readonly generation: number;
+  readonly symbols: readonly Symbol[];
+  readonly truncated: boolean;
+}
+export function isWorkspaceSymbolsResult(value: unknown): value is WorkspaceSymbolsResult {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["requestId","bufferVersion","generation","symbols","truncated"].includes(key))) return false;
+  if (!(isRequestId(value.requestId))) return false;
+  if (!(isBufferVersion(value.bufferVersion))) return false;
+  if (!(isIntegerIn(value.generation, 0, 4294967295))) return false;
+  if (!(Array.isArray(value.symbols) && value.symbols.every(isSymbol))) return false;
+  if (!(typeof value.truncated === "boolean")) return false;
+  return true;
+}
+
 export const LANGUAGE_TYPES = [
   "DocumentKey",
   "RelativePath",
@@ -342,6 +374,8 @@ export const LANGUAGE_TYPES = [
   "SignatureInformation",
   "SignatureHelpRequest",
   "SignatureHelpResult",
+  "WorkspaceSymbolsRequest",
+  "WorkspaceSymbolsResult",
 ] as const;
 
 export type LanguageType = (typeof LANGUAGE_TYPES)[number];
@@ -403,6 +437,8 @@ export function checkWorkbenchValue(type: LanguageType, value: unknown): boolean
     case "SignatureInformation": return isSignatureInformation(value);
     case "SignatureHelpRequest": return isSignatureHelpRequest(value);
     case "SignatureHelpResult": return isSignatureHelpResult(value);
+    case "WorkspaceSymbolsRequest": return isWorkspaceSymbolsRequest(value);
+    case "WorkspaceSymbolsResult": return isWorkspaceSymbolsResult(value);
     default: return false;
   }
 }

@@ -239,6 +239,38 @@
       },
       "required": ["requestId", "bufferVersion", "signatures", "activeSignature", "activeParameter", "ambiguous", "provenance"],
       "additionalProperties": false
+    },
+    "WorkspaceSymbolsRequest": {
+      "type": "object",
+      "properties": {
+        "requestId": { "$ref": "#/$defs/RequestId" },
+        "bufferVersion": { "$ref": "#/$defs/BufferVersion" },
+        "query": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64,
+          "description": "Case-insensitive folded-name prefix; an empty query returns the bounded beginning of the workspace symbol list."
+        }
+      },
+      "required": ["requestId", "bufferVersion", "query"],
+      "additionalProperties": false
+    },
+    "WorkspaceSymbolsResult": {
+      "type": "object",
+      "properties": {
+        "requestId": { "$ref": "#/$defs/RequestId" },
+        "bufferVersion": { "$ref": "#/$defs/BufferVersion" },
+        "generation": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "The workspace index generation the results were built from; the frontend drops results whose generation is superseded."
+        },
+        "symbols": { "type": "array", "items": { "$ref": "#/$defs/Symbol" } },
+        "truncated": { "type": "boolean" }
+      },
+      "required": ["requestId", "bufferVersion", "generation", "symbols", "truncated"],
+      "additionalProperties": false
     }
   },
   "x-types": [
@@ -265,6 +297,8 @@
     "SignatureParameter",
     "SignatureInformation",
     "SignatureHelpRequest",
-    "SignatureHelpResult"
+    "SignatureHelpResult",
+    "WorkspaceSymbolsRequest",
+    "WorkspaceSymbolsResult"
   ]
 }

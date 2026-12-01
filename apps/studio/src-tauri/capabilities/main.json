@@ -20,6 +20,11 @@
     "allow-workbench-save-editor-session",
     "allow-workbench-save-layout",
     "allow-workbench-save-recovery-buffer",
-    "allow-workbench-discard-recovery-buffer"
+    "allow-workbench-discard-recovery-buffer",
+    "allow-language-analyze",
+    "allow-language-completion",
+    "allow-language-hover",
+    "allow-language-signature",
+    "allow-language-workspace-symbols"
   ]
 }

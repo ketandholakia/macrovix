@@ -12,6 +12,7 @@ use std::time::SystemTime;
 use tauri::{Manager, State, Url, WebviewWindowBuilder};
 use tokio::sync::Mutex;
 
+mod language_commands;
 mod workbench_commands;
 
 const MOCK_INSTALLATION: &str = "mock-coreldraw";
@@ -35,6 +36,11 @@ struct Studio {
     /// Persisted record of trust-gate denials (redacted, bounded, rotated).
     gate_log: Option<std::sync::Arc<macrovix_platform_core::FileSink>>,
     gate_sequence: std::sync::atomic::AtomicU64,
+    /// Workspace symbol indexes keyed by project id (T3-07). In-memory only;
+    /// never persisted, never shared across projects.
+    language_indexes: std::sync::Mutex<
+        std::collections::BTreeMap<String, macrovix_workbench::language_index::WorkspaceIndex>,
+    >,
 }
 
 impl Studio {
@@ -297,6 +303,7 @@ fn main() {
                 .ok()
                 .map(std::sync::Arc::new),
                 gate_sequence: std::sync::atomic::AtomicU64::new(0),
+                language_indexes: std::sync::Mutex::new(std::collections::BTreeMap::new()),
             });
 
             let config = app
@@ -330,6 +337,11 @@ fn main() {
             workbench_commands::workbench_save_layout,
             workbench_commands::workbench_save_recovery_buffer,
             workbench_commands::workbench_discard_recovery_buffer,
+            language_commands::language_analyze,
+            language_commands::language_completion,
+            language_commands::language_hover,
+            language_commands::language_signature,
+            language_commands::language_workspace_symbols,
         ])
         .run(tauri::generate_context!())
         .expect("Studio desktop runtime");
@@ -387,15 +399,11 @@ mod security_tests {
         );
     }
 
-    /// The static permission boundary: the capability file grants exactly the four
-    /// operator-approved commands. The Phase 2 workbench commands are registered in
-    /// the ACL manifest (so their typed permission artifacts exist for review) but
-    /// are NOT granted: the proposed grant diff awaits operator approval.
-    /// The final exact-allowlist regression test (replaces the pre-activation
-    /// `workbench_mutation_commands_are_not_granted_yet` gate after operator
-    /// approval of the matching diff): the capability file grants exactly the
-    /// four operator-approved Phase 1 commands plus the fourteen reviewed
-    /// Phase 2 workbench permissions — main window only, no wildcards, no
+    /// The static permission boundary: the capability file grants exactly the
+    /// operator-approved command set. The Phase 2 workbench commands were
+    /// activated after operator approval of the matching diff, and the T3-07
+    /// language commands were added after the reviewed five-command diff —
+    /// 23 explicit permissions in total: main window only, no wildcards, no
     /// shell, filesystem-plugin, HTTP, dialog or process permissions.
     #[test]
     fn capability_grants_exactly_the_approved_allowlist() {
@@ -418,6 +426,11 @@ mod security_tests {
             [
                 "allow-connect-mock",
                 "allow-disconnect-mock",
+                "allow-language-analyze",
+                "allow-language-completion",
+                "allow-language-hover",
+                "allow-language-signature",
+                "allow-language-workspace-symbols",
                 "allow-load-settings",
                 "allow-save-settings",
                 "allow-workbench-create-project",
@@ -479,6 +492,11 @@ mod security_tests {
             "workbench_save_layout",
             "workbench_save_recovery_buffer",
             "workbench_discard_recovery_buffer",
+            "language_analyze",
+            "language_completion",
+            "language_hover",
+            "language_signature",
+            "language_workspace_symbols",
         ] {
             let identifier = command.replace('_', "-");
             assert!(
@@ -557,12 +575,60 @@ mod security_tests {
             "workbench_save_layout",
             "workbench_save_recovery_buffer",
             "workbench_discard_recovery_buffer",
+            "language_analyze",
+            "language_completion",
+            "language_hover",
+            "language_signature",
+            "language_workspace_symbols",
         ] {
             assert!(
                 build.contains(&format!(r#""{command}""#)),
                 "{command} missing from the manifest"
             );
         }
+    }
+
+    /// The T3-07 language commands are individually granted, main-window only,
+    /// and never carry shell, filesystem-plugin, HTTP or mutation capability.
+    /// Unapproved language commands (navigation/rename/api-browser) must stay
+    /// absent from both the manifest and the capability grants.
+    #[test]
+    fn language_commands_are_read_only_and_exactly_granted() {
+        let capabilities: Value =
+            serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
+        let granted: Vec<String> = capabilities["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap().to_string())
+            .collect();
+        for command in [
+            "allow-language-analyze",
+            "allow-language-completion",
+            "allow-language-hover",
+            "allow-language-signature",
+            "allow-language-workspace-symbols",
+        ] {
+            assert!(
+                granted.contains(&command.to_string()),
+                "{command} must be granted"
+            );
+        }
+        // Unapproved language commands stay ungrantable.
+        for unapproved in [
+            "allow-language-definition",
+            "allow-language-references",
+            "allow-language-rename-check",
+            "allow-api-browser-query",
+            "allow-git-status",
+        ] {
+            assert!(
+                !granted.contains(&unapproved.to_string()),
+                "{unapproved} must never be granted"
+            );
+        }
+        // No wildcard permissions anywhere.
+        assert!(granted.iter().all(|grant| !grant.contains('*')));
     }
 
     /// The registry admission gate as wired into `connect_mock`: a mock report stays
