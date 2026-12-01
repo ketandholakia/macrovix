@@ -170,6 +170,38 @@ describe("language adapter", () => {
     expect(second).toBeNull();
   });
 
+  it("invokes only the bounded report-only rename-impact command", async () => {
+    const adapter = new LanguageAdapter("project-a");
+    const response = {
+      status: "available",
+      workspaceId: "project-a",
+      indexGeneration: 4,
+      declaration: { relativePath: "src/Main.bas", line: 1, column: 12 },
+      candidateSites: [{ relativePath: "src/Other.bas", line: 3, column: 4 }],
+      truncated: false,
+      analysisNote: "Lexical matches only; review required. No edits were made.",
+    };
+    invoke.mockResolvedValue(response);
+    await expect(adapter.renameImpact({
+      relativePath: "src/Main.bas",
+      symbolName: "Alpha",
+      declarationLine: 1,
+      declarationColumn: 12,
+      indexGeneration: 4,
+    })).resolves.toEqual(response);
+    expect(invoke).toHaveBeenCalledWith("language_rename_impact", {
+      args: {
+        workspaceId: "project-a",
+        relativePath: "src/Main.bas",
+        symbolName: "Alpha",
+        declarationLine: 1,
+        declarationColumn: 12,
+        indexGeneration: 4,
+      },
+    });
+    expect(invoke.mock.calls.some(([command]) => String(command).includes("rename_document"))).toBe(false);
+  });
+
   it("forgets per-document state on cancellation and project detach", () => {
     const adapter = new LanguageAdapter("project-1");
     let calls = 0;

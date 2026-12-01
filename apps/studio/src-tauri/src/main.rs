@@ -343,6 +343,7 @@ fn main() {
             language_commands::language_hover,
             language_commands::language_signature,
             language_commands::language_workspace_symbols,
+            language_commands::language_rename_impact,
             metadata_commands::metadata_query,
         ])
         .run(tauri::generate_context!())
@@ -404,8 +405,8 @@ mod security_tests {
     /// The static permission boundary: the capability file grants exactly the
     /// operator-approved command set. The Phase 2 workbench commands were
     /// activated after operator approval of the matching diff, and the T3-07
-    /// language commands were added after the reviewed five-command diff —
-    /// 24 explicit permissions in total: main window only, no wildcards, no
+    /// language commands were added after their reviewed diffs —
+    /// 25 explicit permissions in total: main window only, no wildcards, no
     /// shell, filesystem-plugin, HTTP, dialog or process permissions.
     #[test]
     fn capability_grants_exactly_the_approved_allowlist() {
@@ -431,6 +432,7 @@ mod security_tests {
                 "allow-language-analyze",
                 "allow-language-completion",
                 "allow-language-hover",
+                "allow-language-rename-impact",
                 "allow-language-signature",
                 "allow-language-workspace-symbols",
                 "allow-load-settings",
@@ -500,6 +502,7 @@ mod security_tests {
             "language_hover",
             "language_signature",
             "language_workspace_symbols",
+            "language_rename_impact",
             "metadata_query",
         ] {
             let identifier = command.replace('_', "-");
@@ -612,6 +615,7 @@ mod security_tests {
             "allow-language-hover",
             "allow-language-signature",
             "allow-language-workspace-symbols",
+            "allow-language-rename-impact",
         ] {
             assert!(
                 granted.contains(&command.to_string()),
@@ -623,6 +627,7 @@ mod security_tests {
             "allow-language-definition",
             "allow-language-references",
             "allow-language-rename-check",
+            "allow-language-apply-rename",
             "allow-git-status",
         ] {
             assert!(

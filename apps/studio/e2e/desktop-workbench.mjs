@@ -632,6 +632,16 @@ try {
   await shoot(page, "23-metadata-hover-synthetic.png");
 
   // Workspace symbol search through the authorized command.
+  // Create the caller through the editor after completion checks. This updates
+  // the live project index rather than leaving a late disk-only file outside
+  // the already-created immutable index snapshot.
+  await page.getByLabel("New file name").fill("caller.bas");
+  await page.getByRole("button", { name: "New File" }).click();
+  await page.locator(".tab", { hasText: "caller.bas" }).waitFor({ timeout: 15_000 });
+  await page.locator(".monaco-container .view-lines").click();
+  await page.keyboard.type("Public Sub UseWork()\r\n  DoWork 1\r\nEnd Sub\r\n");
+  await page.keyboard.press("Control+s");
+  await page.waitForTimeout(500);
   await page.getByRole("button", { name: "Symbols" }).click();
   await page.getByLabel("Symbol query").fill("Do");
   await page.locator(".sidebar").getByRole("button", { name: "Find" }).click();
@@ -641,9 +651,28 @@ try {
     .textContent();
   check("workspace symbol lookup finds the cross-module procedure", symbolEntry.includes("helpers"), symbolEntry ?? "");
   await shoot(page, "18-workspace-symbols.png");
+  await page.getByRole("button", { name: "Analyze rename candidates for DoWork" }).click();
+  await page.getByRole("region", { name: "Rename impact report" }).waitFor({ timeout: 20_000 });
+  const renameReport = await page.getByRole("region", { name: "Rename impact report" }).textContent();
+  check(
+    "rename impact returns a report-only candidate list",
+    renameReport.includes("Rename impact · available") &&
+      renameReport.includes("Lexical matches only") &&
+      renameReport.includes("candidate"),
+    renameReport ?? "",
+  );
+  check(
+    "rename impact exposes no apply or source mutation action",
+    (await page.getByRole("region", { name: "Rename impact report" }).getByRole("button").count()) === 0,
+  );
+  check(
+    "rename impact identifies the indexed cross-module call site",
+    (await page.locator("ul[aria-label='Rename candidate sites'] li").count()) > 0,
+  );
+  await shoot(page, "24-rename-impact-report.png");
   // Jump to declaration opens the indexed module.
   await page.locator("ul[aria-label='Workspace symbols'] li", { hasText: "DoWork" }).first()
-    .getByRole("button").click();
+    .locator("button.tree-file").click();
   await page.locator(".tab", { hasText: "helpers.bas" }).waitFor({ timeout: 15_000 });
   check("symbol search jumps to the declaring module", true);
   await page.locator(".tab", { hasText: "lang.bas" }).first().click();

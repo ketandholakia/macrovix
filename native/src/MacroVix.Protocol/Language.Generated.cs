@@ -398,6 +398,90 @@ public sealed record WorkspaceSymbolsResult
     public required bool Truncated { get; init; }
 }
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record RenameImpactRequest
+{
+    [JsonPropertyName("workspaceId")]
+    public required string WorkspaceId { get; init; }
+
+    [JsonPropertyName("relativePath")]
+    public required string RelativePath { get; init; }
+
+    [JsonPropertyName("symbolName")]
+    public required string SymbolName { get; init; }
+
+    [JsonPropertyName("declarationLine")]
+    public required uint DeclarationLine { get; init; }
+
+    [JsonPropertyName("declarationColumn")]
+    public required uint DeclarationColumn { get; init; }
+
+    [JsonPropertyName("indexGeneration")]
+    public required ulong IndexGeneration { get; init; }
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter<RenameImpactStatus>))]
+public enum RenameImpactStatus
+{
+    [JsonStringEnumMemberName("available")]
+    Available,
+    [JsonStringEnumMemberName("stale")]
+    Stale,
+    [JsonStringEnumMemberName("unsupported")]
+    Unsupported
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record RenameImpactDeclaration
+{
+    [JsonPropertyName("relativePath")]
+    public required string RelativePath { get; init; }
+
+    [JsonPropertyName("line")]
+    public required uint Line { get; init; }
+
+    [JsonPropertyName("column")]
+    public required uint Column { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record RenameImpactSite
+{
+    [JsonPropertyName("relativePath")]
+    public required string RelativePath { get; init; }
+
+    [JsonPropertyName("line")]
+    public required uint Line { get; init; }
+
+    [JsonPropertyName("column")]
+    public required uint Column { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record RenameImpactResult
+{
+    [JsonPropertyName("status")]
+    public required string Status { get; init; }
+
+    [JsonPropertyName("workspaceId")]
+    public required string WorkspaceId { get; init; }
+
+    [JsonPropertyName("indexGeneration")]
+    public required ulong IndexGeneration { get; init; }
+
+    [JsonPropertyName("declaration")]
+    public required RenameImpactDeclaration Declaration { get; init; }
+
+    [JsonPropertyName("candidateSites")]
+    public required IReadOnlyList<RenameImpactSite> CandidateSites { get; init; }
+
+    [JsonPropertyName("truncated")]
+    public required bool Truncated { get; init; }
+
+    [JsonPropertyName("analysisNote")]
+    public required string AnalysisNote { get; init; }
+}
+
 public static class LanguageTypes
 {
     public static readonly string[] TypeNames = new[]
@@ -428,6 +512,11 @@ public static class LanguageTypes
         "SignatureHelpResult",
         "WorkspaceSymbolsRequest",
         "WorkspaceSymbolsResult",
+        "RenameImpactRequest",
+        "RenameImpactStatus",
+        "RenameImpactDeclaration",
+        "RenameImpactSite",
+        "RenameImpactResult",
     };
 
     public static bool IsKnown(string type) => TypeNames.Contains(type);
@@ -462,6 +551,11 @@ public static class LanguageTypes
             "SignatureHelpResult" => Try<SignatureHelpResult>(value, BoundsSignatureHelpResult),
             "WorkspaceSymbolsRequest" => Try<WorkspaceSymbolsRequest>(value, BoundsWorkspaceSymbolsRequest),
             "WorkspaceSymbolsResult" => Try<WorkspaceSymbolsResult>(value, BoundsWorkspaceSymbolsResult),
+            "RenameImpactRequest" => Try<RenameImpactRequest>(value, BoundsRenameImpactRequest),
+            "RenameImpactStatus" => CheckRenameImpactStatus(value),
+            "RenameImpactDeclaration" => Try<RenameImpactDeclaration>(value, BoundsRenameImpactDeclaration),
+            "RenameImpactSite" => Try<RenameImpactSite>(value, BoundsRenameImpactSite),
+            "RenameImpactResult" => Try<RenameImpactResult>(value, BoundsRenameImpactResult),
             _ => false
         };
     }
@@ -515,6 +609,19 @@ public static class LanguageTypes
         try
         {
             _ = value.Deserialize<Provenance>();
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static bool CheckRenameImpactStatus(JsonElement value)
+    {
+        try
+        {
+            _ = value.Deserialize<RenameImpactStatus>();
             return true;
         }
         catch (JsonException)
@@ -607,4 +714,12 @@ public static class LanguageTypes
     private static bool BoundsWorkspaceSymbol(WorkspaceSymbol value) => (value.Name.EnumerateRunes().Count() >= 1 && value.Name.EnumerateRunes().Count() <= 255) && (BoundsSourceSpan(value.Span)) && (value.Container.EnumerateRunes().Count() >= 1 && value.Container.EnumerateRunes().Count() <= 255) && (value.ModulePath.EnumerateRunes().Count() >= 1 && value.ModulePath.EnumerateRunes().Count() <= 260) && (value.Detail.EnumerateRunes().Count() <= 512);
 
     private static bool BoundsWorkspaceSymbolsResult(WorkspaceSymbolsResult value) => (value.RequestId.EnumerateRunes().Count() >= 1 && value.RequestId.EnumerateRunes().Count() <= 64) && (value.BufferVersion <= 4294967295) && (value.Symbols.All(BoundsWorkspaceSymbol));
+
+    private static bool BoundsRenameImpactRequest(RenameImpactRequest value) => (value.WorkspaceId.EnumerateRunes().Count() >= 1 && value.WorkspaceId.EnumerateRunes().Count() <= 64) && (value.RelativePath.EnumerateRunes().Count() >= 1 && value.RelativePath.EnumerateRunes().Count() <= 260) && (value.SymbolName.EnumerateRunes().Count() >= 1 && value.SymbolName.EnumerateRunes().Count() <= 255) && (value.DeclarationLine >= 1 && value.DeclarationLine <= 1000000) && (value.DeclarationColumn >= 1 && value.DeclarationColumn <= 100001);
+
+    private static bool BoundsRenameImpactDeclaration(RenameImpactDeclaration value) => (value.RelativePath.EnumerateRunes().Count() >= 1 && value.RelativePath.EnumerateRunes().Count() <= 260) && (value.Line >= 1 && value.Line <= 1000000) && (value.Column >= 1 && value.Column <= 100001);
+
+    private static bool BoundsRenameImpactSite(RenameImpactSite value) => (value.RelativePath.EnumerateRunes().Count() >= 1 && value.RelativePath.EnumerateRunes().Count() <= 260) && (value.Line >= 1 && value.Line <= 1000000) && (value.Column >= 1 && value.Column <= 100001);
+
+    private static bool BoundsRenameImpactResult(RenameImpactResult value) => (value.WorkspaceId.EnumerateRunes().Count() >= 1 && value.WorkspaceId.EnumerateRunes().Count() <= 64) && (BoundsRenameImpactDeclaration(value.Declaration)) && (value.CandidateSites.All(BoundsRenameImpactSite)) && (value.AnalysisNote.EnumerateRunes().Count() >= 1 && value.AnalysisNote.EnumerateRunes().Count() <= 240);
 }

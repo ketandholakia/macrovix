@@ -1,9 +1,10 @@
-//! Typed language command handlers (T3-07). Five read-only commands over the
+//! Typed language command handlers (T3-07/T3-10). Read-only commands over the
 //! language-service façade and workspace index, all approved in the reviewed
 //! permission diff:
 //!
 //! `language_analyze`, `language_completion`, `language_hover`,
-//! `language_signature`, `language_workspace_symbols`.
+//! `language_signature`, `language_workspace_symbols`,
+//! `language_rename_impact`.
 //!
 //! Security requirements implemented here:
 //! * workspace identity validation: the project id must be a registered
@@ -28,10 +29,12 @@
 
 use crate::{Studio, workbench_commands::authorize_workbench};
 use macrovix_protocol::language::{
-    AnalyzeRequest, CompletionRequest, HoverRequest, SignatureHelpRequest, WorkspaceSymbolsRequest,
+    AnalyzeRequest, CompletionRequest, HoverRequest, RenameImpactResult, RenameImpactSite,
+    SignatureHelpRequest, WorkspaceSymbolsRequest,
 };
 use macrovix_workbench::language as service;
 use macrovix_workbench::language_index::{DocumentProvenance, WorkspaceIndex, collect_sweep};
+use macrovix_workbench::rename_analysis::{MAX_RENAME_IMPACT_SITES, analyze_rename_impact};
 use macrovix_workbench::{ProjectService, revision_token_from_bytes};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -43,6 +46,7 @@ const MAX_DOCUMENT_KEY: usize = 260;
 const MAX_REQUEST_ID: usize = 64;
 const MAX_LINE: u32 = 1_000_000;
 const MAX_COLUMN: u32 = 100_000;
+const MAX_SAFE_GENERATION: u64 = 9_007_199_254_740_991;
 /// Bounded directory BFS for the lazy disk sweep.
 const MAX_DIRECTORIES: usize = 256;
 
@@ -82,6 +86,18 @@ pub(crate) struct SignatureArgs {
 pub(crate) struct WorkspaceSymbolsArgs {
     pub project_id: String,
     pub request: WorkspaceSymbolsRequest,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(crate) struct RenameImpactArgs {
+    /// This is the registered project/index key (not a filesystem path).
+    pub workspace_id: String,
+    pub relative_path: String,
+    pub symbol_name: String,
+    pub declaration_line: u32,
+    pub declaration_column: u32,
+    pub index_generation: u64,
 }
 
 // ── Authorization and validation ──────────────────────────────────────────
@@ -442,11 +458,167 @@ pub(crate) async fn language_workspace_symbols_inner(
     Ok(result)
 }
 
+#[tauri::command]
+pub(crate) async fn language_rename_impact(
+    studio: State<'_, Studio>,
+    args: RenameImpactArgs,
+) -> Result<Value, &'static str> {
+    language_rename_impact_inner(&studio, args).await
+}
+
+pub(crate) async fn language_rename_impact_inner(
+    studio: &Studio,
+    args: RenameImpactArgs,
+) -> Result<Value, &'static str> {
+    authorize_workbench(studio, false).await?;
+    if args.workspace_id.is_empty() || args.workspace_id.len() > MAX_PROJECT_ID {
+        return Err("The workspace identity is outside the accepted bounds.");
+    }
+    if args.symbol_name.is_empty()
+        || args.symbol_name.len() > 255
+        || !is_vba_identifier(&args.symbol_name)
+    {
+        return Err("The symbol name is outside the accepted bounds.");
+    }
+    if args.declaration_line == 0
+        || args.declaration_line > MAX_LINE
+        || args.declaration_column == 0
+        || args.declaration_column > MAX_COLUMN + 1
+        || args.index_generation > MAX_SAFE_GENERATION
+    {
+        return Err("The declaration position is outside the accepted bounds.");
+    }
+    if args.relative_path.is_empty() || args.relative_path.len() > MAX_DOCUMENT_KEY {
+        return Err("The document path is outside the accepted bounds.");
+    }
+    WorkspaceIndex::validate_relative_path(&args.relative_path)
+        .map_err(|_| "The document path is outside the accepted bounds.")?;
+    let service = super::workbench_commands::project_service(studio, &args.workspace_id).await?;
+    ensure_disk_index(studio, &args.workspace_id, &service).await?;
+
+    let report = {
+        let indexes = studio
+            .language_indexes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(index) = indexes.get(&args.workspace_id) else {
+            return rename_impact_response(
+                "unsupported",
+                &args.workspace_id,
+                0,
+                &args.relative_path,
+                args.declaration_line,
+                args.declaration_column,
+                Vec::new(),
+                false,
+                "The workspace index is unavailable; no edits were made.",
+            );
+        };
+        let snapshot = index.snapshot();
+        if snapshot.generation() != args.index_generation {
+            return rename_impact_response(
+                "stale",
+                &args.workspace_id,
+                snapshot.generation(),
+                &args.relative_path,
+                args.declaration_line,
+                args.declaration_column,
+                Vec::new(),
+                false,
+                "The workspace index changed; refresh the report. No edits were made.",
+            );
+        }
+        let target = snapshot
+            .lookup(&args.symbol_name)
+            .into_iter()
+            .find(|symbol| {
+                symbol.relative_path == args.relative_path
+                    && symbol.start_line == args.declaration_line
+                    && symbol.start_column.saturating_add(1) == args.declaration_column
+            });
+        let Some(target) = target else {
+            return rename_impact_response(
+                "unsupported",
+                &args.workspace_id,
+                snapshot.generation(),
+                &args.relative_path,
+                args.declaration_line,
+                args.declaration_column,
+                Vec::new(),
+                false,
+                "The declaration is not present in the current index; no edits were made.",
+            );
+        };
+        let report = analyze_rename_impact(&snapshot, args.index_generation, &target)
+            .map_err(|_| "Rename analysis could not be completed.")?;
+        debug_assert!(report.candidate_sites.len() <= MAX_RENAME_IMPACT_SITES);
+        report
+    };
+    rename_impact_response(
+        "available",
+        &report.workspace_key,
+        report.index_generation,
+        &report.declaration_path,
+        report.declaration_line,
+        report.declaration_column.saturating_add(1),
+        report
+            .candidate_sites
+            .into_iter()
+            .map(|site| RenameImpactSite {
+                relative_path: site.relative_path,
+                line: site.line,
+                column: site.column.saturating_add(1),
+            })
+            .collect(),
+        report.truncated,
+        report.analysis_note,
+    )
+}
+
+fn is_vba_identifier(value: &str) -> bool {
+    let mut chars = value.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    (first == '_' || first.is_ascii_alphabetic())
+        && chars.all(|character| character == '_' || character.is_ascii_alphanumeric())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rename_impact_response(
+    status: &str,
+    workspace_id: &str,
+    index_generation: u64,
+    relative_path: &str,
+    declaration_line: u32,
+    declaration_column: u32,
+    candidate_sites: Vec<RenameImpactSite>,
+    truncated: bool,
+    analysis_note: &str,
+) -> Result<Value, &'static str> {
+    let response = RenameImpactResult {
+        status: status.to_string(),
+        workspace_id: workspace_id.to_string(),
+        index_generation,
+        declaration: macrovix_protocol::language::RenameImpactDeclaration {
+            relative_path: relative_path.to_string(),
+            line: declaration_line,
+            column: declaration_column,
+        },
+        candidate_sites,
+        truncated,
+        analysis_note: analysis_note.to_string(),
+    };
+    serde_json::to_value(response).map_err(|_| "Rename analysis could not be completed.")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use macrovix_database::Store;
     use macrovix_platform_core::CapabilityRegistry;
+    use macrovix_protocol::CreateProjectRequest;
+    use macrovix_workbench::{ProjectService, WorkbenchStore};
     use tokio::sync::Mutex as AsyncMutex;
 
     fn test_directory(name: &str) -> std::path::PathBuf {
@@ -576,6 +748,145 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn rename_impact_is_generation_pinned_report_only_and_workspace_scoped() {
+        let (studio, directory) = test_studio("rename-impact").await;
+        let project_root = directory.join("projects/rename-analysis-project");
+        std::fs::create_dir_all(&project_root).unwrap();
+        let service = ProjectService::new(project_root.clone());
+        let created = service
+            .create_project(&CreateProjectRequest {
+                name: "rename-analysis-project".into(),
+                template: "vba".into(),
+                source_dir: None,
+            })
+            .unwrap();
+        let declaration_bytes = b"Public Sub Alpha()\r\nEnd Sub\r\n";
+        let usage_bytes = b"Public Sub Caller()\r\n  Alpha\r\nEnd Sub\r\n";
+        std::fs::write(project_root.join("src/main.bas"), declaration_bytes).unwrap();
+        std::fs::write(project_root.join("src/other.bas"), usage_bytes).unwrap();
+        WorkbenchStore::new(&studio.store)
+            .register_project(
+                crate::WORKSPACE,
+                &created.project.project_id,
+                &created.project.name,
+                "projects/rename-analysis-project/macrovix.json",
+            )
+            .await
+            .unwrap();
+        studio
+            .workbench_services
+            .lock()
+            .await
+            .insert(created.project.project_id.clone(), service.clone());
+
+        ensure_disk_index(&studio, &created.project.project_id, &service)
+            .await
+            .unwrap();
+        let generation = studio
+            .language_indexes
+            .lock()
+            .unwrap()
+            .get(&created.project.project_id)
+            .unwrap()
+            .generation();
+        let args = RenameImpactArgs {
+            workspace_id: created.project.project_id.clone(),
+            relative_path: "src/main.bas".into(),
+            symbol_name: "Alpha".into(),
+            declaration_line: 1,
+            declaration_column: 12,
+            index_generation: generation,
+        };
+        let before_generation = generation;
+        let report = language_rename_impact_inner(&studio, args).await.unwrap();
+        assert_eq!(report["status"], "available");
+        assert_eq!(report["candidateSites"].as_array().unwrap().len(), 1);
+        assert_eq!(report["candidateSites"][0]["relativePath"], "src/other.bas");
+        assert_eq!(report["candidateSites"][0]["line"], 2);
+        assert_eq!(report["candidateSites"][0]["column"], 3);
+        assert_eq!(
+            std::fs::read(project_root.join("src/main.bas")).unwrap(),
+            declaration_bytes
+        );
+        assert_eq!(
+            std::fs::read(project_root.join("src/other.bas")).unwrap(),
+            usage_bytes
+        );
+        assert_eq!(
+            studio
+                .language_indexes
+                .lock()
+                .unwrap()
+                .get(&created.project.project_id)
+                .unwrap()
+                .generation(),
+            before_generation
+        );
+
+        let stale = language_rename_impact_inner(
+            &studio,
+            RenameImpactArgs {
+                workspace_id: created.project.project_id.clone(),
+                relative_path: "src/main.bas".into(),
+                symbol_name: "Alpha".into(),
+                declaration_line: 1,
+                declaration_column: 12,
+                index_generation: generation + 1,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(stale["status"], "stale");
+        assert!(stale["candidateSites"].as_array().unwrap().is_empty());
+
+        let unsupported = language_rename_impact_inner(
+            &studio,
+            RenameImpactArgs {
+                workspace_id: created.project.project_id.clone(),
+                relative_path: "src/main.bas".into(),
+                symbol_name: "Missing".into(),
+                declaration_line: 1,
+                declaration_column: 1,
+                index_generation: generation,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(unsupported["status"], "unsupported");
+        assert!(unsupported["candidateSites"].as_array().unwrap().is_empty());
+
+        let invalid_position = language_rename_impact_inner(
+            &studio,
+            RenameImpactArgs {
+                workspace_id: created.project.project_id.clone(),
+                relative_path: "src/main.bas".into(),
+                symbol_name: "Alpha".into(),
+                declaration_line: 0,
+                declaration_column: 12,
+                index_generation: generation,
+            },
+        )
+        .await;
+        assert_eq!(
+            invalid_position,
+            Err("The declaration position is outside the accepted bounds.")
+        );
+        let unknown_workspace = language_rename_impact_inner(
+            &studio,
+            RenameImpactArgs {
+                workspace_id: "not-registered".into(),
+                relative_path: "src/main.bas".into(),
+                symbol_name: "Alpha".into(),
+                declaration_line: 1,
+                declaration_column: 12,
+                index_generation: generation,
+            },
+        )
+        .await;
+        assert_eq!(unknown_workspace, Err("The project is not registered."));
+    }
+
     #[test]
     fn workspace_indexes_are_project_keyed_and_isolated() {
         // The registry keyed by project id: a query against one project can
@@ -594,5 +905,40 @@ mod tests {
             .unwrap();
         assert_eq!(first.lookup("OnlyA").len(), 1);
         assert!(second.lookup("OnlyA").is_empty());
+    }
+
+    #[test]
+    fn rename_impact_request_is_strict_bounded_and_identifier_only() {
+        let valid = json!({
+            "workspaceId": "project-a",
+            "relativePath": "src/Main.bas",
+            "symbolName": "Alpha_2",
+            "declarationLine": 1,
+            "declarationColumn": 1,
+            "indexGeneration": 7,
+        });
+        assert!(serde_json::from_value::<RenameImpactArgs>(valid.clone()).is_ok());
+        let mut with_unknown = valid.clone();
+        with_unknown["rootPath"] = json!("C:/outside");
+        assert!(serde_json::from_value::<RenameImpactArgs>(with_unknown).is_err());
+        assert!(is_vba_identifier("Alpha_2"));
+        for invalid in ["", "2Alpha", "Alpha()", "A B", "Alpha\u{a0}"] {
+            assert!(
+                !is_vba_identifier(invalid),
+                "{invalid:?} is not an identifier"
+            );
+        }
+        assert!(
+            serde_json::from_value::<RenameImpactArgs>(json!({
+                "workspaceId": "project-a",
+                "relativePath": "../outside.bas",
+                "symbolName": "Alpha",
+                "declarationLine": 1,
+                "declarationColumn": 1,
+                "indexGeneration": 7,
+            }))
+            .is_ok(),
+            "path containment is validated by the handler after deserialization"
+        );
     }
 }

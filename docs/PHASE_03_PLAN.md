@@ -1,6 +1,6 @@
 # Phase 3 — Language tools implementation plan
 
-Status: **IN PROGRESS** (T3-01..T3-08 accepted; T3-09 implementation authorized.
+Status: **IN PROGRESS** (T3-01..T3-08 and T3-10 accepted; T3-09 implementation authorized.
 Offline exporter and canonicalization defects are corrected and regression-tested;
 the retained failed dataset now passes strict offline loading. Production
 qualification still requires a separate operator-authorized extraction).
@@ -92,15 +92,17 @@ flowchart TD
 | `language_hover` / `language_signature` | Hover/signature info | Read-only | |
 | `language_definition` / `language_references` | Navigation | Read-only | Workspace-index backed |
 | `language_workspace_symbols` | Symbol query | Read-only | Bounded results |
-| `language_rename_check` | Rename impact analysis | Read-only | No automatic rename in Phase 3 |
-| `metadata_query` | Version-selected local API metadata | Read-only | Approved and activated 2026-12-01; main window only, no caller path, exact 24-command ACL |
+| `language_rename_impact` | Rename impact candidates | Read-only | Individually approved T3-10 command; bounded lexical candidates only; no edits |
+| `metadata_query` | Version-selected local API metadata | Read-only | Approved and activated 2026-12-01; main window only, no caller path; included in the current exact 25-command ACL |
 | `git_status` / `git_diff` / `git_file_history` | Workspace status/diff | Read-only | Workspace-contained |
 | `git_stage` / `git_commit` | Explicit user-initiated mutations | Write (WorkbenchWrite) | No push/pull/reset/force |
 
-The five `language_*` commands were approved and activated in T3-07. The single
-`metadata_query` command was approved and activated in T3-09. Remaining
-navigation, rename and Git commands are not authorized or activated; each
-requires its own reviewed incremental permission diff.
+The five original `language_*` commands were approved and activated in T3-07.
+`metadata_query` was approved and activated in T3-09. The separately approved
+T3-10 `language_rename_impact` command grants report-only lexical candidate
+analysis; it does not authorize source edits. Other navigation and Git
+commands remain unregistered and require their own reviewed incremental
+permission diff.
 
 ## Metadata strategy
 

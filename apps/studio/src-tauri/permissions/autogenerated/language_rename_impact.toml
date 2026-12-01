@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-language-rename-impact"
+description = "Enables the language_rename_impact command without any pre-configured scope."
+commands.allow = ["language_rename_impact"]
+
+[[permission]]
+identifier = "deny-language-rename-impact"
+description = "Denies the language_rename_impact command without any pre-configured scope."
+commands.deny = ["language_rename_impact"]

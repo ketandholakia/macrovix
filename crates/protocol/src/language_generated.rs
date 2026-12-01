@@ -250,6 +250,55 @@ pub struct WorkspaceSymbolsResult {
     pub truncated: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RenameImpactRequest {
+    pub workspace_id: String,
+    pub relative_path: String,
+    pub symbol_name: String,
+    pub declaration_line: u32,
+    pub declaration_column: u32,
+    pub index_generation: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RenameImpactStatus {
+    #[serde(rename = "available")]
+    Available,
+    #[serde(rename = "stale")]
+    Stale,
+    #[serde(rename = "unsupported")]
+    Unsupported,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RenameImpactDeclaration {
+    pub relative_path: String,
+    pub line: u32,
+    pub column: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RenameImpactSite {
+    pub relative_path: String,
+    pub line: u32,
+    pub column: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RenameImpactResult {
+    pub status: String,
+    pub workspace_id: String,
+    pub index_generation: u64,
+    pub declaration: RenameImpactDeclaration,
+    pub candidate_sites: Vec<RenameImpactSite>,
+    pub truncated: bool,
+    pub analysis_note: String,
+}
+
 pub const LANGUAGE_TYPES: &[&str] = &[
     "DocumentKey",
     "RelativePath",
@@ -277,6 +326,11 @@ pub const LANGUAGE_TYPES: &[&str] = &[
     "SignatureHelpResult",
     "WorkspaceSymbolsRequest",
     "WorkspaceSymbolsResult",
+    "RenameImpactRequest",
+    "RenameImpactStatus",
+    "RenameImpactDeclaration",
+    "RenameImpactSite",
+    "RenameImpactResult",
 ];
 
 pub fn is_known_language_type(type_: &str) -> bool {
@@ -372,6 +426,23 @@ pub fn check_language_value(type_: &str, value: &serde_json::Value) -> Result<()
         "WorkspaceSymbolsResult" => {
             let parsed = object::<WorkspaceSymbolsResult>(value)?;
             bounds_workspace_symbols_result(&parsed)
+        }
+        "RenameImpactRequest" => {
+            let parsed = object::<RenameImpactRequest>(value)?;
+            bounds_rename_impact_request(&parsed)
+        }
+        "RenameImpactStatus" => parse::<RenameImpactStatus>(value).map(drop),
+        "RenameImpactDeclaration" => {
+            let parsed = object::<RenameImpactDeclaration>(value)?;
+            bounds_rename_impact_declaration(&parsed)
+        }
+        "RenameImpactSite" => {
+            let parsed = object::<RenameImpactSite>(value)?;
+            bounds_rename_impact_site(&parsed)
+        }
+        "RenameImpactResult" => {
+            let parsed = object::<RenameImpactResult>(value)?;
+            bounds_rename_impact_result(&parsed)
         }
         _ => Err("unknown workbench type"),
     }
@@ -590,5 +661,40 @@ fn bounds_workspace_symbols_result(value: &WorkspaceSymbolsResult) -> Result<(),
     for item in &value.symbols {
         bounds_workspace_symbol(item)?;
     }
+    Ok(())
+}
+
+fn bounds_rename_impact_request(value: &RenameImpactRequest) -> Result<(), &'static str> {
+    bounded(&value.workspace_id, 1, 64)?;
+    bounded(&value.relative_path, 1, 260)?;
+    bounded(&value.symbol_name, 1, 255)?;
+    bounded_u32(value.declaration_line, 1, 1000000)?;
+    bounded_u32(value.declaration_column, 1, 100001)?;
+    bounded_u64(value.index_generation, 0, 9007199254740991)?;
+    Ok(())
+}
+
+fn bounds_rename_impact_declaration(value: &RenameImpactDeclaration) -> Result<(), &'static str> {
+    bounded(&value.relative_path, 1, 260)?;
+    bounded_u32(value.line, 1, 1000000)?;
+    bounded_u32(value.column, 1, 100001)?;
+    Ok(())
+}
+
+fn bounds_rename_impact_site(value: &RenameImpactSite) -> Result<(), &'static str> {
+    bounded(&value.relative_path, 1, 260)?;
+    bounded_u32(value.line, 1, 1000000)?;
+    bounded_u32(value.column, 1, 100001)?;
+    Ok(())
+}
+
+fn bounds_rename_impact_result(value: &RenameImpactResult) -> Result<(), &'static str> {
+    bounded(&value.workspace_id, 1, 64)?;
+    bounded_u64(value.index_generation, 0, 9007199254740991)?;
+    bounds_rename_impact_declaration(&value.declaration)?;
+    for item in &value.candidate_sites {
+        bounds_rename_impact_site(item)?;
+    }
+    bounded(&value.analysis_note, 1, 240)?;
     Ok(())
 }

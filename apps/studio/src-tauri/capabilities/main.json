@@ -26,6 +26,7 @@
     "allow-language-hover",
     "allow-language-signature",
     "allow-language-workspace-symbols",
+    "allow-language-rename-impact",
     "allow-metadata-query"
   ]
 }

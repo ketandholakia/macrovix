@@ -1,8 +1,10 @@
 # T3-10 rename-impact permission proposal
 
-Status: **PROPOSED — NOT APPROVED, NOT REGISTERED, NOT ACTIVATED.** No new
-permission has been added. The current 24-command production allowlist remains
-unchanged.
+Status: **APPROVED FOR THE EXACT SCOPE BELOW; IMPLEMENTED AND VERIFIED.**
+Approval is limited to `language_rename_impact` and
+`allow-language-rename-impact`, in the `main` window only. No additional
+permission, filesystem scope, dependency, migration, CSP, or navigation change
+is authorized.
 
 ## Proposed command
 
@@ -16,7 +18,7 @@ unchanged.
 | Authorization | Rust command calls the existing registered-workspace `authorize_workbench(studio, false)` gate on every invocation, then resolves `workspaceId` only among authorized active projects. It obtains an immutable `IndexSnapshot`; a mismatch between requested generation and current snapshot returns `stale` and no sites. No frontend-supplied root or arbitrary file read. |
 | Data scope | Existing authorized workspace text/index only. `relativePath` must identify the target declaration within that workspace snapshot and must pass the existing workspace-relative path rules. No path outside the registered workspace, no new filesystem capability, shell, HTTP, COM, write, or mutation authority. |
 | Semantics | Candidate sites come from lexer identifier tokens; comments and strings are excluded. The service does not claim binding resolution and may include shadowed or unresolved same-name identifiers. The UI must label results as candidates and offer no automatic edit. |
-| Negative tests | Pin the exact 24-entry ACL before approval; reject unknown request fields, malformed/oversized names and paths, unauthorized/unknown workspace IDs, absent declarations, invalid coordinates and future/stale generations; test exactly 1,000 results and `truncated=true` when more exist; prove comments/strings excluded, no source bytes or index generation changed, and no native or write command is reachable. |
+| Negative tests | The exact ACL test pins 25 entries after this approval; tests reject unknown request fields, malformed/oversized names and paths, unauthorized/unknown workspace IDs, absent declarations, invalid coordinates and future/stale generations; the service test caps at 1,000 results and sets `truncated=true`; tests prove comments/strings excluded, no source bytes or index generation changed, and no native or write command is reachable. |
 
 ## Proposed incremental permission diff
 
@@ -54,9 +56,11 @@ Only after separate approval, the complete incremental diff is:
 +commands.deny = ["language_rename_impact"]
 ```
 
-The final capability must remain `windows: ["main"]`; change only the ACL count
-from 24 to 25 and register exactly this one command. No other permission,
-filesystem scope, dependency, migration, CSP, or navigation change is proposed.
+The final capability remains `windows: ["main"]`; the ACL count changed only
+from 24 to 25 and exactly this one command was registered. No other permission,
+filesystem scope, dependency, migration, CSP, or navigation change was made.
 
-The offline service implementation is independent of this proposal and is not
-callable from the WebView without the future approved command.
+The offline service remains report-only and immutable. The registered command
+evaluates the existing read-only Rust workspace gate on every call; the WebView
+receives only the bounded lexical candidate report and has no apply/rename
+action. Full verification and extended real-window acceptance passed.

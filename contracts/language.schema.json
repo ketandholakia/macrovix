@@ -284,6 +284,85 @@
       },
       "required": ["requestId", "bufferVersion", "generation", "symbols", "truncated"],
       "additionalProperties": false
+    },
+    "RenameImpactRequest": {
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "relativePath": { "$ref": "#/$defs/RelativePath" },
+        "symbolName": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "declarationLine": { "$ref": "#/$defs/Line" },
+        "declarationColumn": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100001,
+          "description": "1-based source column for the selected declaration."
+        },
+        "indexGeneration": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "JavaScript-safe generation token of the immutable workspace index snapshot."
+        }
+      },
+      "required": ["workspaceId", "relativePath", "symbolName", "declarationLine", "declarationColumn", "indexGeneration"],
+      "additionalProperties": false
+    },
+    "RenameImpactStatus": {
+      "type": "string",
+      "enum": ["available", "stale", "unsupported"]
+    },
+    "RenameImpactDeclaration": {
+      "type": "object",
+      "properties": {
+        "relativePath": { "$ref": "#/$defs/RelativePath" },
+        "line": { "$ref": "#/$defs/Line" },
+        "column": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100001,
+          "description": "1-based source column."
+        }
+      },
+      "required": ["relativePath", "line", "column"],
+      "additionalProperties": false
+    },
+    "RenameImpactSite": {
+      "type": "object",
+      "properties": {
+        "relativePath": { "$ref": "#/$defs/RelativePath" },
+        "line": { "$ref": "#/$defs/Line" },
+        "column": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100001,
+          "description": "1-based source column."
+        }
+      },
+      "required": ["relativePath", "line", "column"],
+      "additionalProperties": false
+    },
+    "RenameImpactResult": {
+      "type": "object",
+      "properties": {
+        "status": { "$ref": "#/$defs/RenameImpactStatus" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "indexGeneration": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "declaration": { "$ref": "#/$defs/RenameImpactDeclaration" },
+        "candidateSites": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": { "$ref": "#/$defs/RenameImpactSite" }
+        },
+        "truncated": { "type": "boolean" },
+        "analysisNote": { "type": "string", "minLength": 1, "maxLength": 240 }
+      },
+      "required": ["status", "workspaceId", "indexGeneration", "declaration", "candidateSites", "truncated", "analysisNote"],
+      "additionalProperties": false
     }
   },
   "x-types": [
@@ -312,6 +391,11 @@
     "SignatureHelpRequest",
     "SignatureHelpResult",
     "WorkspaceSymbolsRequest",
-    "WorkspaceSymbolsResult"
+    "WorkspaceSymbolsResult",
+    "RenameImpactRequest",
+    "RenameImpactStatus",
+    "RenameImpactDeclaration",
+    "RenameImpactSite",
+    "RenameImpactResult"
   ]
 }

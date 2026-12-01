@@ -22,6 +22,7 @@ import type {
   AnalyzeRequest, AnalyzeResult,
   CompletionRequest, CompletionResult,
   HoverRequest, HoverResult,
+  RenameImpactRequest, RenameImpactResult,
   SignatureHelpRequest, SignatureHelpResult,
   WorkspaceSymbolsRequest, WorkspaceSymbolsResult,
 } from "../../../packages/protocol/src/language.generated";
@@ -136,6 +137,15 @@ export class LanguageAdapter {
     }
     this.generation = result.generation;
     return result;
+  }
+
+  /** Report lexical rename candidates only; this command never edits source. */
+  async renameImpact(
+    request: Omit<RenameImpactRequest, "workspaceId">,
+  ): Promise<RenameImpactResult> {
+    return invoke<RenameImpactResult>("language_rename_impact", {
+      args: { workspaceId: this.projectId, ...request },
+    });
   }
 
   /** Forget a document's language state (closure/disposal). */

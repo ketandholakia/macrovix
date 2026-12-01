@@ -369,6 +369,81 @@ export function isWorkspaceSymbolsResult(value: unknown): value is WorkspaceSymb
   return true;
 }
 
+export interface RenameImpactRequest {
+  readonly workspaceId: string;
+  readonly relativePath: RelativePath;
+  readonly symbolName: string;
+  readonly declarationLine: Line;
+  readonly declarationColumn: number;
+  readonly indexGeneration: number;
+}
+export function isRenameImpactRequest(value: unknown): value is RenameImpactRequest {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["workspaceId","relativePath","symbolName","declarationLine","declarationColumn","indexGeneration"].includes(key))) return false;
+  if (!(isStringLength(value.workspaceId, 1, 64))) return false;
+  if (!(isRelativePath(value.relativePath))) return false;
+  if (!(isStringLength(value.symbolName, 1, 255))) return false;
+  if (!(isLine(value.declarationLine))) return false;
+  if (!(isIntegerIn(value.declarationColumn, 1, 100001))) return false;
+  if (!(isIntegerIn(value.indexGeneration, 0, 9007199254740991))) return false;
+  return true;
+}
+
+export type RenameImpactStatus = "available" | "stale" | "unsupported";
+export function isRenameImpactStatus(value: unknown): value is RenameImpactStatus {
+  return value === "available" || value === "stale" || value === "unsupported";
+}
+
+export interface RenameImpactDeclaration {
+  readonly relativePath: RelativePath;
+  readonly line: Line;
+  readonly column: number;
+}
+export function isRenameImpactDeclaration(value: unknown): value is RenameImpactDeclaration {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["relativePath","line","column"].includes(key))) return false;
+  if (!(isRelativePath(value.relativePath))) return false;
+  if (!(isLine(value.line))) return false;
+  if (!(isIntegerIn(value.column, 1, 100001))) return false;
+  return true;
+}
+
+export interface RenameImpactSite {
+  readonly relativePath: RelativePath;
+  readonly line: Line;
+  readonly column: number;
+}
+export function isRenameImpactSite(value: unknown): value is RenameImpactSite {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["relativePath","line","column"].includes(key))) return false;
+  if (!(isRelativePath(value.relativePath))) return false;
+  if (!(isLine(value.line))) return false;
+  if (!(isIntegerIn(value.column, 1, 100001))) return false;
+  return true;
+}
+
+export interface RenameImpactResult {
+  readonly status: RenameImpactStatus;
+  readonly workspaceId: string;
+  readonly indexGeneration: number;
+  readonly declaration: RenameImpactDeclaration;
+  readonly candidateSites: readonly RenameImpactSite[];
+  readonly truncated: boolean;
+  readonly analysisNote: string;
+}
+export function isRenameImpactResult(value: unknown): value is RenameImpactResult {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["status","workspaceId","indexGeneration","declaration","candidateSites","truncated","analysisNote"].includes(key))) return false;
+  if (!(isRenameImpactStatus(value.status))) return false;
+  if (!(isStringLength(value.workspaceId, 1, 64))) return false;
+  if (!(isIntegerIn(value.indexGeneration, 0, 9007199254740991))) return false;
+  if (!(isRenameImpactDeclaration(value.declaration))) return false;
+  if (!(Array.isArray(value.candidateSites) && value.candidateSites.every(isRenameImpactSite))) return false;
+  if (!(typeof value.truncated === "boolean")) return false;
+  if (!(isStringLength(value.analysisNote, 1, 240))) return false;
+  return true;
+}
+
 export const LANGUAGE_TYPES = [
   "DocumentKey",
   "RelativePath",
@@ -396,6 +471,11 @@ export const LANGUAGE_TYPES = [
   "SignatureHelpResult",
   "WorkspaceSymbolsRequest",
   "WorkspaceSymbolsResult",
+  "RenameImpactRequest",
+  "RenameImpactStatus",
+  "RenameImpactDeclaration",
+  "RenameImpactSite",
+  "RenameImpactResult",
 ] as const;
 
 export type LanguageType = (typeof LANGUAGE_TYPES)[number];
@@ -459,6 +539,11 @@ export function checkWorkbenchValue(type: LanguageType, value: unknown): boolean
     case "SignatureHelpResult": return isSignatureHelpResult(value);
     case "WorkspaceSymbolsRequest": return isWorkspaceSymbolsRequest(value);
     case "WorkspaceSymbolsResult": return isWorkspaceSymbolsResult(value);
+    case "RenameImpactRequest": return isRenameImpactRequest(value);
+    case "RenameImpactStatus": return isRenameImpactStatus(value);
+    case "RenameImpactDeclaration": return isRenameImpactDeclaration(value);
+    case "RenameImpactSite": return isRenameImpactSite(value);
+    case "RenameImpactResult": return isRenameImpactResult(value);
     default: return false;
   }
 }

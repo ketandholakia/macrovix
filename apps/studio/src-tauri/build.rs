@@ -24,6 +24,7 @@ fn main() {
             "language_hover",
             "language_signature",
             "language_workspace_symbols",
+            "language_rename_impact",
             "metadata_query",
         ]),
     ))

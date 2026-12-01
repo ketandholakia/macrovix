@@ -11,6 +11,7 @@ import { MockWorkbenchAdapter } from "./mock-adapter";
 import { ProductionWorkbenchAdapter, type WorkbenchLayoutState } from "./workbench-api";
 import { ModelRegistry, VBA_LANGUAGE_CONFIG, VBA_MONARCH_LANGUAGE } from "./editor";
 import { LanguageProviders } from "./language-providers";
+import type { RenameImpactResult } from "../../../packages/protocol/src/language.generated";
 import { ApiBrowserPanel } from "./api-browser-panel";
 import type { MetadataState } from "./api-browser";
 import { RECORDED_NATIVE_BASELINE, nativeStatus } from "./native-status";
@@ -63,8 +64,11 @@ function Workbench() {
   const [searchResults, setSearchResults] = useState<{ relativePath: string; line: number; text: string }[]>([]);
   const [symbolQuery, setSymbolQuery] = useState("");
   const [symbolResults, setSymbolResults] = useState<
-    { name: string; kind: string; modulePath: string; line: number; detail: string }[]
+    { name: string; kind: string; modulePath: string; line: number; column: number; detail: string }[]
   >([]);
+  const [symbolGeneration, setSymbolGeneration] = useState<number>();
+  const [renameImpact, setRenameImpact] = useState<RenameImpactResult>();
+  const [renameImpactBusy, setRenameImpactBusy] = useState(false);
   // Default rendering is explicit about absent local data. User-initiated
   // browser queries use only the individually granted, path-free Rust command.
   // The WebView never reads paths or launches the extractor.
@@ -398,9 +402,12 @@ function Workbench() {
           kind: symbol.kind,
           modulePath: symbol.modulePath,
           line: symbol.span.startLine,
+          column: symbol.span.startColumn,
           detail: symbol.detail,
         })),
       );
+      setSymbolGeneration(result.generation);
+      setRenameImpact(undefined);
       if (result.truncated) {
         addOutputEntry("warn", "Workspace symbol results were truncated at the approved bound.");
       }
@@ -408,6 +415,33 @@ function Workbench() {
       setError("The workspace symbol search failed.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function runRenameImpact(symbol: {
+    name: string; modulePath: string; line: number; column: number;
+  }) {
+    if (symbolGeneration === undefined || adapter instanceof MockWorkbenchAdapter) return;
+    setRenameImpactBusy(true);
+    setRenameImpact(undefined);
+    setError("");
+    try {
+      const result = await languageProviders.renameImpact({
+        relativePath: symbol.modulePath,
+        symbolName: symbol.name,
+        declarationLine: symbol.line,
+        declarationColumn: symbol.column + 1,
+        indexGeneration: symbolGeneration,
+      });
+      if (!result) {
+        setError("Rename impact analysis is unavailable in the mock workbench.");
+        return;
+      }
+      setRenameImpact(result);
+    } catch {
+      setError("Rename impact analysis failed. No source was changed.");
+    } finally {
+      setRenameImpactBusy(false);
     }
   }
 
@@ -1399,12 +1433,38 @@ function Workbench() {
                   >
                     {symbol.kind} {symbol.name} — {symbol.modulePath}:{symbol.line}
                   </button>
+                  <button
+                    aria-label={`Analyze rename candidates for ${symbol.name}`}
+                    onClick={() => void runRenameImpact(symbol)}
+                    disabled={renameImpactBusy || symbolGeneration === undefined || adapter instanceof MockWorkbenchAdapter}
+                  >
+                    Analyze rename impact
+                  </button>
                 </li>
               ))}
               {symbolResults.length === 0 && (
                 <li>No symbols yet.</li>
               )}
             </ul>
+            {renameImpactBusy && <p role="status">Analyzing rename impact…</p>}
+            {renameImpact && (
+              <section aria-label="Rename impact report">
+                <h4>Rename impact · {renameImpact.status}</h4>
+                <p>{renameImpact.analysisNote}</p>
+                {renameImpact.status === "available" && (
+                  <>
+                    <p>{renameImpact.candidateSites.length} lexical candidate(s){renameImpact.truncated ? " · truncated" : ""}</p>
+                    <ul aria-label="Rename candidate sites">
+                      {renameImpact.candidateSites.map((site, index) => (
+                        <li key={`${site.relativePath}:${site.line}:${site.column}:${index}`}>
+                          {site.relativePath}:{site.line}:{site.column}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </section>
+            )}
           </div>
         )}
         {view === "api" && <ApiBrowserPanel state={metadataState} />}

@@ -357,6 +357,16 @@ export class LanguageProviders {
     return this.adapter?.workspaceSymbols(query) ?? null;
   }
 
+  async renameImpact(request: {
+    relativePath: string;
+    symbolName: string;
+    declarationLine: number;
+    declarationColumn: number;
+    indexGeneration: number;
+  }) {
+    return this.adapter?.renameImpact(request) ?? null;
+  }
+
   private clearAllMarkers(): void {
     for (const entry of this.registry.all()) {
       if (!entry.model.isDisposed()) {
