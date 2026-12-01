@@ -1,9 +1,10 @@
 # Phase 3 — Language tools implementation plan
 
-Status: **IN PROGRESS** (T3-01..T3-08 accepted; T3-09 implementation authorized;
-integration tests and full verification pass, but the one authorized schema v2
-extractor execution emitted no members and produced a fingerprint rejected by the
-Rust loader). Authoritative scope: [the Phase 3 prompt](../prompts/phase-03.md)
+Status: **IN PROGRESS** (T3-01..T3-08 accepted; T3-09 implementation authorized.
+Offline exporter and canonicalization defects are corrected and regression-tested;
+the retained failed dataset now passes strict offline loading. Production
+qualification still requires a separate operator-authorized extraction).
+Authoritative scope: [the Phase 3 prompt](../prompts/phase-03.md)
 (VBA parser/LSP, metadata, inspector, Git, tests; acceptance = version-aware
 diagnostics and completion) reconciled against [PROJECT_FORMAT](PROJECT_FORMAT.md),
 [ARCHITECTURE](ARCHITECTURE.md), [VBA_LANGUAGE_SERVER](VBA_LANGUAGE_SERVER.md),

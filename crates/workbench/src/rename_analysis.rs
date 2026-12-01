@@ -175,4 +175,38 @@ mod tests {
             Err(RenameImpactError::DeclarationNotInSnapshot)
         );
     }
+
+    #[test]
+    fn caps_candidate_sites_and_marks_the_report_truncated() {
+        let mut index = WorkspaceIndex::new("bounded-project").unwrap();
+        let mut source = String::from("Public Sub Alpha()\n");
+        for _ in 0..(MAX_RENAME_IMPACT_SITES + 5) {
+            source.push_str("  Alpha\n");
+        }
+        source.push_str("End Sub\n");
+        index
+            .update_document(
+                "src/Main.bas",
+                &source,
+                DocumentProvenance::Buffer { buffer_version: 1 },
+            )
+            .unwrap();
+
+        let snapshot = index.snapshot();
+        let target = snapshot.lookup("Alpha").remove(0);
+        let report = analyze_rename_impact(&snapshot, snapshot.generation(), &target).unwrap();
+
+        assert_eq!(report.candidate_sites.len(), MAX_RENAME_IMPACT_SITES);
+        assert!(report.truncated);
+    }
+
+    #[test]
+    fn refuses_an_empty_symbol_name() {
+        let (snapshot, mut target) = snapshot();
+        target.name.clear();
+        assert_eq!(
+            analyze_rename_impact(&snapshot, snapshot.generation(), &target),
+            Err(RenameImpactError::EmptyName)
+        );
+    }
 }

@@ -1757,7 +1757,10 @@ mod tests {
             "unexpected provenance: {}",
             lookup.provenance_label()
         );
-        let dataset = lookup.dataset().expect("a qualified dataset");
+        // Passing proves this retained file is structurally/hash-valid and
+        // loadable by the offline store; it does not qualify API completeness
+        // or production extraction correctness.
+        let dataset = lookup.dataset().expect("a loadable dataset");
         dataset.validate().expect("the dataset must validate");
         assert!(!dataset.types.is_empty());
         assert!(!dataset.identity.extraction.documentation_included);
