@@ -10,6 +10,7 @@ import { commandsForMenu, getCommand, searchCommands, type WorkbenchActions } fr
 import { MockWorkbenchAdapter } from "./mock-adapter";
 import { ProductionWorkbenchAdapter, type WorkbenchLayoutState } from "./workbench-api";
 import { ModelRegistry, VBA_LANGUAGE_CONFIG, VBA_MONARCH_LANGUAGE } from "./editor";
+import { LanguageProviders } from "./language-providers";
 import { RECORDED_NATIVE_BASELINE, nativeStatus } from "./native-status";
 import * as monaco from "monaco-editor";
 import "./styles.css";
@@ -58,6 +59,10 @@ function Workbench() {
   const [newFileName, setNewFileName] = useState("");
   const [searchPattern, setSearchPattern] = useState("");
   const [searchResults, setSearchResults] = useState<{ relativePath: string; line: number; text: string }[]>([]);
+  const [symbolQuery, setSymbolQuery] = useState("");
+  const [symbolResults, setSymbolResults] = useState<
+    { name: string; kind: string; modulePath: string; line: number; detail: string }[]
+  >([]);
   /** Preview-time content, encoding and revision per file: replacement uses
    * exactly these, so any file that changed after the preview is rejected by
    * the authorized save (stale revision), never overwritten. */
@@ -65,6 +70,7 @@ function Workbench() {
   const [replacePattern, setReplacePattern] = useState("");
   const [replacementProgress, setReplacementProgress] = useState<string>();
   const modelRegistry = useMemo(() => new ModelRegistry(), []);
+  const languageProviders = useMemo(() => new LanguageProviders(modelRegistry), [modelRegistry]);
   const editorRefs = useRef<Map<string, monaco.editor.IStandaloneCodeEditor>>(new Map());
   const monacoContainerRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const viewStatesRef = useRef<Map<string, string>>(new Map());
@@ -141,7 +147,8 @@ function Workbench() {
     setError("");
     try {
       const name = "Untitled Project";
-      await adapter.createProject(name);
+      const created = await adapter.createProject(name);
+      if (created) languageProviders.attachProject(created.projectId);
       setProjectName(name);
       await loadChildren("");
       await loadChildren("src");
@@ -167,6 +174,7 @@ function Workbench() {
         const latest = recent[0];
         if (!latest) return;
         adapter.openProject(latest.projectId);
+        languageProviders.attachProject(latest.projectId);
         setProjectName(latest.name);
         await loadChildren("");
         setExpanded(new Set([""]));
@@ -359,6 +367,52 @@ function Workbench() {
       setError(`The file "${relative}" could not be created.`);
     } finally {
       setBusy(false);
+    }
+  }
+
+  /** Bounded workspace symbol search through the authorized language command. */
+  async function runSymbolSearch() {
+    if (adapter instanceof MockWorkbenchAdapter) return;
+    setBusy(true);
+    setError("");
+    setSymbolResults([]);
+    try {
+      const result = await languageProviders.workspaceSymbols(symbolQuery);
+      if (!result) {
+        addOutputEntry("warn", "Symbol index was superseded; search again.");
+        return;
+      }
+      setSymbolResults(
+        result.symbols.map((symbol) => ({
+          name: symbol.name,
+          kind: symbol.kind,
+          modulePath: String((symbol as { container?: string }).container ?? ""),
+          line: symbol.span.startLine,
+          detail: String((symbol as { detail?: string }).detail ?? ""),
+        })),
+      );
+      if (result.truncated) {
+        addOutputEntry("warn", "Workspace symbol results were truncated at the approved bound.");
+      }
+    } catch {
+      setError("The workspace symbol search failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Jump to a symbol: open its document and reveal the declaration line. */
+  async function jumpToSymbol(modulePath: string, line: number) {
+    await openFile(modulePath);
+    const documentKey = modulePath.toLowerCase();
+    const docModel = modelRegistry.get(documentKey);
+    if (docModel) {
+      for (const editor of editorRefs.current.values()) {
+        if (editor.getModel() === docModel.model) {
+          editor.revealLineInCenter(line);
+          editor.setPosition({ lineNumber: line, column: 1 });
+        }
+      }
     }
   }
 
@@ -833,7 +887,12 @@ function Workbench() {
     const stillVisible = groups.some(
       (group) => group.id !== activeGroupId && group.tabKeys.includes(documentKey),
     );
-    if (!stillVisible) modelRegistry.dispose(documentKey);
+    if (!stillVisible) {
+      // Clear language markers and pending analysis before the model dies.
+      const docModel = modelRegistry.get(documentKey);
+      if (docModel) languageProviders.clearDocument(docModel);
+      modelRegistry.dispose(documentKey);
+    }
     setGroups((prev) =>
       prev.map((group) => {
         if (!group.tabKeys.includes(documentKey)) return group;
@@ -917,6 +976,9 @@ function Workbench() {
             tab.documentKey === activeKey ? { ...tab, dirty, content } : tab,
           ),
         );
+        // Language intelligence runs fully offline over the authoritative
+        // unsaved buffer (identical content is never rescheduled).
+        languageProviders.scheduleAnalysis(docModel);
       });
       const cursorSubscription = editor.onDidChangeCursorPosition(() => {
         const position = editor!.getPosition();
@@ -1223,6 +1285,7 @@ function Workbench() {
       <nav className="activity-bar" aria-label="Activity">
         <button aria-label="Explorer" title="Explorer" aria-current={view === "explorer" ? "page" : undefined} onClick={() => setView("explorer")}>📁</button>
         <button aria-label="Search" title="Search" aria-current={view === "search" ? "page" : undefined} onClick={() => setView("search")}>🔍</button>
+        <button aria-label="Symbols" title="Workspace symbols" aria-current={view === "symbols" ? "page" : undefined} onClick={() => setView("symbols")}>ƒ</button>
         <button aria-label="Recovery" title="Recovery" aria-current={view === "recovery" ? "page" : undefined} onClick={() => setView("recovery")}>⚑</button>
         <button aria-label="Settings" title="Settings" aria-current={view === "settings" ? "page" : undefined} onClick={() => setView("settings")}>⚙</button>
         <button aria-label="Welcome" title="Welcome" aria-current={view === "welcome" ? "page" : undefined} onClick={() => setView("welcome")}>⌂</button>
@@ -1295,6 +1358,42 @@ function Workbench() {
             {replacementProgress && (
               <p aria-label="Replacement result">{replacementProgress}</p>
             )}
+          </div>
+        )}
+        {view === "symbols" && (
+          <div className="sidebar-section">
+            <h3>Workspace symbols</h3>
+            <div className="explorer-actions">
+              <input
+                aria-label="Symbol query"
+                placeholder="Symbol prefix…"
+                value={symbolQuery}
+                onChange={(event) => setSymbolQuery(event.currentTarget.value)}
+                onKeyDown={(event) => { if (event.key === "Enter") void runSymbolSearch(); }}
+              />
+              <button
+                onClick={() => void runSymbolSearch()}
+                disabled={busy || adapter instanceof MockWorkbenchAdapter}
+              >
+                Find
+              </button>
+            </div>
+            <ul aria-label="Workspace symbols">
+              {symbolResults.map((symbol) => (
+                <li key={`${symbol.modulePath}:${symbol.name}:${symbol.line}`}>
+                  <button
+                    className="tree-file"
+                    title={symbol.detail}
+                    onClick={() => void jumpToSymbol(symbol.modulePath, symbol.line)}
+                  >
+                    {symbol.kind} {symbol.name} — {symbol.modulePath}:{symbol.line}
+                  </button>
+                </li>
+              ))}
+              {symbolResults.length === 0 && (
+                <li>No symbols yet.</li>
+              )}
+            </ul>
           </div>
         )}
         {view === "settings" && (

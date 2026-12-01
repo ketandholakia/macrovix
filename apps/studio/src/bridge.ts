@@ -44,7 +44,7 @@ export interface EditorTab {
   originalBytes?: Uint8Array;
 }
 
-export type ActivityView = "explorer" | "search" | "settings" | "welcome" | "recovery";
+export type ActivityView = "explorer" | "search" | "settings" | "welcome" | "recovery" | "symbols";
 
 export type OutputEntry = {
   kind: "info" | "error" | "warn";

@@ -54,6 +54,11 @@ export class ModelRegistry {
     return this.models.get(documentKey.toLowerCase());
   }
 
+  /** All live model entries (language markers and iteration). */
+  all(): DocumentModel[] {
+    return [...this.models.values()];
+  }
+
   dispose(documentKey: string): void {
     const key = documentKey.toLowerCase();
     const entry = this.models.get(key);

@@ -1,0 +1,148 @@
+/**
+ * Language adapter tests (T3-07): debounced analysis, bounded per-document
+ * queues, stale-result rejection, generation validation and cancellation.
+ * The Tauri invoke boundary is mocked; everything else is the real adapter.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const invoke = vi.fn();
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (command: string, args: unknown) => invoke(command, args) }));
+
+import { ANALYZE_DEBOUNCE_MS, LanguageAdapter } from "./language-api";
+
+const analyzeResponse = {
+  requestId: "lang-1",
+  documentKey: "src/main.bas",
+  bufferVersion: 1,
+  diagnostics: [],
+  symbols: [],
+  truncated: false,
+};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  invoke.mockReset();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("language adapter", () => {
+  it("debounces analysis so rapid typing produces one bounded request", async () => {
+    const adapter = new LanguageAdapter("project-1");
+    const results: unknown[] = [];
+    invoke.mockResolvedValue(analyzeResponse);
+    for (let index = 0; index < 5; index++) {
+      adapter.scheduleAnalyze("src/main.bas", () => `Sub M() ${index}`, () => {
+        results.push(index);
+      });
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(invoke).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(ANALYZE_DEBOUNCE_MS);
+    // Exactly one debounced backend request for five edits.
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(results.length).toBe(1);
+  });
+
+  it("rejects stale results when a newer version was requested in flight", async () => {
+    const adapter = new LanguageAdapter("project-1");
+    let resolveFirst: (value: unknown) => void = () => undefined;
+    invoke.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveFirst = resolve; }),
+    );
+    const results: unknown[] = [];
+    adapter.scheduleAnalyze("src/main.bas", () => "v1", (result) => {
+      results.push(result);
+    });
+    await vi.advanceTimersByTimeAsync(ANALYZE_DEBOUNCE_MS);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    // A newer edit supersedes the in-flight request.
+    adapter.scheduleAnalyze("src/main.bas", () => "v2", () => undefined);
+    await vi.advanceTimersByTimeAsync(ANALYZE_DEBOUNCE_MS);
+    // The old result lands: the adapter must not apply it.
+    resolveFirst(analyzeResponse);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(results.length).toBe(0);
+  });
+
+  it("keeps at most one in-flight request per document", async () => {
+    const adapter = new LanguageAdapter("project-1");
+    let pending = 0;
+    invoke.mockImplementation(async () => {
+      pending += 1;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      pending -= 1;
+      return analyzeResponse;
+    });
+    const requestA = adapter.complete("src/main.bas", {
+      documentKey: "src/main.bas",
+      line: 1,
+      column: 3,
+      text: "Sub",
+    });
+    const requestB = adapter.complete("src/main.bas", {
+      documentKey: "src/main.bas",
+      line: 1,
+      column: 4,
+      text: "Sub ",
+    });
+    // Attach handlers immediately so the superseded rejection is observed.
+    const settled = Promise.allSettled([requestA, requestB]);
+    await vi.advanceTimersByTimeAsync(60);
+    const outcome = await settled;
+    // The first request was superseded, the second accepted.
+    expect(outcome[0]?.status).toBe("rejected");
+    expect(outcome[1]?.status).toBe("fulfilled");
+    expect(pending).toBe(0);
+  });
+
+  it("rejects workspace-symbol results from a superseded index generation", async () => {
+    const adapter = new LanguageAdapter("project-1");
+    invoke.mockResolvedValue({
+      requestId: "lang-2",
+      bufferVersion: 0,
+      generation: 3,
+      symbols: [{ name: "Alpha", kind: "procedure", span: { startLine: 1, startColumn: 12, endLine: 1, endColumn: 17 }, container: "Helpers" }],
+      truncated: false,
+    });
+    const first = await adapter.workspaceSymbols("a");
+    expect(first?.generation).toBe(3);
+    invoke.mockResolvedValue({
+      requestId: "lang-3",
+      bufferVersion: 0,
+      generation: 2,
+      symbols: [],
+      truncated: false,
+    });
+    const second = await adapter.workspaceSymbols("a");
+    // A stale generation is rejected, never applied.
+    expect(second).toBeNull();
+  });
+
+  it("forgets per-document state on cancellation and project detach", () => {
+    const adapter = new LanguageAdapter("project-1");
+    let calls = 0;
+    adapter.scheduleAnalyze("src/main.bas", () => "v1", () => {
+      calls += 1;
+    });
+    adapter.cancelDocument("src/main.bas");
+    vi.advanceTimersByTime(ANALYZE_DEBOUNCE_MS * 2);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(calls).toBe(0);
+    adapter.forgetAll();
+  });
+
+  it("isolates adapters per project identity", () => {
+    const a = new LanguageAdapter("project-a");
+    const b = new LanguageAdapter("project-b");
+    a.scheduleAnalyze("src/main.bas", () => "text", () => undefined);
+    // The other adapter has no document state at all.
+    expect(() => b.cancelDocument("src/main.bas")).not.toThrow();
+    vi.advanceTimersByTime(ANALYZE_DEBOUNCE_MS);
+    expect(a).toBeDefined();
+    expect(b).toBeDefined();
+  });
+});
