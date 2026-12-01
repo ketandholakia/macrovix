@@ -255,6 +255,19 @@
       "required": ["requestId", "bufferVersion", "query"],
       "additionalProperties": false
     },
+    "WorkspaceSymbol": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "kind": { "$ref": "#/$defs/SymbolKind" },
+        "span": { "$ref": "#/$defs/SourceSpan" },
+        "container": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "modulePath": { "$ref": "#/$defs/RelativePath" },
+        "detail": { "type": "string", "minLength": 0, "maxLength": 512 }
+      },
+      "required": ["name", "kind", "span", "container", "modulePath", "detail"],
+      "additionalProperties": false
+    },
     "WorkspaceSymbolsResult": {
       "type": "object",
       "properties": {
@@ -266,7 +279,7 @@
           "maximum": 4294967295,
           "description": "The workspace index generation the results were built from; the frontend drops results whose generation is superseded."
         },
-        "symbols": { "type": "array", "items": { "$ref": "#/$defs/Symbol" } },
+        "symbols": { "type": "array", "items": { "$ref": "#/$defs/WorkspaceSymbol" } },
         "truncated": { "type": "boolean" }
       },
       "required": ["requestId", "bufferVersion", "generation", "symbols", "truncated"],

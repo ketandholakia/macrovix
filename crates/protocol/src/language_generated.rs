@@ -231,11 +231,22 @@ pub struct WorkspaceSymbolsRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkspaceSymbol {
+    pub name: String,
+    pub kind: String,
+    pub span: SourceSpan,
+    pub container: String,
+    pub module_path: String,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkspaceSymbolsResult {
     pub request_id: String,
     pub buffer_version: u32,
     pub generation: u32,
-    pub symbols: Vec<Symbol>,
+    pub symbols: Vec<WorkspaceSymbol>,
     pub truncated: bool,
 }
 
@@ -564,11 +575,20 @@ fn bounds_workspace_symbols_request(value: &WorkspaceSymbolsRequest) -> Result<(
     Ok(())
 }
 
+fn bounds_workspace_symbol(value: &WorkspaceSymbol) -> Result<(), &'static str> {
+    bounded(&value.name, 1, 255)?;
+    bounds_source_span(&value.span)?;
+    bounded(&value.container, 1, 255)?;
+    bounded(&value.module_path, 1, 260)?;
+    bounded(&value.detail, 0, 512)?;
+    Ok(())
+}
+
 fn bounds_workspace_symbols_result(value: &WorkspaceSymbolsResult) -> Result<(), &'static str> {
     bounded(&value.request_id, 1, 64)?;
     bounded_u32(value.buffer_version, 0, 4294967295)?;
     for item in &value.symbols {
-        bounds_symbol(item)?;
+        bounds_workspace_symbol(item)?;
     }
     Ok(())
 }

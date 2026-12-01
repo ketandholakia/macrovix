@@ -2,13 +2,16 @@
  * Production language adapter (T3-07): typed calls into the five ACL-authorized
  * language commands, with the approved stateless cancellation model:
  *
- * * every result is tagged with the editor-buffer version it was produced for
- *   and the workspace index generation; results whose version or generation
- *   is superseded are rejected by THIS adapter, never applied;
+ * * the buffer version of every request is the authoritative Monaco model
+ *   version the caller observed — it is never invented here, so a completion
+ *   triggered by the same editing step can never invalidate the analysis for
+ *   that same buffer version;
+ * * results whose buffer version is older than the newest version requested
+ *   for the document are rejected by THIS adapter and never applied;
  * * analysis requests are debounced per document (300 ms idle) so rapid typing
  *   cannot create an unbounded queue of backend requests;
- * * at most one backend request per document is in flight at a time; newer
- *   requests supersede pending ones;
+ * * at most one analysis request per document is in flight; a newer scheduled
+ *   analysis is queued behind it and supersedes it (bounded concurrency);
  * * the document text sent to the backend is the current unsaved editor
  *   buffer, so backend analysis is authoritative over any disk snapshot;
  * * backend work itself is stateless and bounded (2 MiB cap, bounded
@@ -28,6 +31,9 @@ export const ANALYZE_DEBOUNCE_MS = 300;
 
 /** The bounded number of indexed workspace-symbol results per query. */
 const MAX_WORKSPACE_SYMBOLS = 200;
+
+/** Analysis input: the live buffer text plus its authoritative model version. */
+export type AnalysisInput = Pick<AnalyzeRequest, "documentKey" | "bufferVersion"> & { text: string };
 
 export class LanguageAdapter {
   private projectId: string;
@@ -51,40 +57,25 @@ export class LanguageAdapter {
     const key = documentKey.toLowerCase();
     let state = this.documents.get(key);
     if (!state) {
-      state = {
-        bufferVersion: 0,
-        pending: null,
-        timer: undefined,
-      };
+      state = { sequence: 0, latestVersion: 0, inFlight: false, tail: Promise.resolve() };
       this.documents.set(key, state);
     }
     return state;
   }
 
   /**
-   * Bump the document's buffer version (the document model registry calls
-   * this on every content change) and schedule a debounced analysis. The
-   * returned promise resolves with the accepted result or rejects with
-   * "superseded" when a newer version replaced it before completion.
+   * Schedule a debounced analysis for the current unsaved buffer. The
+   * callback receives only an accepted result: one produced for a buffer
+   * version that is still the newest requested version for the document.
    */
-  scheduleAnalyze(
-    documentKey: string,
-    text: () => string,
-    onResult: (result: AnalyzeResult) => void,
-  ): void {
-    const state = this.documentState(documentKey);
-    state.bufferVersion += 1;
-    const version = state.bufferVersion;
+  scheduleAnalyze(input: AnalysisInput, onResult: (result: AnalyzeResult) => void): void {
+    const state = this.documentState(input.documentKey);
+    state.latestVersion = Math.max(state.latestVersion, input.bufferVersion);
     if (state.timer !== undefined) clearTimeout(state.timer);
+    const sequence = ++state.sequence;
     state.timer = setTimeout(() => {
       state.timer = undefined;
-      this.enqueue(documentKey, version, text, (request) =>
-        invoke<AnalyzeResult>("language_analyze", { args: { projectId: this.projectId, request } }),
-      ).then((result) => {
-        onResult(result);
-      }).catch(() => {
-        /* stale or failed: the newer request owns the markers */
-      });
+      this.runAnalysis(state, sequence, input, onResult);
     }, ANALYZE_DEBOUNCE_MS);
   }
 
@@ -94,55 +85,36 @@ export class LanguageAdapter {
     if (!state) return;
     if (state.timer !== undefined) clearTimeout(state.timer);
     state.timer = undefined;
-    state.pending = null;
+    state.queued = undefined;
+    // Invalidate any in-flight analysis: its result must not be applied.
+    state.sequence += 1;
   }
 
   /**
-   * Immediate (non-debounced) completion. Supersedes any in-flight request
-   * for the document; stale responses are dropped.
+   * Immediate (non-debounced) completion. A response produced for a buffer
+   * version superseded by a newer request is rejected (resolves to null).
    */
   async complete(
     documentKey: string,
-    request: Omit<CompletionRequest, "requestId" | "bufferVersion"> & { text: string },
+    request: Omit<CompletionRequest, "requestId"> & { text: string },
   ): Promise<CompletionResult | null> {
-    const state = this.documentState(documentKey);
-    state.bufferVersion += 1;
-    const version = state.bufferVersion;
-    return this.enqueue(documentKey, version, () => request.text, (full) =>
-      invoke<CompletionResult>("language_completion", {
-        args: { projectId: this.projectId, request: full },
-      }),
-    );
+    return this.immediate<CompletionResult>("language_completion", documentKey, request);
   }
 
-  /** Immediate hover; stale responses are dropped. */
+  /** Immediate hover; superseded responses resolve to null. */
   async hover(
     documentKey: string,
-    request: Omit<HoverRequest, "requestId" | "bufferVersion"> & { text: string },
+    request: Omit<HoverRequest, "requestId"> & { text: string },
   ): Promise<HoverResult | null> {
-    const state = this.documentState(documentKey);
-    state.bufferVersion += 1;
-    const version = state.bufferVersion;
-    return this.enqueue(documentKey, version, () => request.text, (full) =>
-      invoke<HoverResult>("language_hover", {
-        args: { projectId: this.projectId, request: full },
-      }),
-    );
+    return this.immediate<HoverResult>("language_hover", documentKey, request);
   }
 
-  /** Immediate signature help; stale responses are dropped. */
+  /** Immediate signature help; superseded responses resolve to null. */
   async signature(
     documentKey: string,
-    request: Omit<SignatureHelpRequest, "requestId" | "bufferVersion"> & { text: string },
+    request: Omit<SignatureHelpRequest, "requestId"> & { text: string },
   ): Promise<SignatureHelpResult | null> {
-    const state = this.documentState(documentKey);
-    state.bufferVersion += 1;
-    const version = state.bufferVersion;
-    return this.enqueue(documentKey, version, () => request.text, (full) =>
-      invoke<SignatureHelpResult>("language_signature", {
-        args: { projectId: this.projectId, request: full },
-      }),
-    );
+    return this.immediate<SignatureHelpResult>("language_signature", documentKey, request);
   }
 
   /**
@@ -180,53 +152,82 @@ export class LanguageAdapter {
     this.documents.clear();
   }
 
-  /**
-   * The bounded queue: at most one in-flight backend request per document.
-   * A newer request supersedes the pending one, which rejects with
-   * "superseded" and is never applied. A resolved result is also rejected
-   * when a newer buffer version was requested while it was in flight.
-   */
-  private enqueue<T>(
-    documentKey: string,
-    version: number,
-    text: () => string,
-    call: (request: { requestId: string; bufferVersion: number; text: string }) => Promise<T>,
-  ): Promise<T> {
-    const state = this.documentState(documentKey);
-    if (state.pending) {
-      state.pending.reject("superseded");
-      state.pending = null;
+  /** One in-flight analysis per document; only the newest scheduled one runs. */
+  private runAnalysis(
+    state: DocumentLanguageState,
+    sequence: number,
+    input: AnalysisInput,
+    onResult: (result: AnalyzeResult) => void,
+  ): void {
+    if (state.inFlight) {
+      state.queued = { sequence, input, onResult };
+      return;
     }
-    const full = {
-      requestId: this.nextRequestId(),
-      bufferVersion: version,
-      text: text(),
+    state.inFlight = true;
+    const request = { ...input, requestId: this.nextRequestId() };
+    invoke<AnalyzeResult>("language_analyze", {
+      args: { projectId: this.projectId, request },
+    })
+      .then((result) => {
+        if (state.sequence === sequence) onResult(result);
+      })
+      .catch(() => {
+        /* failed request: no markers are applied for this version */
+      })
+      .finally(() => {
+        state.inFlight = false;
+        const next = state.queued;
+        state.queued = undefined;
+        if (next) this.runAnalysis(state, next.sequence, next.input, next.onResult);
+      });
+  }
+
+  /** Immediate request with request identity, per-document serialization and
+   * monotonic version gating: at most one backend request per document is in
+   * flight, and a response superseded by a newer buffer version resolves to
+   * null instead of being applied. */
+  private async immediate<T>(
+    command: string,
+    documentKey: string,
+    request: { bufferVersion: number; text: string } & Record<string, unknown>,
+  ): Promise<T | null> {
+    const state = this.documentState(documentKey);
+    const version = request.bufferVersion;
+    state.latestVersion = Math.max(state.latestVersion, version);
+    const run = async (): Promise<T | null> => {
+      const full = { ...request, requestId: this.nextRequestId() };
+      const result = await invoke<T>(command, {
+        args: { projectId: this.projectId, request: full },
+      });
+      if (version < state.latestVersion) {
+        // A newer buffer version was requested while this one was in flight.
+        return null;
+      }
+      return result;
     };
-    return new Promise<T>((resolve, reject) => {
-      const entry = { reject };
-      state.pending = entry;
-      call(full)
-        .then(
-          (result) => {
-            if (state.pending === entry && state.bufferVersion > version) {
-              reject("superseded");
-              return;
-            }
-            resolve(result);
-          },
-          (error) => reject(error),
-        )
-        .finally(() => {
-          if (state.pending === entry) state.pending = null;
-        });
-    });
+    const chained = state.tail.then(run, run);
+    state.tail = chained.then(
+      () => undefined,
+      () => undefined,
+    );
+    return chained;
   }
 }
 
 interface DocumentLanguageState {
-  bufferVersion: number;
-  pending: { reject: (reason?: unknown) => void } | null;
+  /** Monotonic analysis sequence: only the newest scheduled analysis applies. */
+  sequence: number;
+  /** The newest buffer version requested for this document. */
+  latestVersion: number;
+  inFlight: boolean;
+  /** Serial tail of immediate (completion/hover/signature) requests. */
+  tail: Promise<unknown>;
   timer?: ReturnType<typeof setTimeout> | undefined;
+  queued?: {
+    sequence: number;
+    input: AnalysisInput;
+    onResult: (result: AnalyzeResult) => void;
+  } | undefined;
 }
 
 /** Workspace-symbol result hard cap mirrors the backend bound. */

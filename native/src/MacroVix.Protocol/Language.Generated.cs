@@ -358,6 +358,28 @@ public sealed record WorkspaceSymbolsRequest
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record WorkspaceSymbol
+{
+    [JsonPropertyName("name")]
+    public required string Name { get; init; }
+
+    [JsonPropertyName("kind")]
+    public required string Kind { get; init; }
+
+    [JsonPropertyName("span")]
+    public required SourceSpan Span { get; init; }
+
+    [JsonPropertyName("container")]
+    public required string Container { get; init; }
+
+    [JsonPropertyName("modulePath")]
+    public required string ModulePath { get; init; }
+
+    [JsonPropertyName("detail")]
+    public required string Detail { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorkspaceSymbolsResult
 {
     [JsonPropertyName("requestId")]
@@ -370,7 +392,7 @@ public sealed record WorkspaceSymbolsResult
     public required uint Generation { get; init; }
 
     [JsonPropertyName("symbols")]
-    public required IReadOnlyList<Symbol> Symbols { get; init; }
+    public required IReadOnlyList<WorkspaceSymbol> Symbols { get; init; }
 
     [JsonPropertyName("truncated")]
     public required bool Truncated { get; init; }
@@ -582,5 +604,7 @@ public static class LanguageTypes
 
     private static bool BoundsWorkspaceSymbolsRequest(WorkspaceSymbolsRequest value) => (value.RequestId.EnumerateRunes().Count() >= 1 && value.RequestId.EnumerateRunes().Count() <= 64) && (value.BufferVersion <= 4294967295) && (value.Query.EnumerateRunes().Count() <= 64);
 
-    private static bool BoundsWorkspaceSymbolsResult(WorkspaceSymbolsResult value) => (value.RequestId.EnumerateRunes().Count() >= 1 && value.RequestId.EnumerateRunes().Count() <= 64) && (value.BufferVersion <= 4294967295) && (value.Symbols.All(BoundsSymbol));
+    private static bool BoundsWorkspaceSymbol(WorkspaceSymbol value) => (value.Name.EnumerateRunes().Count() >= 1 && value.Name.EnumerateRunes().Count() <= 255) && (BoundsSourceSpan(value.Span)) && (value.Container.EnumerateRunes().Count() >= 1 && value.Container.EnumerateRunes().Count() <= 255) && (value.ModulePath.EnumerateRunes().Count() >= 1 && value.ModulePath.EnumerateRunes().Count() <= 260) && (value.Detail.EnumerateRunes().Count() <= 512);
+
+    private static bool BoundsWorkspaceSymbolsResult(WorkspaceSymbolsResult value) => (value.RequestId.EnumerateRunes().Count() >= 1 && value.RequestId.EnumerateRunes().Count() <= 64) && (value.BufferVersion <= 4294967295) && (value.Symbols.All(BoundsWorkspaceSymbol));
 }

@@ -110,6 +110,7 @@ export class LanguageProviders {
           const captured = model.getVersionId();
           const result = await adapter.complete(documentKey, {
             documentKey,
+            bufferVersion: captured,
             line: position.lineNumber,
             column: position.column - 1,
             text: model.getValue(),
@@ -142,6 +143,7 @@ export class LanguageProviders {
           const captured = model.getVersionId();
           const result = await adapter.hover(documentKey, {
             documentKey,
+            bufferVersion: captured,
             line: position.lineNumber,
             column: position.column - 1,
             text: model.getValue(),
@@ -162,6 +164,7 @@ export class LanguageProviders {
           const captured = model.getVersionId();
           const result = await adapter.signature(documentKey, {
             documentKey,
+            bufferVersion: captured,
             line: position.lineNumber,
             column: position.column - 1,
             text: model.getValue(),
@@ -215,15 +218,19 @@ export class LanguageProviders {
     if (this.lastScheduled.get(docModel.documentKey) === text) return;
     this.lastScheduled.set(docModel.documentKey, text);
     const scheduledVersion = docModel.model.getVersionId();
-    adapter.scheduleAnalyze(docModel.documentKey, () => {
-      const current = this.registry.get(docModel.documentKey);
-      return current ? current.model.getValue() : text;
+    adapter.scheduleAnalyze({
+      documentKey: docModel.documentKey,
+      bufferVersion: scheduledVersion,
+      text,
     }, (result) => {
       const current = this.registry.get(docModel.documentKey);
       if (!current || current.model.isDisposed()) return;
       // Stale-result rejection: the result must match the model version that
       // was scheduled, otherwise a newer request owns the markers.
-      if (current.model.getVersionId() !== scheduledVersion) return;
+      if (current.model.getVersionId() !== scheduledVersion
+        || result.bufferVersion !== scheduledVersion) {
+        return;
+      }
       monaco.editor.setModelMarkers(
         current.model,
         this.markerOwner,

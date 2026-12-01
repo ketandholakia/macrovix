@@ -331,11 +331,31 @@ export function isWorkspaceSymbolsRequest(value: unknown): value is WorkspaceSym
   return true;
 }
 
+export interface WorkspaceSymbol {
+  readonly name: string;
+  readonly kind: SymbolKind;
+  readonly span: SourceSpan;
+  readonly container: string;
+  readonly modulePath: RelativePath;
+  readonly detail: string;
+}
+export function isWorkspaceSymbol(value: unknown): value is WorkspaceSymbol {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["name","kind","span","container","modulePath","detail"].includes(key))) return false;
+  if (!(isStringLength(value.name, 1, 255))) return false;
+  if (!(isSymbolKind(value.kind))) return false;
+  if (!(isSourceSpan(value.span))) return false;
+  if (!(isStringLength(value.container, 1, 255))) return false;
+  if (!(isRelativePath(value.modulePath))) return false;
+  if (!(isStringLength(value.detail, 0, 512))) return false;
+  return true;
+}
+
 export interface WorkspaceSymbolsResult {
   readonly requestId: RequestId;
   readonly bufferVersion: BufferVersion;
   readonly generation: number;
-  readonly symbols: readonly Symbol[];
+  readonly symbols: readonly WorkspaceSymbol[];
   readonly truncated: boolean;
 }
 export function isWorkspaceSymbolsResult(value: unknown): value is WorkspaceSymbolsResult {
@@ -344,7 +364,7 @@ export function isWorkspaceSymbolsResult(value: unknown): value is WorkspaceSymb
   if (!(isRequestId(value.requestId))) return false;
   if (!(isBufferVersion(value.bufferVersion))) return false;
   if (!(isIntegerIn(value.generation, 0, 4294967295))) return false;
-  if (!(Array.isArray(value.symbols) && value.symbols.every(isSymbol))) return false;
+  if (!(Array.isArray(value.symbols) && value.symbols.every(isWorkspaceSymbol))) return false;
   if (!(typeof value.truncated === "boolean")) return false;
   return true;
 }

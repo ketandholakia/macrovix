@@ -338,11 +338,174 @@ try {
   );
   await shoot(page, "13d2-unrepresentable.png");
 
+  // ── T3-07 language intelligence over the production Tauri commands ──────
+  // All checks run fully offline (no CorelDRAW, no bridge session) in a fresh
+  // disposable document; disk content of the other documents is untouched.
+  await page.getByLabel("New file name").fill("lang.bas");
+  await page.getByRole("button", { name: "New File" }).click();
+  await page.locator(".tab", { hasText: "lang.bas" }).waitFor({ timeout: 15_000 });
+  // helpers.bas lands on disk only; the index sweep reads it through the
+  // authorized store for cross-module evidence.
+  await writeFile(
+    path.join(stateDirectory, "projects", "untitled-project", "src", "helpers.bas"),
+    "Attribute VB_Name = \"helpers\"\r\nPublic Sub DoWork(ByVal count As Long)\r\nEnd Sub\r\n",
+    "utf8",
+  );
+  await page.locator(".monaco-container .view-lines").click();
+  await page.waitForTimeout(500);
+
+  // Syntax diagnostics appear for an unclosed construct and update after the
+  // source is corrected.
+  await page.keyboard.type("Sub Broken()\r\n' incomplete body\r\n");
+  await page.waitForTimeout(1800);
+  const errorMarkers = await page.evaluate(
+    () => document.querySelectorAll(".monaco-container .squiggly-error").length,
+  );
+  check("syntax diagnostics appear in Monaco", errorMarkers > 0, `markers=${errorMarkers}`);
+  await shoot(page, "14-language-diagnostics.png");
+  // Correct the source: the marker clears (the newer buffer owns diagnostics).
+  for (let index = 0; index < 40; index++) await page.keyboard.press("Backspace");
+  await page.waitForTimeout(1500);
+  const clearedMarkers = await page.evaluate(
+    () => document.querySelectorAll(".monaco-container .squiggly-error").length,
+  );
+  check("diagnostics clear after source correction", clearedMarkers === 0, `markers=${clearedMarkers}`);
+  await shoot(page, "14b-diagnostics-cleared.png");
+
+  // Stale/placeholder diagnostics: an intermediate buffer analysed across the
+  // debounce window must not own the markers once the final buffer is valid.
+  await page.keyboard.type("Sub Rapid()\r\n' unterminated interim body\r\n");
+  await page.waitForTimeout(900);
+  const interimMarkers = await page.evaluate(
+    () => document.querySelectorAll(".monaco-container .squiggly-error").length,
+  );
+  check("intermediate buffer diagnostics are visible", interimMarkers > 0, `markers=${interimMarkers}`);
+  // Correct it while a newer analysis is scheduled: only the final buffer's
+  // diagnostics may remain (a stale result is never applied over them).
+  await page.keyboard.type("End Sub\r\n");
+  await page.waitForTimeout(1800);
+  const settledMarkers = await page.evaluate(
+    () => document.querySelectorAll(".monaco-container .squiggly-error").length,
+  );
+  check(
+    "stale intermediate diagnostics never outlive the final buffer",
+    settledMarkers === 0,
+    `markers=${settledMarkers}`,
+  );
+  await shoot(page, "14c-stale-rejection.png");
+  // Clear the document completely so the completion scenario starts clean.
+  for (let index = 0; index < 200; index++) await page.keyboard.press("Backspace");
+
+  // Scope-aware completion: the local `count` completes in its procedure.
+  await page.keyboard.type("Sub WithLocal()\r\nDim count As Long\r\n  cou");
+  await page.waitForTimeout(800);
+  // Completion is triggered explicitly (the editor does not auto-open the
+  // widget for every keystroke in this configuration).
+  await page.keyboard.press("Control+Space");
+  await page.locator(".suggest-widget").waitFor({ timeout: 10_000 });
+  const suggestionText = await page.locator(".suggest-widget").textContent();
+  check("scope-aware completion suggests the local", suggestionText.includes("count"), suggestionText ?? "");
+  await shoot(page, "15-completion.png");
+  await page.keyboard.press("Escape");
+  // Cross-module completion: the disk-indexed public symbol completes.
+  await page.keyboard.type(" DoWo");
+  await page.keyboard.press("Control+Space");
+  await page.waitForTimeout(1200);
+  const crossText = await page.locator(".suggest-widget").textContent();
+  check("cross-module public symbol completes", crossText.includes("DoWork"), crossText ?? "");
+  await shoot(page, "15b-cross-module-completion.png");
+  await page.keyboard.press("Escape");
+  await page.keyboard.type("\r\nEnd Sub\r\n");
+
+  // Hover: resolved declaration text renders as sanitized plain text.
+  await page.keyboard.type("Sub HoverSite()\r\n  DoWork 1\r\nEnd Sub\r\n");
+  await page.waitForTimeout(1500);
+  const hoverTarget = page.locator(".monaco-container .view-line span", { hasText: "DoWork" }).first();
+  await hoverTarget.hover();
+  const hoverWidget = page.locator(".monaco-hover", { hasText: "DoWork" }).first();
+  await hoverWidget.waitFor({ timeout: 10_000 });
+  const hoverText = await hoverWidget.textContent();
+  check(
+    "hover resolves the declaration with module context",
+    (hoverText ?? "").includes("DoWork") && (hoverText ?? "").includes("helpers"),
+    hoverText ?? "",
+  );
+  await shoot(page, "16-hover.png");
+
+  // Signature help with active-parameter tracking.
+  await page.locator(".monaco-container .view-lines").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("DoWork(");
+  const hints = page.locator(".parameter-hints-widget", { hasText: "DoWork" }).first();
+  await hints.waitFor({ timeout: 10_000 });
+  const signatureText = await hints.textContent();
+  check(
+    "signature help shows the resolved procedure signature",
+    signatureText.includes("DoWork") && signatureText.includes("count"),
+    signatureText ?? "",
+  );
+  await shoot(page, "17-signature.png");
+
+  // Workspace symbol search through the authorized command.
+  await page.getByRole("button", { name: "Symbols" }).click();
+  await page.getByLabel("Symbol query").fill("Do");
+  await page.locator(".sidebar").getByRole("button", { name: "Find" }).click();
+  await page.locator("ul[aria-label='Workspace symbols'] li", { hasText: "DoWork" }).waitFor({ timeout: 20_000 });
+  const symbolEntry = await page
+    .locator("ul[aria-label='Workspace symbols'] li", { hasText: "DoWork" })
+    .textContent();
+  check("workspace symbol lookup finds the cross-module procedure", symbolEntry.includes("helpers"), symbolEntry ?? "");
+  await shoot(page, "18-workspace-symbols.png");
+  // Jump to declaration opens the indexed module.
+  await page.locator("ul[aria-label='Workspace symbols'] li", { hasText: "DoWork" }).first()
+    .getByRole("button").click();
+  await page.locator(".tab", { hasText: "helpers.bas" }).waitFor({ timeout: 15_000 });
+  check("symbol search jumps to the declaring module", true);
+  await page.locator(".tab", { hasText: "lang.bas" }).first().click();
+  await page.waitForTimeout(400);
+
+  // Split editors share the model and its diagnostics: a marker typed in the
+  // second group appears in both views.
+  await page.keyboard.press("Control+\\");
+  await page.waitForTimeout(700);
+  const splitGroups = await page.locator(".editor-group").count();
+  check("split editor group for shared diagnostics", splitGroups === 2, `groups=${splitGroups}`);
+  await page.locator(".editor-group").nth(1).locator(".view-lines").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("@@@ marker in both\r\n");
+  await page.waitForTimeout(1800);
+  const bothGroupMarkers = await page.evaluate(
+    () => document.querySelectorAll(".monaco-container .squiggly-error").length,
+  );
+  check(
+    "diagnostics appear in both split groups sharing one model",
+    bothGroupMarkers >= 2,
+    `markers=${bothGroupMarkers}`,
+  );
+  await shoot(page, "19-split-markers.png");
+  // Close the second group again.
+  await page.locator(".editor-group").nth(1).locator(".view-lines").click();
+  await page.keyboard.press("Control+Shift+P");
+  await page.getByLabel("Command search").fill("close group");
+  await page.waitForTimeout(200);
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(500);
+  // Close the language document without saving: markers die with the model.
+  await page.locator(".tab", { hasText: "lang.bas" }).first().click();
+  await page.waitForTimeout(300);
+  await page.locator(".tab", { hasText: "lang.bas" }).first().getByRole("button", { name: /Close .*lang\.bas/ }).click();
+  await page.waitForTimeout(500);
+  const langMarkerGone = await page.evaluate(
+    () => document.querySelectorAll(".monaco-container .squiggly-error").length,
+  );
+  check("closed document no longer shows markers", langMarkerGone === 0, `markers=${langMarkerGone}`);
+  await shoot(page, "19b-language-closed.png");
+
   // 13e. Recovery after unexpected termination: a disposable Windows-1252
   // document with unsaved edits is snapshotted by the recovery autosave; the
   // owned MacroVix process is then killed without saving, and the restart
   // restores the unsaved content with its original encoding.
-  await page.getByRole("button", { name: /legacy\.bas/ }).first().click();
+  await page.locator(".tab", { hasText: "legacy.bas" }).first().click();
   await page.waitForTimeout(500);
   await page.getByLabel("Document encoding").selectOption("windows-1252");
   await page.waitForTimeout(1200);
@@ -497,6 +660,18 @@ try {
     await secondPage.getByRole("status").filter({ hasText: "Mock · generation" }).waitFor({ timeout: 45_000 });
     const mockFooter = await secondPage.getByRole("status").textContent();
     check("mock-connected status distinct", mockFooter.includes("Mock · generation"), mockFooter ?? "");
+    // Language intelligence stays functional while mock-connected (it is
+    // independent of the bridge: local authorized commands only).
+    await secondPage.getByRole("button", { name: "Symbols" }).click();
+    await secondPage.getByLabel("Symbol query").fill("Do");
+    await secondPage.locator(".sidebar").getByRole("button", { name: "Find" }).click();
+    await secondPage
+      .locator("ul[aria-label='Workspace symbols'] li", { hasText: "DoWork" })
+      .waitFor({ timeout: 20_000 });
+    check("language intelligence works while mock-connected", true);
+    await shoot(secondPage, "21b-language-mock-connected.png");
+    // Return to the Welcome view (the mock controls live there) and detach.
+    await secondPage.getByRole("button", { name: "Welcome", exact: true }).click();
     await secondPage.getByRole("button", { name: "Disconnect mock" }).click();
     await secondPage.getByRole("status").filter({ hasText: "Offline" }).waitFor({ timeout: 20_000 });
 

@@ -386,9 +386,9 @@ function Workbench() {
         result.symbols.map((symbol) => ({
           name: symbol.name,
           kind: symbol.kind,
-          modulePath: String((symbol as { container?: string }).container ?? ""),
+          modulePath: symbol.modulePath,
           line: symbol.span.startLine,
-          detail: String((symbol as { detail?: string }).detail ?? ""),
+          detail: symbol.detail,
         })),
       );
       if (result.truncated) {
