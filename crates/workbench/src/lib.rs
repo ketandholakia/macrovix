@@ -1053,6 +1053,7 @@ impl From<std::io::Error> for ProjectError {
 
 #[cfg(windows)]
 mod fs_security;
+pub mod git;
 pub mod language;
 pub mod language_index;
 pub mod metadata;

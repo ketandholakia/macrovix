@@ -1,9 +1,9 @@
 # Phase 3 — Language tools implementation plan
 
-Status: **IN PROGRESS** (T3-01..T3-08 and T3-10 accepted; T3-09 implementation authorized.
-Offline exporter and canonicalization defects are corrected and regression-tested;
-the retained failed dataset now passes strict offline loading. Production
-qualification still requires a separate operator-authorized extraction).
+Status: **IN PROGRESS** (T3-01..T3-08 and T3-10 accepted; T3-09 offline recovery
+is implemented and regression-tested but remains **NOT QUALIFIED**; T3-11 has
+an unregistered, offline Git inspection prototype). Production metadata
+qualification and Git command activation remain separate approval gates.
 Authoritative scope: [the Phase 3 prompt](../prompts/phase-03.md)
 (VBA parser/LSP, metadata, inspector, Git, tests; acceptance = version-aware
 diagnostics and completion) reconciled against [PROJECT_FORMAT](PROJECT_FORMAT.md),
