@@ -1,10 +1,12 @@
-# Current task - Phase 3 planning (Phase 2 CLOSED)
+# Current task - Phase 3 language tools (Phase 2 CLOSED)
 
-**Phase 0 COMPLETE. Phase 1 COMPLETE. Phase 2 COMPLETE ([ADR-036](adr/ADR-036.md), closed 2026-11-30). Phase 3 PLANNING — implementation not yet authorized.**
+**Phase 0 COMPLETE. Phase 1 COMPLETE. Phase 2 COMPLETE ([ADR-036](adr/ADR-036.md), closed 2026-11-30). Phase 3 IN PROGRESS — T3-01..T3-07 complete and verified.**
 
 Phase 2 closed after the mandatory-feature round and final reconciliation: encoding-aware editing, recovery autosave/restore/compare/discard, conflict diff workflows, editor groups with shared models, controlled replacement with preview-revision semantics, the approved `style-src-attr 'unsafe-inline'` CSP allowance ([ADR-037](adr/ADR-037.md)), 38/38 real-window acceptance checks, full pipeline exit 0 (2026-11-30, twice), clean-checkout verification PASS.
 
-**Active:** Phase 3 planning complete ([PHASE_03_PLAN.md](PHASE_03_PLAN.md), 14 tasks T3-01..T3-14) — awaiting operator review of the plan, the incremental permission diff, dependency choices and the derived metadata content before implementation.
+**Active:** T3-08 CorelDRAW API metadata — service-layer/planning parts only (provenance, build `23.5.0.506` identity, extraction methodology, schema, representative records, licensing/redistribution analysis, version boundaries, deterministic generation tests). The derived-metadata **content** needs operator review before it can be accepted; no proprietary binary or type library is redistributed and no metadata is committed while its licensing is unresolved. T3-09..T3-14 remain unauthorized.
+
+T3-07 delivered and verified: five approved read-only language commands (exact allowlist 18 → 23, main window, zero filesystem scope), Rust-side authorization, buffer-version and sequence-gated diagnostics, Monaco markers/completion/hover/signature/workspace symbols over the existing model registry, 54/54 real-window checks, `verify.ps1` exit 0, Phase 0 regression 141/141.
 
 ## Historical Phase 0 milestones
 

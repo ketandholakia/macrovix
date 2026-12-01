@@ -1,7 +1,8 @@
 # Phase 3 — Language tools checklist
 
-**Status: PLANNING.** Acceptance criteria and evidence in
-[PHASE_03_PLAN.md](PHASE_03_PLAN.md); record actual results in
+**Status: IN PROGRESS.** T3-01..T3-07 complete on the Phase 2 baseline
+(T3-07 language-command activation verified 2026-12-01). Acceptance criteria and
+evidence in [PHASE_03_PLAN.md](PHASE_03_PLAN.md); actual results in
 [PHASE_03_EVIDENCE.md](PHASE_03_EVIDENCE.md).
 
 - [x] T3-01 Language protocol contracts + codegen (diagnostics, symbols, positions, versioned results).
@@ -10,7 +11,7 @@
 - [x] T3-04 Language service façade: versioned analysis, debounce, cancellation, buffer-version gating, marker integration.
 - [x] T3-05 Completion, hover, signature help.
 - [x] T3-06 Workspace indexer: procedure/module discovery, definitions, references; bounded sweeps.
-- [ ] T3-07 Diagnostics pipeline: stale-result rejection, bounded counts, real-window tests.
+- [x] T3-07 Diagnostics pipeline: stale-result rejection, bounded counts, real-window tests. **Complete**: the five approved read-only language commands are registered and granted (exact 23-command allowlist), the Monaco providers render version-gated markers, bounded completion, sanitized plain-text hover, signature help and workspace symbols over the existing model registry, and `apps/studio/e2e/desktop-workbench.mjs` proves diagnostics appear/clear/stay current, cross-module completion, hover, signature help, symbol jump, split-group shared markers, marker teardown on close and mock-connected operation (54/54 real-window checks).
 - [ ] T3-08 CorelDRAW API metadata: version-selected, provenance-tagged, generated files.
 - [ ] T3-09 API browser + object inspector (static metadata; no live COM claims).
 - [ ] T3-10 Rename analysis (report-only).

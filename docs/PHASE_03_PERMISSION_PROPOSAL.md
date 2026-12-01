@@ -1,9 +1,11 @@
 # Phase 3 — Language command permission proposal (T3-07 gate)
 
-Status: **PROPOSED — NOT APPROVED, NOT ACTIVATED.** No language command is
-registered, granted, or callable today. This document is the incremental
-diff the T3-07 implementation will apply *only after* operator approval, in
-the same reviewed form as the Phase 2 command activation.
+Status: **APPROVED AND ACTIVATED (2026-12-01).** The exact diff below was
+reviewed and approved, applied in the same reviewed form as the Phase 2 command
+activation, and verified end to end (see
+[PHASE_03_EVIDENCE.md](PHASE_03_EVIDENCE.md)). The allowlist is now 23 commands;
+all five language commands remain read-only with zero filesystem scope and no
+native/COM authority.
 
 ## Context
 
@@ -106,3 +108,22 @@ filesystem scope, or native/COM capability. Analysis is pure computation
 4. CSP and navigation guard unchanged.
 5. Real-window acceptance (diagnostics appear/clear while typing, completion
    offline) added to `desktop-workbench.mjs` in T3-07 per the plan.
+
+## Activation record (2026-12-01)
+
+Applied as reviewed, with one clarification recorded at activation time:
+
+- The five commands are registered in
+  `apps/studio/src-tauri/src/language_commands.rs`, granted individually in
+  `capabilities/main.json` (exact 23-entry set, main window only) and pinned by
+  `security_tests::language_commands_are_read_only_and_exactly_granted`.
+- `language_analyze`/`language_completion`/`language_hover`/`language_signature`
+  still receive already-decoded buffer text and request no path. Completion,
+  hover and signature may additionally consult the project-keyed workspace
+  index for cross-module symbols.
+- **Clarification:** that index is built by the command layer through the
+  already-authorized Phase 2 workspace **read** services (containment, reparse
+  policy, encoding decode); the index crate itself performs no filesystem
+  access. No new capability, scope or permission was needed for this, and no
+  write authority is created. The index sweep is bounded (512 files / 256 KiB
+  per file / 32 MiB) and project-scoped.
