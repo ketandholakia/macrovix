@@ -17,8 +17,11 @@ library is redistributed, and no live CorelDRAW capability is claimed.
 Implementation: `crates/workbench/src/metadata.rs` (schema, bounds, canonical
 order, content hash, exact/fallback/unsupported selection, provenance labels)
 and `tools/compatibility-runner/Export-ApiMetadata.ps1` (read-only,
-non-activating exporter). The rest of this document is the reviewed design that
-the implementation follows.
+non-activating exporter). The dataset directory is the Studio local data
+directory plus `api-metadata` (`%LOCALAPPDATA%\com.macrovix.studio\api-metadata`
+for the packaged app, `%MACROVIX_DATA_DIR%\api-metadata` in debug builds); the
+extractor writes there by default. The rest of this document is the reviewed
+design that the implementation follows.
 
 This package answers the Phase 3 gate "derived metadata content" from
 [PHASE_03_PLAN.md](PHASE_03_PLAN.md#metadata-strategy): provenance, the

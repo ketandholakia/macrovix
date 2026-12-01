@@ -26,7 +26,7 @@
 param(
     [string[]] $TypeLibraryPath = @('C:\Program Files\Corel\CorelDRAW Graphics Suite 2021\Programs64\TypeLibs\VGCoreAuto.tlb'),
     [string] $ProductVersion = '23.5.0.506',
-    [string] $OutputPath = (Join-Path $env:LOCALAPPDATA 'MacroVix/api-metadata/23.5.0.506.json')
+    [string] $OutputPath = (Join-Path $env:LOCALAPPDATA "com.macrovix.studio/api-metadata/$ProductVersion.json")
 )
 
 $ErrorActionPreference = 'Stop'

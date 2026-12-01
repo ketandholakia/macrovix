@@ -3,10 +3,13 @@
 //! Under the approved option A no derived dataset is shipped: the operator runs
 //! the read-only, non-activating extractor
 //! (`tools/compatibility-runner/Export-ApiMetadata.ps1`) against their own
-//! qualified installation and the resulting canonical JSON is read from a local
-//! directory. Nothing here calls COM, registers a type library, or makes a
-//! native claim: the store is pure data plus policy, and a machine without a
-//! qualified dataset reports `unsupported` while Studio stays fully usable.
+//! qualified installation and the resulting canonical JSON is read from the
+//! Studio's local metadata directory (`<app local data dir>/api-metadata`,
+//! i.e. `%LOCALAPPDATA%\com.macrovix.studio\api-metadata` for the packaged app,
+//! or `%MACROVIX_DATA_DIR%\api-metadata` in debug builds). Nothing here calls
+//! COM, registers a type library, or makes a native claim: the store is pure
+//! data plus policy, and a machine without a qualified dataset reports
+//! `unsupported` while Studio stays fully usable.
 //!
 //! Determinism is a property of the data, not of the run: types and members are
 //! held in a canonical order, serialization is stable, and the content hash
