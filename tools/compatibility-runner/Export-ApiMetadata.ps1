@@ -80,6 +80,19 @@ namespace MacroVix.Metadata
         private static int functionDescriptorsVisited;
         private static int membersPublished;
         private static int enumValuesPublished;
+        private static int restrictedMembersExcluded;
+        private static int invalidMemberNamesExcluded;
+        private static int iunknownMembersExcluded;
+        private static int parametersDescribed;
+        private static int returnsDescribed;
+        private static int unsupportedDescriptors;
+        private static int caughtDescriptorExceptions;
+        private static int typeAttributesAcquired;
+        private static int typeAttributesReleased;
+        private static int functionDescriptorsAcquired;
+        private static int functionDescriptorsReleased;
+        private static int variableDescriptorsAcquired;
+        private static int variableDescriptorsReleased;
         public static string LastStatistics { get; private set; } = string.Empty;
 
         private static readonly string[] IUnknownMembers =
@@ -127,6 +140,7 @@ namespace MacroVix.Metadata
             functionDescriptorsVisited = 0;
             membersPublished = 0;
             enumValuesPublished = 0;
+            ResetDetailedStatistics();
             LastStatistics = string.Empty;
             if (paths.Length != sha256.Length)
                 throw new ArgumentException("One SHA-256 digest per type library is required.");
@@ -144,7 +158,8 @@ namespace MacroVix.Metadata
                 ";functionDescriptors=" + functionDescriptorsVisited.ToString(CultureInfo.InvariantCulture) +
                 ";members=" + membersPublished.ToString(CultureInfo.InvariantCulture) +
                 ";enumValues=" + enumValuesPublished.ToString(CultureInfo.InvariantCulture) +
-                ";types=" + types.Count.ToString(CultureInfo.InvariantCulture);
+                ";types=" + types.Count.ToString(CultureInfo.InvariantCulture) +
+                DetailedStatistics(types.Values);
             return Render(productVersion, libraries, types.Values.ToList(), capturedUtc, probe);
         }
 
@@ -157,6 +172,7 @@ namespace MacroVix.Metadata
             functionDescriptorsVisited = 0;
             membersPublished = 0;
             enumValuesPublished = 0;
+            ResetDetailedStatistics();
             LastStatistics = string.Empty;
             var libraries = new List<PublishedLibrary>();
             var types = new Dictionary<string, PublishedType>(StringComparer.OrdinalIgnoreCase);
@@ -168,7 +184,8 @@ namespace MacroVix.Metadata
                 ";functionDescriptors=" + functionDescriptorsVisited.ToString(CultureInfo.InvariantCulture) +
                 ";members=" + membersPublished.ToString(CultureInfo.InvariantCulture) +
                 ";enumValues=" + enumValuesPublished.ToString(CultureInfo.InvariantCulture) +
-                ";types=" + types.Count.ToString(CultureInfo.InvariantCulture);
+                ";types=" + types.Count.ToString(CultureInfo.InvariantCulture) +
+                DetailedStatistics(types.Values);
             return Render("0.0", libraries, types.Values.ToList(), "2000-01-01T00:00:00Z",
                 "synthetic-midl-fixture");
         }
@@ -252,9 +269,14 @@ namespace MacroVix.Metadata
                         library.GetDocumentation(index, out string name, out _, out _, out _);
                         if (!IsPublishedName(name)) continue;
                         info.GetTypeAttr(out IntPtr pointer);
+                        typeAttributesAcquired++;
                         TYPEATTR attributes2;
                         try { attributes2 = Marshal.PtrToStructure<TYPEATTR>(pointer); }
-                        finally { info.ReleaseTypeAttr(pointer); }
+                        finally
+                        {
+                            info.ReleaseTypeAttr(pointer);
+                            typeAttributesReleased++;
+                        }
                         string kind = KindOf(attributes2.typekind);
                         if (kind == null) continue;
                         var published = new PublishedType { Name = name, Kind = kind };
@@ -317,6 +339,7 @@ namespace MacroVix.Metadata
             for (int slot = 0; slot < attributes.cFuncs; slot++)
             {
                 info.GetFuncDesc(slot, out IntPtr pointer);
+                functionDescriptorsAcquired++;
                 try
                 {
                     functionDescriptorsVisited++;
@@ -324,10 +347,22 @@ namespace MacroVix.Metadata
                     if (function.cParams > MaxParametersPerMember)
                         throw new InvalidOperationException("Member exceeds the approved parameter-count bound.");
                     // FUNCFLAG_FRESTRICTED = 0x1: not intended for macro/script use.
-                    if ((function.wFuncFlags & 1) != 0) continue;
+                    if ((function.wFuncFlags & 1) != 0)
+                    {
+                        restrictedMembersExcluded++;
+                        continue;
+                    }
                     info.GetDocumentation(function.memid, out string memberName, out _, out _, out _);
-                    if (!IsPublishedName(memberName)) continue;
-                    if (IUnknownMembers.Contains(memberName, StringComparer.Ordinal)) continue;
+                    if (!IsPublishedName(memberName))
+                    {
+                        invalidMemberNamesExcluded++;
+                        continue;
+                    }
+                    if (IUnknownMembers.Contains(memberName, StringComparer.Ordinal))
+                    {
+                        iunknownMembersExcluded++;
+                        continue;
+                    }
                     int vtableSlot = function.oVft >= 0 ? function.oVft / 8 : slot;
                     if (vtableSlot > 4096 || published.Members.Count >= MaxMembersPerType)
                         throw new InvalidOperationException("Interface exceeds the approved member-count bound.");
@@ -338,7 +373,11 @@ namespace MacroVix.Metadata
                     membersPublished++;
                     published.DescriptorStatus = "available";
                 }
-                finally { info.ReleaseFuncDesc(pointer); }
+                finally
+                {
+                    info.ReleaseFuncDesc(pointer);
+                    functionDescriptorsReleased++;
+                }
             }
         }
 
@@ -347,11 +386,16 @@ namespace MacroVix.Metadata
             for (int slot = 0; slot < attributes.cVars; slot++)
             {
                 info.GetVarDesc(slot, out IntPtr pointer);
+                variableDescriptorsAcquired++;
                 try
                 {
                     VARDESC variable = Marshal.PtrToStructure<VARDESC>(pointer);
                     info.GetDocumentation(variable.memid, out string name, out _, out _, out _);
-                    if (!IsPublishedName(name)) continue;
+                    if (!IsPublishedName(name))
+                    {
+                        invalidMemberNamesExcluded++;
+                        continue;
+                    }
                     object value = null;
                     if (variable.varkind == VARKIND.VAR_CONST && variable.desc.lpvarValue != IntPtr.Zero)
                         value = Marshal.GetObjectForNativeVariant(variable.desc.lpvarValue);
@@ -360,7 +404,11 @@ namespace MacroVix.Metadata
                     enumValuesPublished++;
                     published.DescriptorStatus = "available";
                 }
-                finally { info.ReleaseVarDesc(pointer); }
+                finally
+                {
+                    info.ReleaseVarDesc(pointer);
+                    variableDescriptorsReleased++;
+                }
             }
         }
 
@@ -377,10 +425,15 @@ namespace MacroVix.Metadata
             }
             var names = new string[function.cParams + 1];
             try { info.GetNames(function.memid, names, names.Length, out int actual); }
-            catch { names[0] = name; }
+            catch
+            {
+                caughtDescriptorExceptions++;
+                names[0] = name;
+            }
             var parameters = new List<string>();
             for (int index = 0; index < function.cParams; index++)
             {
+                parametersDescribed++;
                 ELEMDESC element = Marshal.PtrToStructure<ELEMDESC>(
                     IntPtr.Add(function.lprgelemdescParam, index * Marshal.SizeOf<ELEMDESC>()));
                 PARAMFLAG flags = element.desc.paramdesc.wParamFlags;
@@ -396,12 +449,14 @@ namespace MacroVix.Metadata
                     ",\"optional\":" + (optional.HasValue ? optional.Value.ToString().ToLowerInvariant() : "null") + "}");
             }
             string accessor = function.invkind == INVOKEKIND.INVOKE_FUNC ? "null" : Quote(name);
+            bool hasReturn = function.invkind == INVOKEKIND.INVOKE_FUNC ||
+                function.invkind == INVOKEKIND.INVOKE_PROPERTYGET;
+            if (hasReturn) returnsDescribed++;
             return "{\"name\":" + Quote(name) + ",\"invocation\":" + Quote(invocation) +
                 ",\"parameterCount\":" + function.cParams.ToString(CultureInfo.InvariantCulture) +
                 ",\"vtableSlot\":" + vtableSlot.ToString(CultureInfo.InvariantCulture) +
                 ",\"descriptorStatus\":\"available\",\"parameters\":[" + string.Join(",", parameters) +
-                "],\"returnType\":" + (function.invkind == INVOKEKIND.INVOKE_FUNC ||
-                    function.invkind == INVOKEKIND.INVOKE_PROPERTYGET
+                "],\"returnType\":" + (hasReturn
                     ? RenderType(info, function.elemdescFunc.tdesc) : "{\"kind\":\"unavailable\"}") +
                 ",\"accessorGroup\":" + accessor + "}";
         }
@@ -409,7 +464,7 @@ namespace MacroVix.Metadata
         private static string RenderType(ITypeInfo info, TYPEDESC descriptor, int depth = 0)
         {
             if (depth > MaxDescriptorDepth)
-                return "{\"kind\":\"unsupported\",\"value\":\"descriptor nesting limit\"}";
+                return Unsupported("descriptor nesting limit");
             short vt = descriptor.vt;
             if (vt == 26) // VT_PTR
             {
@@ -421,7 +476,7 @@ namespace MacroVix.Metadata
                 TYPEDESC nested = Marshal.PtrToStructure<TYPEDESC>(descriptor.lpValue);
                 return "{\"kind\":\"array\",\"value\":" + RenderType(info, nested, depth + 1) + "}";
             }
-            if (vt == 28) return "{\"kind\":\"unsupported\",\"value\":\"C-array descriptor\"}";
+            if (vt == 28) return Unsupported("C-array descriptor");
             if (vt == 29) // VT_USERDEFINED: href to a type info in the same typelib
             {
                 try
@@ -436,11 +491,60 @@ namespace MacroVix.Metadata
                     }
                     finally { Marshal.ReleaseComObject(referenced); }
                 }
-                catch { return "{\"kind\":\"unavailable\"}"; }
+                catch
+                {
+                    caughtDescriptorExceptions++;
+                    return "{\"kind\":\"unavailable\"}";
+                }
             }
             string primitive = PrimitiveName(vt);
-            return primitive == null ? "{\"kind\":\"unsupported\",\"value\":" + Quote("VARTYPE " + vt) + "}"
+            return primitive == null ? Unsupported("VARTYPE " + vt)
                 : "{\"kind\":\"primitive\",\"value\":" + Quote(primitive) + "}";
+        }
+
+        private static string Unsupported(string reason)
+        {
+            unsupportedDescriptors++;
+            return "{\"kind\":\"unsupported\",\"value\":" + Quote(reason) + "}";
+        }
+
+        private static void ResetDetailedStatistics()
+        {
+            restrictedMembersExcluded = 0;
+            invalidMemberNamesExcluded = 0;
+            iunknownMembersExcluded = 0;
+            parametersDescribed = 0;
+            returnsDescribed = 0;
+            unsupportedDescriptors = 0;
+            caughtDescriptorExceptions = 0;
+            typeAttributesAcquired = 0;
+            typeAttributesReleased = 0;
+            functionDescriptorsAcquired = 0;
+            functionDescriptorsReleased = 0;
+            variableDescriptorsAcquired = 0;
+            variableDescriptorsReleased = 0;
+        }
+
+        private static string DetailedStatistics(IEnumerable<PublishedType> types)
+        {
+            int relationships = types.Sum(type => type.Implements.Count);
+            int membersExcluded = restrictedMembersExcluded + invalidMemberNamesExcluded +
+                iunknownMembersExcluded;
+            return ";membersExcluded=" + membersExcluded.ToString(CultureInfo.InvariantCulture) +
+                ";membersExcludedRestricted=" + restrictedMembersExcluded.ToString(CultureInfo.InvariantCulture) +
+                ";membersExcludedInvalidName=" + invalidMemberNamesExcluded.ToString(CultureInfo.InvariantCulture) +
+                ";membersExcludedIUnknown=" + iunknownMembersExcluded.ToString(CultureInfo.InvariantCulture) +
+                ";parametersDescribed=" + parametersDescribed.ToString(CultureInfo.InvariantCulture) +
+                ";returnsDescribed=" + returnsDescribed.ToString(CultureInfo.InvariantCulture) +
+                ";unsupportedDescriptors=" + unsupportedDescriptors.ToString(CultureInfo.InvariantCulture) +
+                ";caughtDescriptorExceptions=" + caughtDescriptorExceptions.ToString(CultureInfo.InvariantCulture) +
+                ";interfaceRelationships=" + relationships.ToString(CultureInfo.InvariantCulture) +
+                ";typeAttr=" + typeAttributesAcquired.ToString(CultureInfo.InvariantCulture) + "/" +
+                    typeAttributesReleased.ToString(CultureInfo.InvariantCulture) +
+                ";funcDesc=" + functionDescriptorsAcquired.ToString(CultureInfo.InvariantCulture) + "/" +
+                    functionDescriptorsReleased.ToString(CultureInfo.InvariantCulture) +
+                ";varDesc=" + variableDescriptorsAcquired.ToString(CultureInfo.InvariantCulture) + "/" +
+                    variableDescriptorsReleased.ToString(CultureInfo.InvariantCulture);
         }
 
         private static string PrimitiveName(short vt)
@@ -624,15 +728,23 @@ $capturedUtc = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
 $json = [MacroVix.Metadata.ApiMetadataExporter]::Export(
     $TypeLibraryPath, $digests, $ProductVersion, $capturedUtc, 'Export-ApiMetadata.ps1@1')
 
+$dataset = $json | ConvertFrom-Json
+$publishedTypes = @($dataset.types).Count
+$publishedMembers = @($dataset.types | ForEach-Object { $_.members }).Count
+$publishedParameters = @($dataset.types | ForEach-Object { $_.members } |
+    ForEach-Object { $_.parameters }).Count
+$publishedReturns = @($dataset.types | ForEach-Object { $_.members } |
+    Where-Object { $_.returnType.kind -ne 'unavailable' }).Count
+$publishedEnums = @($dataset.types | ForEach-Object { $_.enumMembers }).Count
+$interfaceRelationships = @($dataset.types | ForEach-Object { $_.implements }).Count
+
 $directory = Split-Path -Parent $OutputPath
 if ($directory -and -not (Test-Path -LiteralPath $directory)) {
     New-Item -ItemType Directory -Path $directory -Force | Out-Null
 }
 Set-Content -LiteralPath $OutputPath -Value $json -Encoding utf8NoBOM
 
-$published = ([regex]::Matches($json, '"kind":')).Count
-$members = ([regex]::Matches($json, '"invocation":')).Count
 Write-Host "Wrote local API metadata dataset: $OutputPath"
-Write-Host "product=$ProductVersion types=$published members=$members libraries=$($TypeLibraryPath.Count) captured=$capturedUtc"
+Write-Host "product=$ProductVersion types=$publishedTypes members=$publishedMembers parameters=$publishedParameters returns=$publishedReturns enumValues=$publishedEnums interfaceRelationships=$interfaceRelationships libraries=$($TypeLibraryPath.Count) captured=$capturedUtc"
 Write-Host "extraction=$([MacroVix.Metadata.ApiMetadataExporter]::LastStatistics)"
 Write-Host 'Local machine data only: never commit the generated dataset.'

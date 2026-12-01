@@ -117,8 +117,33 @@ if ($stats -notmatch 'functionDescriptors=(\d+)' -or [int]$Matches[1] -lt 2) {
 if ($stats -notmatch 'members=(\d+)' -or [int]$Matches[1] -lt 2) {
     throw "Synthetic published member count was not recorded correctly: $stats"
 }
+foreach ($expected in @(
+    'typeAttr=2/2',
+    'funcDesc=9/9',
+    'varDesc=0/0',
+    'membersExcluded=7',
+    'membersExcludedRestricted=7',
+    'parametersDescribed=2',
+    'returnsDescribed=2'
+)) {
+    if ($stats -notmatch [regex]::Escape($expected)) {
+        throw "Synthetic descriptor accounting did not include '$expected': $stats"
+    }
+}
 $dataset = $json | ConvertFrom-Json
 $interface = $dataset.types | Where-Object name -eq 'IFixtureMetadata' | Select-Object -First 1
+$publishedTypes = @($dataset.types).Count
+$publishedMembers = @($dataset.types | ForEach-Object { $_.members }).Count
+$publishedParameters = @($dataset.types | ForEach-Object { $_.members } |
+    ForEach-Object { $_.parameters }).Count
+$publishedReturns = @($dataset.types | ForEach-Object { $_.members } |
+    Where-Object { $_.returnType.kind -ne 'unavailable' }).Count
+$publishedRelationships = @($dataset.types | ForEach-Object { $_.implements }).Count
+if ($publishedTypes -ne 2 -or $publishedMembers -ne 2 -or
+    $publishedParameters -ne 2 -or $publishedReturns -ne 2 -or
+    $publishedRelationships -ne 2) {
+    throw "Synthetic published aggregate counts were inconsistent: types=$publishedTypes members=$publishedMembers parameters=$publishedParameters returns=$publishedReturns relationships=$publishedRelationships"
+}
 if (-not $interface -or $interface.members.Count -lt 2) {
     throw 'The synthetic dual interface did not yield its native function descriptors.'
 }
