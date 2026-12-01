@@ -24,6 +24,7 @@ fn main() {
             "language_hover",
             "language_signature",
             "language_workspace_symbols",
+            "metadata_query",
         ]),
     ))
     .expect("Studio Tauri build configuration");

@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://macrovix.local/contracts/api-metadata.schema.json",
+  "title": "MacroVix local API metadata",
+  "description": "Version 2 local-only static type-library metadata. Documentation, help text, examples and runtime values are excluded.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": { "const": 2 },
+    "identity": { "$ref": "#/$defs/DatasetIdentity" },
+    "truncated": { "type": "boolean" },
+    "types": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4096,
+      "items": { "$ref": "#/$defs/ApiType" }
+    },
+    "contentHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+  },
+  "required": ["schemaVersion", "identity", "truncated", "types", "contentHash"],
+  "additionalProperties": false,
+  "$defs": {
+    "Name": { "type": "string", "minLength": 1, "maxLength": 255 },
+    "Sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "DatasetIdentity": {
+      "type": "object",
+      "properties": {
+        "productVersion": { "type": "string", "pattern": "^\\d+\\.\\d+(\\.\\d+){0,2}$", "maxLength": 32 },
+        "architecture": { "const": "x64" },
+        "typeLibraries": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": { "$ref": "#/$defs/TypeLibraryIdentity" }
+        },
+        "extraction": { "$ref": "#/$defs/ExtractionProvenance" }
+      },
+      "required": ["productVersion", "architecture", "typeLibraries", "extraction"],
+      "additionalProperties": false
+    },
+    "TypeLibraryIdentity": {
+      "type": "object",
+      "properties": {
+        "fileName": { "$ref": "#/$defs/Name" },
+        "name": { "$ref": "#/$defs/Name" },
+        "guid": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "version": { "type": "string", "pattern": "^\\d+\\.\\d+$" },
+        "sysKind": { "const": "SYS_WIN64" },
+        "typeCount": { "type": "integer", "minimum": 1, "maximum": 4096 },
+        "contentSha256": { "$ref": "#/$defs/Sha256" }
+      },
+      "required": ["fileName", "name", "guid", "version", "sysKind", "typeCount", "contentSha256"],
+      "additionalProperties": false
+    },
+    "ExtractionProvenance": {
+      "type": "object",
+      "properties": {
+        "method": { "const": "read-only-typelib" },
+        "probe": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "capturedUtc": { "type": "string", "maxLength": 40 },
+        "documentationIncluded": { "const": false }
+      },
+      "required": ["method", "probe", "capturedUtc", "documentationIncluded"],
+      "additionalProperties": false
+    },
+    "ApiType": {
+      "type": "object",
+      "properties": {
+        "name": { "$ref": "#/$defs/Name" },
+        "kind": { "enum": ["coclass", "dispatch-interface", "enum", "struct", "alias"] },
+        "implements": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/Name" } },
+        "members": { "type": "array", "maxItems": 512, "items": { "$ref": "#/$defs/ApiMember" } },
+        "enumMembers": { "type": "array", "maxItems": 4096, "items": { "$ref": "#/$defs/EnumMember" } },
+        "defaultInterface": { "oneOf": [{ "$ref": "#/$defs/Name" }, { "type": "null" }] },
+        "descriptorStatus": { "enum": ["available", "unavailable"] }
+      },
+      "required": ["name", "kind", "implements", "members", "enumMembers", "defaultInterface", "descriptorStatus"],
+      "additionalProperties": false
+    },
+    "ApiTypeQueryResult": {
+      "type": "object",
+      "properties": {
+        "name": { "$ref": "#/$defs/Name" },
+        "kind": { "enum": ["coclass", "dispatch-interface", "enum", "struct", "alias"] },
+        "implements": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/Name" } },
+        "members": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/ApiMember" } },
+        "enumMembers": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/EnumMember" } },
+        "defaultInterface": { "oneOf": [{ "$ref": "#/$defs/Name" }, { "type": "null" }] },
+        "descriptorStatus": { "enum": ["available", "unavailable"] }
+      },
+      "required": ["name", "kind", "implements", "members", "enumMembers", "defaultInterface", "descriptorStatus"],
+      "additionalProperties": false
+    },
+    "ApiMember": {
+      "type": "object",
+      "properties": {
+        "name": { "$ref": "#/$defs/Name" },
+        "invocation": { "enum": ["func", "property-get", "property-put", "property-put-ref"] },
+        "parameterCount": { "type": "integer", "minimum": 0, "maximum": 64 },
+        "vtableSlot": { "type": "integer", "minimum": 0, "maximum": 4096 },
+        "descriptorStatus": { "enum": ["available", "unavailable"] },
+        "parameters": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/ApiParameter" } },
+        "returnType": { "$ref": "#/$defs/TypeDescriptor" },
+        "accessorGroup": { "oneOf": [{ "$ref": "#/$defs/Name" }, { "type": "null" }] }
+      },
+      "required": ["name", "invocation", "parameterCount", "vtableSlot", "descriptorStatus", "parameters", "returnType", "accessorGroup"],
+      "additionalProperties": false
+    },
+    "ApiParameter": {
+      "type": "object",
+      "properties": {
+        "name": { "oneOf": [{ "$ref": "#/$defs/Name" }, { "type": "null" }] },
+        "typeDescriptor": { "$ref": "#/$defs/TypeDescriptor" },
+        "direction": { "enum": ["in", "out", "in-out", "unknown"] },
+        "optional": { "oneOf": [{ "type": "boolean" }, { "type": "null" }] }
+      },
+      "required": ["name", "typeDescriptor", "direction", "optional"],
+      "additionalProperties": false
+    },
+    "TypeDescriptor": {
+      "oneOf": [
+        { "type": "object", "properties": { "kind": { "const": "unavailable" } }, "required": ["kind"], "additionalProperties": false },
+        { "type": "object", "properties": { "kind": { "enum": ["primitive", "user-defined", "unsupported"] }, "value": { "type": "string", "minLength": 1, "maxLength": 255 } }, "required": ["kind", "value"], "additionalProperties": false },
+        { "type": "object", "properties": { "kind": { "enum": ["array", "pointer"] }, "value": { "$ref": "#/$defs/TypeDescriptor" } }, "required": ["kind", "value"], "additionalProperties": false }
+      ]
+    },
+    "EnumMember": {
+      "type": "object",
+      "properties": {
+        "name": { "$ref": "#/$defs/Name" },
+        "value": { "oneOf": [{ "type": "string", "pattern": "^-?\\d+$", "maxLength": 64 }, { "type": "null" }] }
+      },
+      "required": ["name", "value"],
+      "additionalProperties": false
+    },
+    "MetadataQueryRequest": {
+      "type": "object",
+      "properties": {
+        "productVersion": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "query": { "type": "string", "maxLength": 128 },
+        "view": { "enum": ["types", "members", "type-detail"] },
+        "typeKind": { "enum": ["coclass", "dispatch-interface", "enum", "struct", "alias"] },
+        "memberKind": { "enum": ["func", "property-get", "property-put", "property-put-ref"] },
+        "selectedType": { "$ref": "#/$defs/Name" }
+      },
+      "required": ["productVersion", "query", "view"],
+      "additionalProperties": false
+    },
+    "ApiMemberHit": {
+      "type": "object",
+      "properties": {
+        "typeName": { "$ref": "#/$defs/Name" },
+        "typeKind": { "enum": ["coclass", "dispatch-interface", "enum", "struct", "alias"] },
+        "member": { "$ref": "#/$defs/ApiMember" }
+      },
+      "required": ["typeName", "typeKind", "member"],
+      "additionalProperties": false
+    },
+    "MetadataQueryResult": {
+      "type": "object",
+      "properties": {
+        "status": { "enum": ["available", "missing", "invalid", "unsupported"] },
+        "match": { "oneOf": [{ "enum": ["exact", "fallback"] }, { "type": "null" }] },
+        "provenance": { "type": "string", "maxLength": 256 },
+        "schemaVersion": { "oneOf": [{ "enum": [1, 2] }, { "type": "null" }] },
+        "contentHash": { "oneOf": [{ "$ref": "#/$defs/Sha256" }, { "type": "null" }] },
+        "types": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/ApiTypeQueryResult" } },
+        "members": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/ApiMemberHit" } },
+        "selectedType": { "oneOf": [{ "$ref": "#/$defs/ApiTypeQueryResult" }, { "type": "null" }] },
+        "message": { "oneOf": [{ "type": "string", "maxLength": 256 }, { "type": "null" }] }
+      },
+      "required": ["status", "match", "provenance", "schemaVersion", "contentHash", "types", "members", "selectedType", "message"],
+      "additionalProperties": false
+    }
+  }
+}

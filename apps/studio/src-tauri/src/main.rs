@@ -13,6 +13,7 @@ use tauri::{Manager, State, Url, WebviewWindowBuilder};
 use tokio::sync::Mutex;
 
 mod language_commands;
+mod metadata_commands;
 mod workbench_commands;
 
 const MOCK_INSTALLATION: &str = "mock-coreldraw";
@@ -342,6 +343,7 @@ fn main() {
             language_commands::language_hover,
             language_commands::language_signature,
             language_commands::language_workspace_symbols,
+            metadata_commands::metadata_query,
         ])
         .run(tauri::generate_context!())
         .expect("Studio desktop runtime");
@@ -403,7 +405,7 @@ mod security_tests {
     /// operator-approved command set. The Phase 2 workbench commands were
     /// activated after operator approval of the matching diff, and the T3-07
     /// language commands were added after the reviewed five-command diff —
-    /// 23 explicit permissions in total: main window only, no wildcards, no
+    /// 24 explicit permissions in total: main window only, no wildcards, no
     /// shell, filesystem-plugin, HTTP, dialog or process permissions.
     #[test]
     fn capability_grants_exactly_the_approved_allowlist() {
@@ -432,6 +434,7 @@ mod security_tests {
                 "allow-language-signature",
                 "allow-language-workspace-symbols",
                 "allow-load-settings",
+                "allow-metadata-query",
                 "allow-save-settings",
                 "allow-workbench-create-project",
                 "allow-workbench-delete-document",
@@ -497,6 +500,7 @@ mod security_tests {
             "language_hover",
             "language_signature",
             "language_workspace_symbols",
+            "metadata_query",
         ] {
             let identifier = command.replace('_', "-");
             assert!(
@@ -619,7 +623,6 @@ mod security_tests {
             "allow-language-definition",
             "allow-language-references",
             "allow-language-rename-check",
-            "allow-api-browser-query",
             "allow-git-status",
         ] {
             assert!(

@@ -1,7 +1,9 @@
 # Phase 3 — Language tools implementation plan
 
-Status: **PLANNING** (authorized 2026-11-30; implementation NOT yet
-authorized). Authoritative scope: [the Phase 3 prompt](../prompts/phase-03.md)
+Status: **IN PROGRESS** (T3-01..T3-08 accepted; T3-09 implementation authorized;
+integration tests and full verification pass, but the one authorized schema v2
+extractor execution emitted no members and produced a fingerprint rejected by the
+Rust loader). Authoritative scope: [the Phase 3 prompt](../prompts/phase-03.md)
 (VBA parser/LSP, metadata, inspector, Git, tests; acceptance = version-aware
 diagnostics and completion) reconciled against [PROJECT_FORMAT](PROJECT_FORMAT.md),
 [ARCHITECTURE](ARCHITECTURE.md), [VBA_LANGUAGE_SERVER](VBA_LANGUAGE_SERVER.md),
@@ -80,7 +82,7 @@ flowchart TD
 | `crates/workbench/src/git.rs` | Read-only Git plumbing via `git2`-equivalent bounded operations |
 | `apps/studio/src/language-api.ts` | Typed frontend adapter over new commands |
 
-## Proposed commands (incremental permission diff — NOT authorized yet)
+## Command permission status
 
 | Identifier | Purpose | Read/write | Notes |
 |---|---|---|---|
@@ -90,28 +92,31 @@ flowchart TD
 | `language_definition` / `language_references` | Navigation | Read-only | Workspace-index backed |
 | `language_workspace_symbols` | Symbol query | Read-only | Bounded results |
 | `language_rename_check` | Rename impact analysis | Read-only | No automatic rename in Phase 3 |
-| `api_browser_query` | Version-selected API metadata | Read-only | Provenance-tagged |
+| `metadata_query` | Version-selected local API metadata | Read-only | Approved and activated 2026-12-01; main window only, no caller path, exact 24-command ACL |
 | `git_status` / `git_diff` / `git_file_history` | Workspace status/diff | Read-only | Workspace-contained |
 | `git_stage` / `git_commit` | Explicit user-initiated mutations | Write (WorkbenchWrite) | No push/pull/reset/force |
 
-All new commands require the incremental permission diff + operator approval
-before activation; read-only commands will be separated in the diff as in
-Phase 2.
+The five `language_*` commands were approved and activated in T3-07. The single
+`metadata_query` command was approved and activated in T3-09. Remaining
+navigation, rename and Git commands are not authorized or activated; each
+requires its own reviewed incremental permission diff.
 
 ## Metadata strategy
 
-- **Static API metadata** ships as versioned, generated data files compiled
-  into the binary (one file per qualified CorelDRAW version; 23.5.0.506 first)
-  derived from the recorded type-library extraction — provenance
-  `recorded-evidence`, never live. No proprietary type-library binaries are
-  redistributed; only derived API signatures generated from the Phase 0
-  extraction, committed after operator review.
-- Version selection: the manifest of the open project pins the target
-  version; unknown versions fall back to the nearest qualified baseline with
-  a provenance marker.
+- **Static API metadata** is generated locally under accepted Option A. No
+  dataset or proprietary type-library binaries are shipped or committed.
+  Schema v2 extends the T3-08 v1 model; v1 records migrate with newly added
+  descriptors explicitly unavailable. `crates/workbench/src/metadata.rs`
+  validates and selects local data, while the static browser/inspector never
+  claims live COM state. Local extraction is operator-invoked only.
+- Version selection: the API Browser selects the target version, and
+  metadata-backed assistance uses the same selected value. Unknown builds use
+  the nearest same-family local dataset with an explicit fallback marker.
 - API browser and inspector render metadata + provenance; live COM inspection
   is explicitly out of scope for Phase 3 (native inspection requires the
-  qualified runtime path).
+  qualified runtime path). Production data access uses the approved,
+  read-only permission proposal in
+  [PHASE_03_T3_09_PERMISSION_PROPOSAL.md](PHASE_03_T3_09_PERMISSION_PROPOSAL.md).
 
 ## Git planning
 

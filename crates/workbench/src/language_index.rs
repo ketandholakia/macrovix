@@ -699,8 +699,53 @@ fn module_candidates(parsed: &Module, folded: &str) -> Vec<macrovix_vba_language
 }
 
 impl IndexSnapshot {
+    pub fn workspace_key(&self) -> &str {
+        &self.workspace_key
+    }
+
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// Bounded lexical identifier sites in deterministic module/source order.
+    /// Strings and comments are excluded by the VBA lexer; binding and
+    /// shadowing are intentionally not inferred here.
+    pub fn reference_sites(&self, name: &str, limit: usize) -> (Vec<(String, u32, u32)>, bool) {
+        let folded = name.to_ascii_lowercase();
+        let mut sites = Vec::new();
+        if folded.is_empty() || limit == 0 {
+            return (sites, false);
+        }
+        for (path, entry) in &self.entries {
+            if let Some(occurrences) = entry.occurrences.get(&folded) {
+                for (line, column) in occurrences {
+                    if sites.len() == limit {
+                        return (sites, true);
+                    }
+                    sites.push((path.clone(), *line, *column));
+                }
+            }
+        }
+        (sites, false)
+    }
+
+    pub fn contains_symbol_definition(&self, target: &IndexedSymbol) -> bool {
+        let Some(entry) = self.entries.get(&target.relative_path) else {
+            return false;
+        };
+        if entry.module_name != target.module_name {
+            return false;
+        }
+        module_candidates(&entry.parsed, &target.name.to_ascii_lowercase())
+            .iter()
+            .any(|candidate| {
+                candidate.name.eq_ignore_ascii_case(&target.name)
+                    && candidate.kind == target.kind
+                    && candidate.start_line == target.start_line
+                    && candidate.start_column == target.start_column
+                    && candidate.end_line == target.end_line
+                    && candidate.end_column == target.end_column
+            })
     }
 
     /// Bounded workspace-symbol query against the snapshot (same member-walk

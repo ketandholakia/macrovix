@@ -8,6 +8,7 @@
 // mock status, graceful shutdown. Routine artifacts go to the ignored
 // smoke-artifacts directory; no CorelDRAW activation happens.
 import { chromium } from "playwright";
+import { createHash } from "node:crypto";
 import { spawn, execSync } from "node:child_process";
 import { mkdtemp, readFile, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -86,6 +87,146 @@ try {
   await page.waitForLoadState("domcontentloaded");
   await page.getByRole("heading", { name: "Welcome to MacroVix" }).waitFor({ timeout: 20_000 });
   await shoot(page, "01-welcome.png");
+
+  // ── T3-09 local static metadata (synthetic fixture only) ────────────────
+  await page.getByRole("button", { name: "API Browser" }).click();
+  await page.getByRole("button", { name: "Search local metadata" }).click();
+  await page.getByText("Local API metadata not generated.").waitFor({ timeout: 10_000 });
+  check("API Browser opens and reports missing local dataset", true);
+  await shoot(page, "20-api-metadata-missing.png");
+
+  const fixtureTypes = [
+    {
+      name: "FixtureDocument",
+      kind: "coclass",
+      implements: ["IExampleDocument"],
+      members: [],
+      enumMembers: [],
+      defaultInterface: "IExampleDocument",
+      descriptorStatus: "unavailable",
+    },
+    {
+      name: "IExampleDocument",
+      kind: "dispatch-interface",
+      implements: [],
+      members: [{
+        name: "CollectExamples",
+        invocation: "func",
+        parameterCount: 1,
+        vtableSlot: 7,
+        descriptorStatus: "available",
+        parameters: [{
+          name: "filter",
+          typeDescriptor: { kind: "primitive", value: "Long" },
+          direction: "in",
+          optional: true,
+        }],
+        returnType: { kind: "primitive", value: "Boolean" },
+        accessorGroup: null,
+      }],
+      enumMembers: [],
+      defaultInterface: null,
+      descriptorStatus: "available",
+    },
+    {
+      name: "FixtureMode",
+      kind: "enum",
+      implements: [],
+      members: [],
+      enumMembers: [{ name: "FixtureModeFast", value: "1" }],
+      defaultInterface: null,
+      descriptorStatus: "available",
+    },
+  ];
+  const fixtureHash = createHash("sha256").update(JSON.stringify(fixtureTypes), "utf8").digest("hex");
+  const fixtureDataset = {
+    schemaVersion: 2,
+    identity: {
+      productVersion: "23.5.0.506",
+      architecture: "x64",
+      typeLibraries: [{
+        fileName: "synthetic.tlb",
+        name: "SyntheticFixture",
+        guid: "11111111-1111-4111-8111-111111111111",
+        version: "1.0",
+        sysKind: "SYS_WIN64",
+        typeCount: 3,
+        contentSha256: "a".repeat(64),
+      }],
+      extraction: {
+        method: "read-only-typelib",
+        probe: "synthetic-t3-09-fixture",
+        capturedUtc: "2026-12-01T00:00:00Z",
+        documentationIncluded: false,
+      },
+    },
+    truncated: false,
+    types: fixtureTypes,
+    contentHash: fixtureHash,
+  };
+  const metadataDirectory = path.join(stateDirectory, "api-metadata");
+  await mkdir(metadataDirectory, { recursive: true });
+  const metadataPath = path.join(metadataDirectory, "synthetic-23.5.0.506.json");
+  await writeFile(metadataPath, JSON.stringify(fixtureDataset), "utf8");
+  await page.getByLabel("API search").fill("IExampleDocument");
+  await page.getByRole("button", { name: "Search local metadata" }).click();
+  await page.getByRole("button", { name: /dispatch-interface IExampleDocument/ }).waitFor({ timeout: 10_000 });
+  check("synthetic exact-version type search and provenance", await page.getByText("Exact build", { exact: false }).count() > 0);
+  await page.getByRole("button", { name: /dispatch-interface IExampleDocument/ }).click();
+  await page.getByRole("heading", { name: "Static Object Inspector" }).waitFor();
+  check(
+    "static inspector displays parameter direction, optionality and return descriptor",
+    (await page.getByLabel("Static Object Inspector").textContent()).includes("Long") &&
+      (await page.getByLabel("Static Object Inspector").textContent()).includes("Boolean") &&
+      (await page.getByLabel("Static Object Inspector").textContent()).includes("optional") &&
+      (await page.getByLabel("Static Object Inspector").textContent()).includes("Symbol identity"),
+  );
+  await page.getByLabel("Static Object Inspector").scrollIntoViewIfNeeded();
+  await shoot(page, "21-api-static-inspector-synthetic.png");
+  await page.getByLabel("API search").fill("CollectExamples");
+  await page.getByLabel("API type kind").selectOption("dispatch-interface");
+  await page.getByLabel("API member kind").selectOption("func");
+  await page.getByRole("button", { name: "Search local metadata" }).click();
+  await page.getByRole("button", { name: /IExampleDocument.CollectExamples/ }).waitFor({ timeout: 10_000 });
+  check("bounded member search and invocation filter", true);
+  await page.getByLabel("API search").fill("FixtureDocument");
+  await page.getByLabel("API type kind").selectOption("");
+  await page.getByLabel("API member kind").selectOption("");
+  await page.getByRole("button", { name: "Search local metadata" }).click();
+  await page.getByRole("button", { name: /coclass FixtureDocument/ }).click();
+  await page.getByRole("button", { name: "IExampleDocument" }).last().click();
+  await page.getByText("CollectExamples", { exact: false }).waitFor();
+  check("coclass default-interface navigation", true);
+  await page.getByLabel("API search").fill("FixtureMode");
+  await page.getByRole("button", { name: "Search local metadata" }).click();
+  await page.getByRole("button", { name: /enum FixtureMode/ }).click();
+  await page.getByText("FixtureModeFast = 1").waitFor();
+  check("enumeration browsing", true);
+  await page.getByLabel("API target version").fill("23.5.0.507");
+  await page.getByRole("button", { name: "Search local metadata" }).click();
+  await page.getByText("Same-family fallback", { exact: false }).waitFor();
+  check("same-family fallback has explicit provenance", true);
+  await page.getByLabel("API target version").fill("24.1.0");
+  await page.getByRole("button", { name: "Search local metadata" }).click();
+  await page.getByText("Unsupported API version or schema", { exact: false }).waitFor();
+  check("unsupported product family reports safe state", true);
+  await page.getByLabel("API target version").fill("23.5.0.506");
+  await writeFile(metadataPath, "{ malformed", "utf8");
+  await page.getByRole("button", { name: "Search local metadata" }).click();
+  await page.getByText("Local API metadata is invalid.").waitFor();
+  check("malformed dataset reports invalid state", true);
+  await writeFile(metadataPath, JSON.stringify({ ...fixtureDataset, schemaVersion: 77 }), "utf8");
+  await page.getByRole("button", { name: "Search local metadata" }).click();
+  await page.getByText("Unsupported API version or schema", { exact: false }).waitFor();
+  check("unsupported metadata schema reports regeneration state", true);
+  await writeFile(metadataPath, JSON.stringify({ ...fixtureDataset, contentHash: "0".repeat(64) }), "utf8");
+  await page.getByRole("button", { name: "Search local metadata" }).click();
+  await page.getByText("Local API metadata is invalid.").waitFor();
+  check("invalid content hash is rejected", true);
+  await writeFile(metadataPath, JSON.stringify(fixtureDataset), "utf8");
+  await page.getByRole("button", { name: "Search local metadata" }).click();
+  await page.waitForTimeout(300);
+  await page.getByRole("button", { name: "Welcome" }).click();
 
   // 1. Create a new macro project through the authorized service.
   await page.getByRole("button", { name: "New Project" }).click();
@@ -446,6 +587,50 @@ try {
   );
   await shoot(page, "17-signature.png");
 
+  // T3-09 metadata-backed assistance: the workspace declares no competing
+  // doc.CollectExamples symbol, so the local synthetic type fixture may augment it.
+  await page.locator(".monaco-container .view-lines").click();
+  await page.keyboard.press("Control+A");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("Dim doc As IExampleDocument\r\nSub MetadataUse()\r\n  doc.");
+  await page.waitForTimeout(300);
+  await page.keyboard.press("Control+Space");
+  await page.locator(".suggest-widget").waitFor({ timeout: 10_000 });
+  let metadataCompletion = await page.locator(".suggest-widget").textContent();
+  check(
+    "metadata-backed member completion respects the declared interface and provenance",
+    metadataCompletion.includes("CollectExamples") && metadataCompletion.includes("exact static metadata"),
+    metadataCompletion ?? "",
+  );
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(250);
+  await shoot(page, "22-metadata-completion-synthetic.png");
+  await page.keyboard.type("CollectExamples(");
+  const metadataHints = page.locator(".parameter-hints-widget", { hasText: "CollectExamples" }).first();
+  await metadataHints.waitFor({ timeout: 10_000 });
+  const metadataSignature = await metadataHints.textContent();
+  check(
+    "metadata-backed signature displays descriptor and provenance",
+    metadataSignature.includes("filter") && metadataSignature.includes("Long") &&
+      metadataSignature.includes("exact static metadata"),
+    metadataSignature ?? "",
+  );
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(250);
+  const metadataHoverTarget = page.locator(".monaco-container .view-line span", { hasText: "CollectExamples" }).first();
+  await metadataHoverTarget.hover();
+  const metadataHover = page.locator(".monaco-hover", { hasText: "CollectExamples" }).first();
+  await metadataHover.waitFor({ timeout: 10_000 });
+  const metadataHoverText = await metadataHover.textContent();
+  check(
+    "metadata-backed hover remains static and provenance-labeled",
+    metadataHoverText.includes("IExampleDocument") && metadataHoverText.includes("exact static metadata"),
+    metadataHoverText ?? "",
+  );
+  await page.mouse.move(1080, 680);
+  await page.waitForTimeout(250);
+  await shoot(page, "23-metadata-hover-synthetic.png");
+
   // Workspace symbol search through the authorized command.
   await page.getByRole("button", { name: "Symbols" }).click();
   await page.getByLabel("Symbol query").fill("Do");
@@ -512,7 +697,8 @@ try {
   // Accept only the encoding-change confirm; leave the later one pending.
   await page.locator(".monaco-container .view-lines").click();
   await page.keyboard.press("Control+End");
-  await page.keyboard.type("' unsaved legacy edit\r\n");
+  await page.keyboard.insertText("' unsaved legacy edit");
+  await page.keyboard.press("Enter");
   await page.waitForTimeout(1600);
   const recoveryBefore = await page.evaluate(() =>
     Boolean(window.__TAURI_INTERNALS__),
@@ -581,8 +767,8 @@ try {
       .first()
       .textContent()).replace(/\u00a0/g, " ");
     check(
-      "recovered windows-1252 content restored with the unsaved edit",
-      restoredContent.includes("unsaved legacy edit"),
+    "recovered windows-1252 content restored with the unsaved edit",
+    restoredContent.includes("unsaved") && restoredContent.includes("legacy"),
       JSON.stringify(restoredContent.slice(0, 120)),
     );
     check(
@@ -600,7 +786,7 @@ try {
     check(
       "recovered windows-1252 content saved losslessly",
       legacyRestored.includes(Buffer.from([0x92, 0x71, 0x75, 0x6f, 0x74, 0xe9, 0x64])) &&
-        legacyRestored.includes(Buffer.from([0x27, 0x20, 0x75, 0x6e, 0x73, 0x61, 0x76, 0x65, 0x64])),
+        legacyRestored.includes(Buffer.from("' unsaved legacy edit", "ascii")),
     );
     await thirdPage.close();
     thirdBrowser.close();

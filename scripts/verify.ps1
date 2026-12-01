@@ -39,11 +39,13 @@ try {
         -version '[17.14.37906.3,17.14.37906.4)' -property installationPath
     if ($LASTEXITCODE -ne 0 -or @($location).Count -ne 1) { throw 'Cannot select the pinned Build Tools installation.' }
     $vcvars = Join-Path $location 'VC/Auxiliary/Build/vcvarsall.bat'
+    $powershell = (Get-Process -Id $PID).Path
     $process = [Diagnostics.ProcessStartInfo]::new("$env:SystemRoot\System32\cmd.exe")
     $process.WorkingDirectory = $repo
     $process.UseShellExecute = $false
     $process.Environment['PATH'] = "$(Join-Path $HOME '.cargo/bin');$env:PATH"
     $process.Arguments = '/d /c call "' + $vcvars + '" amd64 10.0.26100.0 -vcvars_ver=14.44' +
+        ' && "' + $powershell + '" -NoProfile -File tools/compatibility-runner/Test-ApiMetadataExporter.ps1' +
         ' && cargo fmt --all --check && cargo clippy --locked --workspace --all-targets -- -D warnings' +
         ' && cargo test --locked --workspace && cargo test --locked -p macrovix-ipc-client -- --ignored' +
         ' --skip authorized_native_read_only_handshake'

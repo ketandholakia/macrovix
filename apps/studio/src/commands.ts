@@ -120,6 +120,14 @@ export const COMMANDS: readonly WorkbenchCommand[] = [
     execute: (actions) => void actions.run("showView", "welcome"),
   },
   {
+    id: "workbench.view.apiBrowser",
+    title: "Show API Browser and Static Inspector",
+    category: "View",
+    menus: ["application"],
+    enabled: () => true,
+    execute: (actions) => void actions.run("showView", "api"),
+  },
+  {
     id: "workbench.view.recovery",
     title: "Show Recovery",
     category: "View",

@@ -185,6 +185,12 @@ header {
 }
 .tree-dir:hover, .tree-file:hover { background: Highlight; }
 .sidebar-section button:not(.tree-dir):not(.tree-file) { padding: 0.4rem 0.7rem; }
+.api-browser { overflow: auto; }
+.api-browser select { width: 100%; margin: 0.25rem 0 0.5rem; padding: 0.35rem; }
+.metadata-state { padding: 0.5rem; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 4px; }
+.metadata-provenance { font-weight: 600; }
+.static-inspector { margin-top: 1rem; padding-top: 0.75rem; border-top: 1px solid color-mix(in srgb, currentColor 30%, transparent); }
+.api-member-group { margin: 0.5rem 0; padding: 0.45rem; border-left: 2px solid Highlight; }
 
 .editor-area {
   grid-area: main;

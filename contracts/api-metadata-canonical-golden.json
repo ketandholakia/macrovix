@@ -1,0 +1,54 @@
+{
+  "types": [
+    {
+      "name": "_IThing",
+      "kind": "dispatch-interface",
+      "implements": [],
+      "members": [],
+      "enumMembers": [],
+      "defaultInterface": null,
+      "descriptorStatus": "unavailable"
+    },
+    {
+      "name": "DItem",
+      "kind": "dispatch-interface",
+      "implements": ["IBase"],
+      "members": [
+        {
+          "name": "Compute",
+          "invocation": "func",
+          "parameterCount": 1,
+          "vtableSlot": 7,
+          "descriptorStatus": "available",
+          "parameters": [
+            {
+              "name": "value",
+              "typeDescriptor": {"kind": "primitive", "value": "Long"},
+              "direction": "in",
+              "optional": null
+            }
+          ],
+          "returnType": {"kind": "primitive", "value": "Long"},
+          "accessorGroup": null
+        }
+      ],
+      "enumMembers": [],
+      "defaultInterface": null,
+      "descriptorStatus": "available"
+    },
+    {
+      "name": "AlphaEnum",
+      "kind": "enum",
+      "implements": [],
+      "members": [],
+      "enumMembers": [
+        {"name": "_Hidden", "value": "-1"},
+        {"name": "DValue", "value": "2"}
+      ],
+      "defaultInterface": null,
+      "descriptorStatus": "available"
+    }
+  ],
+  "canonicalTypesJson": "[{\"name\":\"DItem\",\"kind\":\"dispatch-interface\",\"implements\":[\"IBase\"],\"members\":[{\"name\":\"Compute\",\"invocation\":\"func\",\"parameterCount\":1,\"vtableSlot\":7,\"descriptorStatus\":\"available\",\"parameters\":[{\"name\":\"value\",\"typeDescriptor\":{\"kind\":\"primitive\",\"value\":\"Long\"},\"direction\":\"in\",\"optional\":null}],\"returnType\":{\"kind\":\"primitive\",\"value\":\"Long\"},\"accessorGroup\":null}],\"enumMembers\":[],\"defaultInterface\":null,\"descriptorStatus\":\"available\"},{\"name\":\"_IThing\",\"kind\":\"dispatch-interface\",\"implements\":[],\"members\":[],\"enumMembers\":[],\"defaultInterface\":null,\"descriptorStatus\":\"unavailable\"},{\"name\":\"AlphaEnum\",\"kind\":\"enum\",\"implements\":[],\"members\":[],\"enumMembers\":[{\"name\":\"DValue\",\"value\":\"2\"},{\"name\":\"_Hidden\",\"value\":\"-1\"}],\"defaultInterface\":null,\"descriptorStatus\":\"available\"}]",
+  "sha256": "299168f401b680bc0ec0089d4e91cb20c9933f901c44be8a1930c5e042aa6131"
+}

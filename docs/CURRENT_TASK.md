@@ -1,10 +1,10 @@
 # Current task - Phase 3 language tools (Phase 2 CLOSED)
 
-**Phase 0 COMPLETE. Phase 1 COMPLETE. Phase 2 COMPLETE ([ADR-036](adr/ADR-036.md), closed 2026-11-30). Phase 3 IN PROGRESS — T3-01..T3-07 complete and verified.**
+**Phase 0 COMPLETE. Phase 1 COMPLETE. Phase 2 COMPLETE ([ADR-036](adr/ADR-036.md), closed 2026-11-30). Phase 3 IN PROGRESS — T3-01..T3-08 complete; T3-09 offline exporter and canonicalization defects are corrected and synthetically verified, while production qualification remains pending. T3-10 has a report-only service implementation; its command permission is proposed but not activated.**
 
 Phase 2 closed after the mandatory-feature round and final reconciliation: encoding-aware editing, recovery autosave/restore/compare/discard, conflict diff workflows, editor groups with shared models, controlled replacement with preview-revision semantics, the approved `style-src-attr 'unsafe-inline'` CSP allowance ([ADR-037](adr/ADR-037.md)), 38/38 real-window acceptance checks, full pipeline exit 0 (2026-11-30, twice), clean-checkout verification PASS.
 
-**Active:** T3-08 complete under approved option A (metadata service layer + local, non-activating extractor; no derived dataset committed). Next: T3-09 API browser + object inspector (static metadata only, no live COM claims) — **not yet authorized**.
+**Active:** T3-09 API Browser/object inspector, static metadata only. The user approved and activated only `metadata_query` (24-command main-window allowlist). The offline exporter now scans descriptors on dual interfaces, records aggregate extraction counters, and refuses member-empty results. A MIDL-generated native typelib regression passes; Rust and C# match shared canonical golden bytes. The retained rejected dataset now passes the unchanged strict Rust loader after matching canonical sort order. No production type library was accessed during this recovery, the previous extraction authorization remains consumed, and T3-09 stays open pending a separately authorized production qualification run. T3-10’s report-only service is pure Rust over immutable workspace snapshots; its separate command proposal is not activated.
 
 T3-07 delivered and verified: five approved read-only language commands (exact allowlist 18 → 23, main window, zero filesystem scope), Rust-side authorization, buffer-version and sequence-gated diagnostics, Monaco markers/completion/hover/signature/workspace symbols over the existing model registry, 54/54 real-window checks, `verify.ps1` exit 0, Phase 0 regression 141/141.
 

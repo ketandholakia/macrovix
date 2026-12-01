@@ -1056,6 +1056,7 @@ mod fs_security;
 pub mod language;
 pub mod language_index;
 pub mod metadata;
+pub mod rename_analysis;
 pub mod source_text;
 mod store;
 #[cfg(test)]

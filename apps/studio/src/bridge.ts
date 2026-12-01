@@ -44,7 +44,7 @@ export interface EditorTab {
   originalBytes?: Uint8Array;
 }
 
-export type ActivityView = "explorer" | "search" | "settings" | "welcome" | "recovery" | "symbols";
+export type ActivityView = "explorer" | "search" | "settings" | "welcome" | "recovery" | "symbols" | "api";
 
 export type OutputEntry = {
   kind: "info" | "error" | "warn";
@@ -65,4 +65,3 @@ export function toEditorRead(bytes: Uint8Array, encoding: EncodingKind): Documen
 
 export { decodeBytes, encodeText, lineEndingOf, ZERO_REVISION };
 export type { EncodingKind, LineEndingKind };
-

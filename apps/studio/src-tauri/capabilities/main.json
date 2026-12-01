@@ -25,6 +25,7 @@
     "allow-language-completion",
     "allow-language-hover",
     "allow-language-signature",
-    "allow-language-workspace-symbols"
+    "allow-language-workspace-symbols",
+    "allow-metadata-query"
   ]
 }

@@ -19,6 +19,13 @@
  */
 import * as monaco from "monaco-editor";
 import { LanguageAdapter, ANALYZE_DEBOUNCE_MS } from "./language-api";
+import {
+  declaredTypeOf,
+  getMetadataProductVersion,
+  memberAccessAt,
+  queryLocalMetadata,
+} from "./metadata-api";
+import { formatTypeDescriptor } from "./api-browser";
 import type { DocumentModel } from "./editor";
 import type { ModelRegistry } from "./editor";
 import type { AnalyzeResult, Diagnostic, CompletionItem } from "../../../packages/protocol/src/language.generated";
@@ -83,6 +90,39 @@ function markersFrom(result: AnalyzeResult): monaco.editor.IMarkerData[] {
   }));
 }
 
+async function staticMemberAt(
+  model: monaco.editor.ITextModel,
+  lineNumber: number,
+  column: number,
+) {
+  const text = model.getValue();
+  const access = memberAccessAt(text, lineNumber, column);
+  if (!access) return undefined;
+  const declaredType = declaredTypeOf(text, access.receiver);
+  if (!declaredType) return undefined;
+  const response = await queryLocalMetadata({
+    productVersion: getMetadataProductVersion(),
+    query: "",
+    view: "type-detail",
+    selectedType: declaredType,
+  });
+  if (response.status !== "available" || !response.selectedType) return undefined;
+  const members = response.selectedType.members.filter(
+    (member) => member.name.toLocaleLowerCase("en-US") === access.member.toLocaleLowerCase("en-US"),
+  );
+  return {
+    type: response.selectedType,
+    access,
+    members,
+    provenance: response.provenance,
+    match: response.match,
+  };
+}
+
+function metadataProvenanceLabel(match: "exact" | "fallback" | null): string {
+  return match === "fallback" ? "same-family fallback static metadata" : "exact static metadata";
+}
+
 export class LanguageProviders {
   private readonly registry: ModelRegistry;
   private adapter?: LanguageAdapter | undefined;
@@ -125,15 +165,44 @@ export class LanguageProviders {
             startColumn: word.startColumn,
             endColumn: word.endColumn,
           };
-          return {
-            suggestions: result.items.map((item: CompletionItem) => ({
+          let suggestions = result.items.map((item: CompletionItem) => ({
               label: item.label,
               kind: monacoCompletionKind(item.kind),
               ...(item.detail ? { detail: item.detail } : {}),
               insertText: item.insertText,
               range,
-            })),
-          };
+          }));
+          const access = memberAccessAt(model.getValue(), position.lineNumber, position.column - 1);
+          if (access && !access.member) {
+            const inferredType = declaredTypeOf(model.getValue(), access.receiver);
+            if (inferredType) {
+              const metadata = await queryLocalMetadata({
+                productVersion: getMetadataProductVersion(),
+                query: "",
+                view: "type-detail",
+                selectedType: inferredType,
+              }).catch(() => null);
+              if (!model.isDisposed() && model.getVersionId() === captured
+                && metadata?.status === "available" && metadata.selectedType) {
+                const existing = new Set(suggestions.map((item) => String(item.label).toLocaleLowerCase("en-US")));
+                suggestions = [
+                  ...suggestions,
+                  ...metadata.selectedType.members
+                    .filter((member) => !existing.has(member.name.toLocaleLowerCase("en-US")))
+                    .map((member) => ({
+                      label: member.name,
+                      kind: member.invocation.startsWith("property")
+                        ? monaco.languages.CompletionItemKind.Property
+                        : monaco.languages.CompletionItemKind.Method,
+                      detail: `${member.invocation} · ${metadataProvenanceLabel(metadata.match)}`,
+                      insertText: member.name,
+                      range,
+                    })),
+                ];
+              }
+            }
+          }
+          return { suggestions };
         },
       }),
       monaco.languages.registerHoverProvider("vba", {
@@ -148,10 +217,26 @@ export class LanguageProviders {
             column: position.column - 1,
             text: model.getValue(),
           }).catch(() => null);
-          if (!result || result.contents === "" || model.isDisposed()
-            || model.getVersionId() !== captured) {
+          if (!result || model.isDisposed() || model.getVersionId() !== captured) {
             return null;
           }
+          if (result.contents === "") {
+            const metadata = await staticMemberAt(model, position.lineNumber, position.column - 1).catch(() => undefined);
+            if (!metadata || model.isDisposed() || model.getVersionId() !== captured) return null;
+            const member = metadata.members[0];
+            if (!member) return null;
+            const signature = `${metadata.type.name}.${member.name}(${member.parameters.map((parameter) =>
+              `${parameter.optional ? "Optional " : ""}${parameter.name ?? "parameter"} As ${formatTypeDescriptor(parameter.typeDescriptor)}`,
+            ).join(", ")}) As ${formatTypeDescriptor(member.returnType)}`;
+            return {
+              contents: [{
+                value: sanitizeForHover(
+                  `${signature}\n${metadataProvenanceLabel(metadata.match)}`,
+                ),
+              }],
+            };
+          }
+          if (model.getVersionId() !== captured) return null;
           // Plain-text presentation only; source content can never inject HTML.
           return { contents: [{ value: sanitizeForHover(result.contents) }] };
         },
@@ -169,9 +254,28 @@ export class LanguageProviders {
             column: position.column - 1,
             text: model.getValue(),
           }).catch(() => null);
-          if (!result || result.signatures.length === 0 || model.isDisposed()
-            || model.getVersionId() !== captured) {
+          if (!result || model.isDisposed() || model.getVersionId() !== captured) {
             return null;
+          }
+          if (result.signatures.length === 0) {
+            const metadata = await staticMemberAt(model, position.lineNumber, position.column - 1).catch(() => undefined);
+            if (!metadata || model.isDisposed() || model.getVersionId() !== captured || !metadata.members.length) return null;
+            return {
+              value: {
+                activeSignature: 0,
+                activeParameter: 0,
+                signatures: metadata.members.map((member) => {
+                  const parameters = member.parameters.map((parameter) => ({
+                    label: `${parameter.optional ? "Optional " : ""}${parameter.name ?? "parameter"} As ${formatTypeDescriptor(parameter.typeDescriptor)}`,
+                  }));
+                  return {
+                    label: `${metadata.type.name}.${member.name}(${parameters.map((parameter) => parameter.label).join(", ")}) As ${formatTypeDescriptor(member.returnType)} — ${metadataProvenanceLabel(metadata.match)}`,
+                    parameters,
+                  };
+                }),
+              },
+              dispose: () => undefined,
+            };
           }
           return {
             value: {

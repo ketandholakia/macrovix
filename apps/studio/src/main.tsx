@@ -11,6 +11,8 @@ import { MockWorkbenchAdapter } from "./mock-adapter";
 import { ProductionWorkbenchAdapter, type WorkbenchLayoutState } from "./workbench-api";
 import { ModelRegistry, VBA_LANGUAGE_CONFIG, VBA_MONARCH_LANGUAGE } from "./editor";
 import { LanguageProviders } from "./language-providers";
+import { ApiBrowserPanel } from "./api-browser-panel";
+import type { MetadataState } from "./api-browser";
 import { RECORDED_NATIVE_BASELINE, nativeStatus } from "./native-status";
 import * as monaco from "monaco-editor";
 import "./styles.css";
@@ -63,6 +65,14 @@ function Workbench() {
   const [symbolResults, setSymbolResults] = useState<
     { name: string; kind: string; modulePath: string; line: number; detail: string }[]
   >([]);
+  // Default rendering is explicit about absent local data. User-initiated
+  // browser queries use only the individually granted, path-free Rust command.
+  // The WebView never reads paths or launches the extractor.
+  const [metadataState] = useState<MetadataState>({
+    status: "missing",
+    instructions:
+      "Generate a local dataset only on explicit operator request with tools/compatibility-runner/Export-ApiMetadata.ps1. The approved metadata query reads only Studio app-local api-metadata; no file path is accepted from the UI.",
+  });
   /** Preview-time content, encoding and revision per file: replacement uses
    * exactly these, so any file that changed after the preview is rejected by
    * the authorized save (stale revision), never overwritten. */
@@ -1286,6 +1296,7 @@ function Workbench() {
         <button aria-label="Explorer" title="Explorer" aria-current={view === "explorer" ? "page" : undefined} onClick={() => setView("explorer")}>📁</button>
         <button aria-label="Search" title="Search" aria-current={view === "search" ? "page" : undefined} onClick={() => setView("search")}>🔍</button>
         <button aria-label="Symbols" title="Workspace symbols" aria-current={view === "symbols" ? "page" : undefined} onClick={() => setView("symbols")}>ƒ</button>
+        <button aria-label="API Browser" title="API Browser and static inspector" aria-current={view === "api" ? "page" : undefined} onClick={() => setView("api")}>API</button>
         <button aria-label="Recovery" title="Recovery" aria-current={view === "recovery" ? "page" : undefined} onClick={() => setView("recovery")}>⚑</button>
         <button aria-label="Settings" title="Settings" aria-current={view === "settings" ? "page" : undefined} onClick={() => setView("settings")}>⚙</button>
         <button aria-label="Welcome" title="Welcome" aria-current={view === "welcome" ? "page" : undefined} onClick={() => setView("welcome")}>⌂</button>
@@ -1396,6 +1407,7 @@ function Workbench() {
             </ul>
           </div>
         )}
+        {view === "api" && <ApiBrowserPanel state={metadataState} />}
         {view === "settings" && (
           <div className="sidebar-section">
             <h3>Settings</h3>

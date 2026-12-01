@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-metadata-query"
+description = "Enables the metadata_query command without any pre-configured scope."
+commands.allow = ["metadata_query"]
+
+[[permission]]
+identifier = "deny-metadata-query"
+description = "Denies the metadata_query command without any pre-configured scope."
+commands.deny = ["metadata_query"]
