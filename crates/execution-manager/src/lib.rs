@@ -1,5 +1,6 @@
 pub mod batch;
 pub mod containment_proto;
+pub mod external_worker;
 pub mod limits;
 pub mod mock_dap;
 pub mod mock_runtime;

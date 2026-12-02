@@ -38,3 +38,25 @@ Application runtimes and debugger adapters are kept strictly distinct:
 > [!IMPORTANT]
 > **A pinned executable and a Windows Job Object provide process lifecycle containment, NOT security sandboxing.**
 > Arbitrary Python, Node.js, or .NET user scripts running under the user's Windows token retain OS-level filesystem and network capabilities available to that user account (including reading/writing accessible user files or opening sockets). Untrusted workspaces MUST NEVER execute external runtime workers; external execution is restricted to `Trusted` workspaces with explicit operator consent and a live `execute_runtime` grant.
+
+## 4. Verified Synthetic Worker Feasibility & Artifact Fingerprints
+
+- **.NET (`C:\Program Files\dotnet\dotnet.exe`)**:
+  - Executable SHA-256: `0A1B7CA731245DE1F267A9C3C4D1EF8705E0821923FCDD6E0D61C31132F51240` (Authenticode `Valid`, SDK `10.0.404`, Runtime `10.0.15`).
+  - Synthetic worker: `native/src/MacroVix.SyntheticWorker/bin/Debug/net10.0/MacroVix.SyntheticWorker.dll` (`44D54F24D0AE6ADF4339777EE42A0CEA4539BFDE36664117DADB6EE39E7B37D1`); reports `RuntimeInformation.FrameworkDescription`, `System.Private.CoreLib` SHA-256, and entry assembly SHA-256 on `identify`.
+- **Node.js (`C:\Program Files\nodejs\node.exe`, `v26.13.1`)**:
+  - Executable SHA-256: `F5109DC868EC38703AD8F305E0ACEECE717CB60D4889873F434017AF4E96CCCB` (Authenticode `Valid`).
+  - Synthetic worker: `tools/workers/synthetic-node-worker.mjs` (`582E47F3AA14E395DA9C57CF5B24DF8A5A35E185B417E5FDC6A0053649262698`).
+
+## 5. Proposed External Script Trust Policy (NOT Active)
+
+- `WorkspaceTrust::Trusted` alone is **not** sufficient consent for arbitrary script execution.
+- Any future `execute_runtime` grant must bind operator approval to: `(workspace_id, actor, runtime, artifact_or_source_sha256, arguments_summary, context_id)`.
+- Source/artifact SHA-256 MUST be re-verified immediately before dispatch; any modification between approval and dispatch invalidates consent and fails closed (`NOT_DISPATCHED`).
+
+## 6. Python & External Debugger Dependency Proposals (NOT Installed)
+
+- **Python**: `Python 3.12.10` Windows x64 (`https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe`, PSF License). Per-user local install (`%LOCALAPPDATA%\Programs\Python\Python312`, **no admin elevation required**); operator verifies official SHA-256 before install.
+- **`debugpy`**: `debugpy==1.8.14` (MIT, PyPI hash-locked via `--require-hashes` into an isolated venv).
+- **`netcoredbg`**: `3.1.2-1054` (MIT, `github.com/Samsung/netcoredbg/releases`, SHA-256 verified sidecar binary).
+- **Node `--inspect` Evaluation**: Binding to `127.0.0.1:0` alone does **not** isolate against same-user local processes; production use requires a per-session random WebSocket path/token and strict lifetime termination. Remains **disabled**.

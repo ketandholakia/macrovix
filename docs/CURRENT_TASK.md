@@ -1,6 +1,6 @@
 # Current task - Phase 5 offline/mock milestone complete (Gates T5-05 / T5-08 / T5-09)
 
-**Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)). Phase 5 IN PROGRESS (Stage A mock integration `33 -> 39` ACL, `0007_execution_runtime.sql`, synthetic Job Object containment prototype, and `NQ-01` preflight complete; stopped before `T5-05` external runtime activation, `NQ-02`..`NQ-08` native qualification, and `T5-09` Stage B / `gms_inspect`). Active production ACL is 39 (`main` window only).**
+**Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)). Phase 5 IN PROGRESS (Stage A `33 -> 39` ACL, `0007_execution_runtime.sql`, actual `.NET`/`Node.js` synthetic worker containment `9/9`, and `NQ-01` complete; `NQ-02` paused before COM contact for operator prep). Active production ACL is 39 (`main` window only).**
 
 **Next:** Review and approve [PHASE_05_T5_05_EXTERNAL_RUNTIME_PROPOSAL.md](PHASE_05_T5_05_EXTERNAL_RUNTIME_PROPOSAL.md), [PHASE_05_T5_08_NATIVE_QUALIFICATION_PROPOSAL.md](PHASE_05_T5_08_NATIVE_QUALIFICATION_PROPOSAL.md), and [PHASE_05_T5_09_PERMISSION_PROPOSAL.md](PHASE_05_T5_09_PERMISSION_PROPOSAL.md) (incl. `0007_execution_runtime.sql` and `33 -> 40` ACL).
 

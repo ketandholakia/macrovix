@@ -1,6 +1,13 @@
 # Phase 5 — T5-08 Native CorelDRAW Qualification Plan (PROPOSED, INACTIVE)
 
-Status: **NQ-01 COMPLETE (read-only preflight passed); NQ-02 through NQ-08 PROPOSED — NO CORELDRAW ACTIVATION, VBA EXECUTION, OR GMS MODIFICATION AUTHORIZED.**
+Status: **NQ-01 COMPLETE (read-only preflight passed); NQ-02 PAUSED BEFORE COM CONTACT FOR OPERATOR PREPARATION; NQ-03 through NQ-08 PROPOSED — NO CORELDRAW ACTIVATION, VBA EXECUTION, OR GMS MODIFICATION AUTHORIZED.**
+
+### NQ-02 Preflight & Operator Preparation Instructions
+- **Observed Preflight**: `CorelDRW.exe` `23.5.0.506` (`SHA-256: 0A5EBD1327B1B15536AA0AA0E19758E1F2CDFADA7C670ECCB7A9FC85722C5EF7`), `CorelDRAW.tlb` (`B9CFDAF0...`), `VGCoreAuto.tlb` (`B88F272E...`). Running process detected: `CorelDRW.exe` PID `27548` (`MainWindowHandle = 0`, `StartTime = 2026-12-02 10:03:25`).
+- **Required Operator Preparation Before Resuming NQ-02**:
+  1. Save and close all existing user CorelDRAW documents and dismiss any pending dialogs.
+  2. Confirm whether `CorelDRW.exe` PID `27548` is an active interactive instance ready for ROT attachment, or authorize `CoCreateInstance` / fresh launch if ROT attachment is unavailable.
+  3. Confirm readiness to create/open a disposable 2-page scratch `.cdr` fixture.
 
 Baseline preserved: **CorelDRAW 2021.5 x64, build `23.5.0.506` (Extended)**. The Phase 0 laboratory GMS and source fixture are preserved untouched. Historical fixture-only `RunMacro` evidence from Phase 0 does **not** authorize general production macro execution. Production native capabilities remain `installationDiscovery`, `readOnlyAttach`, `applicationMetadata`, and `documentEnumeration`.
 
