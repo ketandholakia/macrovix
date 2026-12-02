@@ -204,6 +204,7 @@ mod tests {
             gate_log: None,
             gate_sequence: AtomicU64::new(0),
             language_indexes: std::sync::Mutex::new(BTreeMap::new()),
+            execution_state: Mutex::new(crate::execution_commands::ExecutionHostState::default()),
         };
         (studio, dir)
     }

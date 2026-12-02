@@ -2024,6 +2024,7 @@ name = "macrovix-studio"
 version = "0.1.0"
 dependencies = [
  "macrovix-database",
+ "macrovix-execution-manager",
  "macrovix-ipc-client",
  "macrovix-platform-core",
  "macrovix-protocol",

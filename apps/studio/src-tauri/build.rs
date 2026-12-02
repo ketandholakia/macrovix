@@ -34,6 +34,12 @@ fn main() {
             "form_resolve_events",
             "workflow_validate",
             "workflow_simulate",
+            "execution_run",
+            "execution_cancel",
+            "execution_status",
+            "debug_session_start",
+            "debug_session_step",
+            "batch_run",
         ]),
     ))
     .expect("Studio Tauri build configuration");

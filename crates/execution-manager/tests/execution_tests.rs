@@ -176,8 +176,18 @@ fn mock_runtime_handles_outcomes_duplicates_expiry_revocation_timeout_and_recove
         mgr.run_mock(&mock_request("exec_blocked", "Main.Run"), &auth, &no_cancel)
             .is_err()
     );
-    assert!(mgr.reconcile_recovery(false).is_err());
-    assert!(mgr.reconcile_recovery(true).is_ok());
+    assert!(
+        mgr.reconcile_recovery_with_evidence("", &"a".repeat(64))
+            .is_err()
+    );
+    assert!(
+        mgr.reconcile_recovery_with_evidence("mock-evidence-v1", "short")
+            .is_err()
+    );
+    assert!(
+        mgr.reconcile_recovery_with_evidence("mock-evidence-v1", &"a".repeat(64))
+            .is_ok()
+    );
     assert!(!mgr.recovery_blocked());
 
     let cancel_during = mgr
@@ -190,7 +200,10 @@ fn mock_runtime_handles_outcomes_duplicates_expiry_revocation_timeout_and_recove
     assert_eq!(cancel_during.lifecycle, "unknown");
     assert_eq!(cancel_during.rpc_outcome, "UNKNOWN");
     assert!(cancel_during.recovery_required);
-    assert!(mgr.reconcile_recovery(true).is_ok());
+    assert!(
+        mgr.reconcile_recovery_with_evidence("mock-evidence-v1", &"b".repeat(64))
+            .is_ok()
+    );
 }
 
 #[test]
@@ -227,6 +240,28 @@ fn concurrency_queue_saturation_and_history_retention() {
     }
     assert_eq!(mgr.history().len(), MAX_HISTORY_RUNS);
     assert_eq!(mgr.history().front().unwrap().execution_id, "hist_4");
+
+    // Actual multi-threaded concurrency safety test
+    let shared = std::sync::Arc::new(std::sync::Mutex::new(ExecutionManager::default()));
+    let mut handles = Vec::new();
+    for t in 0..4 {
+        let cloned = std::sync::Arc::clone(&shared);
+        handles.push(std::thread::spawn(move || {
+            let mut guard = cloned.lock().unwrap();
+            let res = guard
+                .run_mock(
+                    &mock_request(&format!("thread_{t}"), "Main.Run"),
+                    &valid_auth(),
+                    &AtomicBool::new(false),
+                )
+                .unwrap();
+            assert_eq!(res.rpc_outcome, "SUCCEEDED");
+        }));
+    }
+    for h in handles {
+        h.join().unwrap();
+    }
+    assert_eq!(shared.lock().unwrap().history().len(), 4);
 }
 
 #[test]
@@ -715,4 +750,42 @@ fn workflow_dispatch_and_batch_enforce_policies_cancellation_unknown_and_limits(
         )
         .is_err()
     );
+}
+
+#[cfg(windows)]
+#[test]
+fn synthetic_job_object_containment_and_descendant_quiescence() {
+    use macrovix_execution_manager::containment_proto::run_synthetic_contained;
+    use std::path::Path;
+    use std::time::Duration;
+
+    let cmd = Path::new(r"C:\Windows\System32\cmd.exe");
+    let ok = run_synthetic_contained(
+        cmd,
+        r#"cmd.exe /C echo synthetic-contained-ok"#,
+        Duration::from_secs(5),
+        4096,
+        4,
+        128 * 1024 * 1024,
+    )
+    .unwrap();
+    assert!(!ok.timed_out);
+    assert_eq!(ok.exit_code, 0);
+    assert!(ok.stdout_bounded.contains("synthetic-contained-ok"));
+    assert_eq!(ok.remaining_active_processes, 0);
+    assert!(ok.root_pid > 0 && ok.creation_time_100ns > 0);
+
+    // Spawn a descendant tree using explicit System32 path (since PATH is stripped) and verify TerminateJobObject kills all descendants
+    let killed = run_synthetic_contained(
+        cmd,
+        r#"cmd.exe /C C:\Windows\System32\PING.EXE -n 20 127.0.0.1 >nul"#,
+        Duration::from_millis(250),
+        4096,
+        8,
+        128 * 1024 * 1024,
+    )
+    .unwrap();
+    assert!(killed.timed_out);
+    assert_eq!(killed.remaining_active_processes, 0);
+    assert!(killed.total_processes_spawned >= 2);
 }

@@ -1,6 +1,6 @@
 # Phase 5 — T5-08 Native CorelDRAW Qualification Plan (PROPOSED, INACTIVE)
 
-Status: **PROPOSED — NO CORELDRAW ACTIVATION, VBA EXECUTION, OR GMS MODIFICATION AUTHORIZED.**
+Status: **NQ-01 COMPLETE (read-only preflight passed); NQ-02 through NQ-08 PROPOSED — NO CORELDRAW ACTIVATION, VBA EXECUTION, OR GMS MODIFICATION AUTHORIZED.**
 
 Baseline preserved: **CorelDRAW 2021.5 x64, build `23.5.0.506` (Extended)**. The Phase 0 laboratory GMS and source fixture are preserved untouched. Historical fixture-only `RunMacro` evidence from Phase 0 does **not** authorize general production macro execution. Production native capabilities remain `installationDiscovery`, `readOnlyAttach`, `applicationMetadata`, and `documentEnumeration`.
 

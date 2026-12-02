@@ -13,6 +13,9 @@ pub enum Scope {
     /// registered workspace (project create, document save/rename/delete,
     /// session, layout and recovery writes). Issued only by operator action.
     WorkbenchWrite,
+    /// Stage A mock execution scope (offline/simulated only; zero native or
+    /// external worker reachability).
+    ExecuteMock,
 }
 
 impl Scope {
@@ -20,6 +23,7 @@ impl Scope {
         match self {
             Scope::ConnectReadOnly => "connect_read_only",
             Scope::WorkbenchWrite => "workbench_write",
+            Scope::ExecuteMock => "execute_mock",
         }
     }
 }

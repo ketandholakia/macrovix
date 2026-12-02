@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-batch-run"
+description = "Enables the batch_run command without any pre-configured scope."
+commands.allow = ["batch_run"]
+
+[[permission]]
+identifier = "deny-batch-run"
+description = "Denies the batch_run command without any pre-configured scope."
+commands.deny = ["batch_run"]

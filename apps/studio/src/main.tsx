@@ -1496,6 +1496,7 @@ function Workbench() {
         )}
         {view === "execution" && (
           <ExecutionPanel
+            projectId={adapter instanceof ProductionWorkbenchAdapter ? adapter.currentProjectId : undefined}
             onNavigateSource={(sourcePath, line) => {
               if (sourcePath) {
                 void openFile(sourcePath).then(() => {

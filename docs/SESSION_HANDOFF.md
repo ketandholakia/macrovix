@@ -1,6 +1,6 @@
 # Session handoff
 
-**Current status:** Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)); **Phase 5 IN PROGRESS (`T5-01`..`T5-04`, `T5-06`, `T5-07` offline/mock complete; stopped at `T5-05` / `T5-08` / `T5-09` gates)**. Active production ACL remains **33** (`main` window only).
+**Current status:** Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)); **Phase 5 IN PROGRESS (Stage A `33 -> 39` ACL + `0007_execution_runtime.sql` + synthetic containment prototype + `NQ-01` complete; stopped at `T5-05` external workers, `NQ-02`..`NQ-08` native qualification, and `T5-09` Stage B)**. Active production ACL is **39** (`main` window only).
 
 ## Agent transition record (2026-12-02)
 

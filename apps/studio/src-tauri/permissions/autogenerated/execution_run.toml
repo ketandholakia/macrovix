@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-execution-run"
+description = "Enables the execution_run command without any pre-configured scope."
+commands.allow = ["execution_run"]
+
+[[permission]]
+identifier = "deny-execution-run"
+description = "Denies the execution_run command without any pre-configured scope."
+commands.deny = ["execution_run"]

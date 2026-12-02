@@ -22,6 +22,19 @@ export const saveSettings = (settings: Settings) => invoke<void>("save_settings"
 export const startMock = () => invoke<MockSession>("connect_mock");
 export const endMock = () => invoke<void>("disconnect_mock");
 
+export const executionRun = (request: Record<string, unknown>) =>
+  invoke<unknown>("execution_run", { request });
+export const executionCancel = (request: { executionId: string; sessionId: string }) =>
+  invoke<unknown>("execution_cancel", { request });
+export const executionStatus = (projectId: string) =>
+  invoke<unknown>("execution_status", { request: { projectId } });
+export const debugSessionStart = (request: Record<string, unknown>) =>
+  invoke<unknown>("debug_session_start", { request });
+export const debugSessionStep = (request: Record<string, unknown>) =>
+  invoke<unknown>("debug_session_step", { request });
+export const batchRun = (request: Record<string, unknown>) =>
+  invoke<unknown>("batch_run", { request });
+
 // ─── Document read/write results (shared by both adapters) ────────────────
 
 export interface DocumentRead {

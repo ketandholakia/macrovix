@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-debug-session-step"
+description = "Enables the debug_session_step command without any pre-configured scope."
+commands.allow = ["debug_session_step"]
+
+[[permission]]
+identifier = "deny-debug-session-step"
+description = "Denies the debug_session_step command without any pre-configured scope."
+commands.deny = ["debug_session_step"]

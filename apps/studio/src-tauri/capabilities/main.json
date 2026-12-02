@@ -35,6 +35,12 @@
     "allow-form-validate",
     "allow-form-resolve-events",
     "allow-workflow-validate",
-    "allow-workflow-simulate"
+    "allow-workflow-simulate",
+    "allow-execution-run",
+    "allow-execution-cancel",
+    "allow-execution-status",
+    "allow-debug-session-start",
+    "allow-debug-session-step",
+    "allow-batch-run"
   ]
 }

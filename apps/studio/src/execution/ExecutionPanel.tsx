@@ -3,8 +3,15 @@ import type {
   BatchCollisionPolicy,
   BatchRunResult,
   DebugSessionStatus,
+  ExecutionResult,
   RuntimeKind,
 } from "../../../../packages/protocol/src/execution.generated";
+import {
+  batchRun as invokeBatchRun,
+  debugSessionStart as invokeDebugStart,
+  debugSessionStep as invokeDebugStep,
+  executionRun as invokeExecutionRun,
+} from "../bridge";
 import {
   RUNTIME_CATALOG,
   createInitialExecutionState,
@@ -15,10 +22,11 @@ import {
 } from "./model";
 
 export interface ExecutionPanelProps {
+  projectId?: string | undefined;
   onNavigateSource?: ((sourcePath: string, line: number) => void) | undefined;
 }
 
-export function ExecutionPanel({ onNavigateSource }: ExecutionPanelProps): React.JSX.Element {
+export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelProps): React.JSX.Element {
   const [tab, setTab] = useState<"run" | "debug" | "batch">("run");
   const [runtime, setRuntime] = useState<RuntimeKind>("mock");
   const [entryPoint, setEntryPoint] = useState<string>("Main.Run");
@@ -26,9 +34,119 @@ export function ExecutionPanel({ onNavigateSource }: ExecutionPanelProps): React
   const [debugStatus, setDebugStatus] = useState<DebugSessionStatus | null>(null);
   const [collisionPolicy, setCollisionPolicy] = useState<BatchCollisionPolicy>("fail");
   const [batchResult, setBatchResult] = useState<BatchRunResult | null>(null);
+  const [backendError, setBackendError] = useState<string>("");
 
   const selectedDescriptor = RUNTIME_CATALOG.find((r) => r.kind === runtime);
   const latestRun = execState.history[0];
+
+  async function handleRun() {
+    setBackendError("");
+    if (projectId) {
+      try {
+        const res = (await invokeExecutionRun({
+          schemaVersion: 1,
+          executionId: `exec_${Date.now()}`,
+          projectId,
+          sessionId: "studio-session",
+          runtime,
+          entryPoint,
+          timeoutMs: 5000,
+          permissionProfileId: "prof_mock",
+          argumentsSummary: "{}",
+          operatorConfirmed: true,
+        })) as ExecutionResult;
+        setExecState((s) => ({
+          ...s,
+          recoveryBlocked: res.recoveryRequired,
+          history: [res, ...s.history].slice(0, 128),
+        }));
+      } catch (err) {
+        setBackendError(String(err));
+      }
+      return;
+    }
+    setExecState((s) => runMockExecution(s, runtime, entryPoint).nextState);
+  }
+
+  async function handleDebugStart() {
+    setBackendError("");
+    if (projectId) {
+      try {
+        const res = (await invokeDebugStart({
+          sessionId: `dbg_${Date.now()}`,
+          projectId,
+          runtime,
+          entryPoint,
+          breakpoints: [{ id: "bp1", sourcePath: "src/Main.bas", line: 10, verified: true }],
+        })) as DebugSessionStatus;
+        setDebugStatus(res);
+      } catch (err) {
+        setBackendError(String(err));
+      }
+      return;
+    }
+    setDebugStatus(startMockDebugSession(runtime, entryPoint, []));
+  }
+
+  async function handleDebugStep(action: "stepOver" | "stepInto" | "stepOut" | "continue" | "pause" | "terminate" | "setBreakpoints") {
+    if (!debugStatus) return;
+    setBackendError("");
+    if (projectId) {
+      try {
+        const payload: Record<string, unknown> = {
+          sessionId: debugStatus.sessionId,
+          projectId,
+          action,
+          frameId: debugStatus.frames[0]?.id ?? 0,
+        };
+        if (action === "setBreakpoints") {
+          payload.breakpoints = [{ id: "bp_ui", sourcePath: "src/Main.bas", line: 15, verified: true }];
+        }
+        const res = (await invokeDebugStep(payload)) as DebugSessionStatus;
+        setDebugStatus(res);
+      } catch (err) {
+        setBackendError(String(err));
+      }
+      return;
+    }
+    if (action === "stepOver" || action === "continue" || action === "terminate") {
+      setDebugStatus(stepMockDebugSession(debugStatus, action));
+    }
+  }
+
+  async function handleBatchRun() {
+    setBackendError("");
+    if (projectId) {
+      try {
+        const res = (await invokeBatchRun({
+          batchId: `batch_${Date.now()}`,
+          projectId,
+          runtime,
+          collisionPolicy,
+          items: [
+            { itemId: "item_1", sourcePath: "src/Main.bas", outputPath: "dist/Main.out" },
+            { itemId: "item_2", sourcePath: "src/Helper.bas", outputPath: "dist/Helper.out" },
+          ],
+          existingOutputs: ["dist/Main.out"],
+          operatorConfirmed: true,
+        })) as BatchRunResult;
+        setBatchResult(res);
+      } catch (err) {
+        setBackendError(String(err));
+      }
+      return;
+    }
+    setBatchResult(
+      runMockBatchClient(
+        collisionPolicy,
+        new Set(["dist/Main.out"]),
+        [
+          { itemId: "item_1", sourcePath: "src/Main.bas", outputPath: "dist/Main.out" },
+          { itemId: "item_2", sourcePath: "src/Helper.bas", outputPath: "dist/Helper.out" },
+        ],
+      ),
+    );
+  }
 
   return (
     <div className="sidebar-section" aria-label="Execution and Debugging">
@@ -47,6 +165,7 @@ export function ExecutionPanel({ onNavigateSource }: ExecutionPanelProps): React
         </select>
       </label>
       <p>Capability: <strong>{selectedDescriptor?.capabilityState}</strong> ({selectedDescriptor?.provenance})</p>
+      {backendError && <p role="alert">{backendError}</p>}
 
       {execState.recoveryBlocked && (
         <div role="alert">
@@ -62,7 +181,7 @@ export function ExecutionPanel({ onNavigateSource }: ExecutionPanelProps): React
           <label>Entry Point
             <input type="text" value={entryPoint} onChange={(e) => setEntryPoint(e.currentTarget.value)} />
           </label>
-          <button type="button" onClick={() => setExecState((s) => runMockExecution(s, runtime, entryPoint).nextState)}>
+          <button type="button" onClick={() => void handleRun()}>
             Execute (Mock)
           </button>
           {latestRun && (
@@ -84,16 +203,21 @@ export function ExecutionPanel({ onNavigateSource }: ExecutionPanelProps): React
 
       {tab === "debug" && (
         <div>
-          <button type="button" onClick={() => setDebugStatus(startMockDebugSession(runtime, entryPoint, []))}>
+          <p><strong>Simulated Debugging (Mock Only)</strong> — VBA programmatic debugging unsupported.</p>
+          <button type="button" onClick={() => void handleDebugStart()}>
             Start Mock Debug
           </button>
           {debugStatus && (
             <div>
               <p>Debug State: <strong>{debugStatus.state}</strong> ({debugStatus.provenance})</p>
               <p>{debugStatus.message}</p>
-              <button type="button" onClick={() => setDebugStatus((d) => d && stepMockDebugSession(d, "stepOver"))}>Step Over</button>
-              <button type="button" onClick={() => setDebugStatus((d) => d && stepMockDebugSession(d, "continue"))}>Continue</button>
-              <button type="button" onClick={() => setDebugStatus((d) => d && stepMockDebugSession(d, "terminate"))}>Terminate</button>
+              <button type="button" onClick={() => void handleDebugStep("stepOver")}>Step Over</button>
+              <button type="button" onClick={() => void handleDebugStep("stepInto")}>Step Into</button>
+              <button type="button" onClick={() => void handleDebugStep("stepOut")}>Step Out</button>
+              <button type="button" onClick={() => void handleDebugStep("continue")}>Continue</button>
+              <button type="button" onClick={() => void handleDebugStep("pause")}>Pause</button>
+              <button type="button" onClick={() => void handleDebugStep("setBreakpoints")}>Set Breakpoint</button>
+              <button type="button" onClick={() => void handleDebugStep("terminate")}>Terminate</button>
               <ul>
                 {debugStatus.frames.map((f) => (
                   <li key={f.id}>
@@ -120,12 +244,7 @@ export function ExecutionPanel({ onNavigateSource }: ExecutionPanelProps): React
               <option value="overwriteWithApproval">Overwrite (with approval)</option>
             </select>
           </label>
-          <button type="button" onClick={() => setBatchResult(
-            runMockBatchClient(collisionPolicy, new Set(["dist/a.out"]), [
-              { itemId: "item_1", sourcePath: "src/a.bas", outputPath: "dist/a.out" },
-              { itemId: "item_2", sourcePath: "src/b.bas", outputPath: "dist/b.out" },
-            ])
-          )}>
+          <button type="button" onClick={() => void handleBatchRun()}>
             Run Mock Batch
           </button>
           {batchResult && (

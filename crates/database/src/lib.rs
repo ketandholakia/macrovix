@@ -11,6 +11,8 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+pub mod execution;
+
 static MIGRATOR: Migrator = sqlx::migrate!("../../migrations");
 pub type StoreError = Box<dyn Error + Send + Sync>;
 

@@ -646,6 +646,7 @@ mod tests {
             gate_log: None,
             gate_sequence: std::sync::atomic::AtomicU64::new(0),
             language_indexes: std::sync::Mutex::new(std::collections::BTreeMap::new()),
+            execution_state: Mutex::new(crate::execution_commands::ExecutionHostState::default()),
         };
         // Unknown workspace: everything is refused.
         assert!(authorize_workbench(&studio, false).await.is_err());

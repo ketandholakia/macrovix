@@ -1,4 +1,5 @@
 pub mod batch;
+pub mod containment_proto;
 pub mod limits;
 pub mod mock_dap;
 pub mod mock_runtime;
@@ -12,12 +13,16 @@ use state::ExecutionAuthContext;
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::atomic::AtomicBool;
 
+pub const MAX_RETAINED_IDS: usize = 1_024;
+
 #[derive(Debug, Default)]
 pub struct ExecutionManager {
     active_runs: usize,
     recovery_blocked: bool,
     history: VecDeque<ExecutionResult>,
     seen_execution_ids: BTreeSet<String>,
+    seen_order: VecDeque<String>,
+    unresolved_recovery_ids: BTreeSet<String>,
     pending_queue: VecDeque<String>,
 }
 
@@ -40,6 +45,7 @@ impl ExecutionManager {
 
     pub fn enqueue(&mut self, execution_id: &str) -> Result<(), &'static str> {
         if self.seen_execution_ids.contains(execution_id)
+            || self.unresolved_recovery_ids.contains(execution_id)
             || self.pending_queue.iter().any(|id| id == execution_id)
         {
             return Err("Duplicate execution identifier rejected.");
@@ -67,11 +73,19 @@ impl ExecutionManager {
         self.active_runs = self.active_runs.saturating_sub(1);
     }
 
-    pub fn reconcile_recovery(&mut self, operator_confirmed: bool) -> Result<(), &'static str> {
-        if !operator_confirmed {
-            return Err("Operator confirmation required to clear recovery state.");
+    pub fn reconcile_recovery_with_evidence(
+        &mut self,
+        evidence_kind: &str,
+        evidence_digest: &str,
+    ) -> Result<(), &'static str> {
+        if evidence_kind.trim().is_empty()
+            || evidence_digest.len() != 64
+            || !evidence_digest.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err("Verifiable recovery evidence kind and 64-char SHA-256 digest required.");
         }
         self.recovery_blocked = false;
+        self.unresolved_recovery_ids.clear();
         Ok(())
     }
 
@@ -84,17 +98,29 @@ impl ExecutionManager {
         if self.recovery_blocked {
             return Err("Execution blocked until unresolved UNKNOWN outcome is reconciled.");
         }
-        if self.seen_execution_ids.contains(&request.execution_id) {
+        if self.seen_execution_ids.contains(&request.execution_id)
+            || self.unresolved_recovery_ids.contains(&request.execution_id)
+        {
             return Err("Duplicate execution identifier rejected.");
         }
         self.acquire_slot()?;
+        if self.seen_order.len() >= MAX_RETAINED_IDS
+            && let Some(evicted) = self.seen_order.pop_front()
+            && !self.unresolved_recovery_ids.contains(&evicted)
+        {
+            self.seen_execution_ids.remove(&evicted);
+        }
         self.seen_execution_ids.insert(request.execution_id.clone());
+        self.seen_order.push_back(request.execution_id.clone());
+
         let provider = MockRuntimeProvider;
         let result = provider.execute(request, auth, cancel);
         self.release_slot();
 
         if result.recovery_required {
             self.recovery_blocked = true;
+            self.unresolved_recovery_ids
+                .insert(request.execution_id.clone());
         }
         if self.history.len() >= MAX_HISTORY_RUNS {
             self.history.pop_front();

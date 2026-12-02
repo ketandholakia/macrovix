@@ -1,7 +1,7 @@
 # Phase 5 — T5-09 Production Permission, Authorization & Migration Review Package (PROPOSED, INACTIVE)
 
-Status: **PROPOSED — NOT REGISTERED, NOT GRANTED, NOT ACTIVE.**
-Active production ACL remains **exactly 33** in [main.json](file:///d:/ketan/github/macrovix/apps/studio/src-tauri/capabilities/main.json).
+Status: **STAGE A ACTIVE (`33 -> 39` ACL, `0007_execution_runtime.sql` mock-only applied); STAGE B (`gms_inspect`, `execute_runtime`, `execute_native`) PROPOSED — NOT ACTIVE.**
+Active production ACL is **39** in [main.json](file:///d:/ketan/github/macrovix/apps/studio/src-tauri/capabilities/main.json) (`main` window only).
 
 ## 1. Literal Capability Diff (Proposed Only — NOT Applied)
 

@@ -12,6 +12,7 @@ use std::time::SystemTime;
 use tauri::{Manager, State, Url, WebviewWindowBuilder};
 use tokio::sync::Mutex;
 
+mod execution_commands;
 mod git_commands;
 mod git_mutation_commands;
 mod language_commands;
@@ -45,6 +46,8 @@ struct Studio {
     language_indexes: std::sync::Mutex<
         std::collections::BTreeMap<String, macrovix_workbench::language_index::WorkspaceIndex>,
     >,
+    /// Stage A mock execution, debug, and batch coordinator.
+    execution_state: Mutex<execution_commands::ExecutionHostState>,
 }
 
 impl Studio {
@@ -292,6 +295,10 @@ fn main() {
                     })?;
             tauri::async_runtime::block_on(store.ensure_workspace(WORKSPACE, &directory))
                 .map_err(|_| std::io::Error::other("Could not register the local workspace."))?;
+            let _ =
+                tauri::async_runtime::block_on(store.reconcile_interrupted_runs_on_startup(
+                    macrovix_database::execution::now_unix_ms(),
+                ));
             app.manage(Studio {
                 store,
                 data_directory: directory.clone(),
@@ -308,6 +315,7 @@ fn main() {
                 .map(std::sync::Arc::new),
                 gate_sequence: std::sync::atomic::AtomicU64::new(0),
                 language_indexes: std::sync::Mutex::new(std::collections::BTreeMap::new()),
+                execution_state: Mutex::new(execution_commands::ExecutionHostState::default()),
             });
 
             let config = app
@@ -356,6 +364,12 @@ fn main() {
             visual_commands::form_resolve_events,
             visual_commands::workflow_validate,
             visual_commands::workflow_simulate,
+            execution_commands::execution_run,
+            execution_commands::execution_cancel,
+            execution_commands::execution_status,
+            execution_commands::debug_session_start,
+            execution_commands::debug_session_step,
+            execution_commands::batch_run,
         ])
         .run(tauri::generate_context!())
         .expect("Studio desktop runtime");
@@ -438,8 +452,14 @@ mod security_tests {
         assert_eq!(
             permissions,
             [
+                "allow-batch-run",
                 "allow-connect-mock",
+                "allow-debug-session-start",
+                "allow-debug-session-step",
                 "allow-disconnect-mock",
+                "allow-execution-cancel",
+                "allow-execution-run",
+                "allow-execution-status",
                 "allow-form-resolve-events",
                 "allow-form-validate",
                 "allow-git-commit",
@@ -624,12 +644,22 @@ mod security_tests {
             "form_resolve_events",
             "workflow_validate",
             "workflow_simulate",
+            "execution_run",
+            "execution_cancel",
+            "execution_status",
+            "debug_session_start",
+            "debug_session_step",
+            "batch_run",
         ] {
             assert!(
                 build.contains(&format!(r#""{command}""#)),
                 "{command} missing from the manifest"
             );
         }
+        assert!(
+            !build.contains("gms_inspect"),
+            "gms_inspect must remain inactive in Stage A"
+        );
     }
 
     /// The T3-07 language commands are individually granted, main-window only,
@@ -708,7 +738,7 @@ mod security_tests {
             assert!(main.contains(&format!("git_mutation_commands::{command}")));
         }
         assert!(!build.contains(r#""git_file_history""#));
-        assert_eq!(capabilities["permissions"].as_array().unwrap().len(), 33);
+        assert_eq!(capabilities["permissions"].as_array().unwrap().len(), 39);
     }
 
     /// The registry admission gate as wired into `connect_mock`: a mock report stays

@@ -17,6 +17,7 @@ macrovix-security = { path = "../../../crates/security" }
 macrovix-protocol = { path = "../../../crates/protocol" }
 macrovix-workbench = { path = "../../../crates/workbench" }
 macrovix-workflow-engine = { path = "../../../crates/workflow-engine" }
+macrovix-execution-manager = { path = "../../../crates/execution-manager" }
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync"] }
