@@ -1,6 +1,6 @@
 # MacroVix — Backlog
 
-Status: Phase 0–3 COMPLETE ([ADR-031](adr/ADR-031.md), [ADR-034](adr/ADR-034.md), [ADR-036](adr/ADR-036.md), [ADR-039](adr/ADR-039.md)); Phase 4 READY FOR EXIT DECISION ([PHASE_04_EXIT_REVIEW.md](PHASE_04_EXIT_REVIEW.md), proposed [ADR-040](adr/ADR-040.md)). Native capabilities require qualification.
+Status: Phase 0–3 COMPLETE ([ADR-031](adr/ADR-031.md), [ADR-034](adr/ADR-034.md), [ADR-036](adr/ADR-036.md), [ADR-039](adr/ADR-039.md)); Phase 4 IN PROGRESS (`T4-01`..`T4-11` accepted; `T4-12` pending interactive shutdown qualification). Native capabilities require qualification.
 
 | ID | Phase | Task | Status |
 |---|---|---|---|

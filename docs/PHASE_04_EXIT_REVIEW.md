@@ -1,6 +1,6 @@
 # Phase 4 — Exit review
 
-Status: **GO RECOMMENDED** for Phase 4 exit and Phase 5 planning, subject to operator acceptance ([ADR-040](adr/ADR-040.md)). Phase 5 implementation has not started.
+Status: **NO-GO (T4-12 IN PROGRESS)** — `T4-01`..`T4-11` accepted; Phase 4 formal closure and [ADR-040](adr/ADR-040.md) remain **pending interactive operator desktop-shutdown qualification** (`scripts/verify.ps1` and `scripts/clean-checkout-verify.ps1`). Phase 5 is **not** authorized.
 
 ## Scope delivered (`T4-01`..`T4-12`)
 
@@ -24,7 +24,8 @@ Status: **GO RECOMMENDED** for Phase 4 exit and Phase 5 planning, subject to ope
 - **Real-window acceptance**: `visual-acceptance.mjs` **11/11 PASS** (screenshots `docs/evidence/phase-04/form-designer.png`, `workflow-designer.png`); preserved baselines: `desktop-workbench.mjs` **71/71**, `git-inspection-acceptance.mjs` **6/6**, `git-mutation-acceptance.mjs` **19/19**, `desktop-ui.mjs` PASS, `desktop-mock.mjs` PASS.
 - **Contracts & Frontend**: `Test-Phase04Contracts.ps1` PASS, `pnpm lint` PASS, `pnpm typecheck` PASS, `pnpm test` (`@macrovix/protocol` 13/13, `@macrovix/studio` 42/42) PASS, `MacroVix.Protocol.Tests` PASS (`dotnet build -warnaserror` 0 warnings).
 - **Rust workspace**: `cargo fmt --all --check` PASS, `cargo clippy --locked --workspace --all-targets -- -D warnings` PASS, `cargo test --locked --workspace` PASS (`database` 5, `ipc-client` 1+11 ignored [10/10 via `--ignored`], `platform-core` 14, `protocol` 6, `security` 4, `vba-language` 56, `workbench` 155+1 ignored, `workflow-engine` 6), `cargo test --locked -p macrovix-studio` **30/30 PASS**.
-- **Fresh-clone (`69036ff45f792b857414981c4e4a9c5f28a49aa2`)**: `scripts/clean-checkout-verify.ps1` cloned cleanly and passed `doctor.ps1`, `pnpm` checks, contract fixtures, `.NET` build/tests, and `tauri build --no-bundle`, stopping at `scripts/desktop-smoke.ps1:70` (`Studio ignored WM_CLOSE and was killed.`, observed in the non-interactive agent shell when `Start-Process` waits on `MainWindowTitle`; all 6 Playwright-over-WebView2 real-window suites passed against the same binaries).
+- **Fresh-clone & shutdown diagnosis (`72d758c` vs `69036ff`)**: Controlled comparison in Antigravity's background PowerShell environment showed **both** Phase 3 (`72d758c`: `MainWindowHandle=32706044`, `MainWindowTitle=''`, `CloseMainWindow=True`, `WaitForExit(10000)=False`) and Phase 4 (`69036ff`: `MainWindowHandle=55121798`, `MainWindowTitle=''`, `CloseMainWindow=True`, `WaitForExit(5000)=False`) fail identically at `scripts/desktop-smoke.ps1:70`. There is no Phase 4 application regression; `scripts/desktop-smoke.ps1` requires an interactive Windows desktop terminal. `T4-12` remains **IN PROGRESS** until the operator runs `scripts/verify.ps1` and `scripts/clean-checkout-verify.ps1` interactively.
+- **Post-review Rust hardening**: `workbench_save_document` now enforces Rust Form/Workflow IR validation on `.form.json` / `.workflow.json` saves (`visual_documents_cannot_bypass_validation_on_save` PASS); `workflow_simulate` enforces a bounded 2-slot `SIMULATION_SEMAPHORE` (`macrovix-studio` **31/31 PASS**).
 
 ## Native exclusions & deferred items
 
@@ -32,4 +33,4 @@ Status: **GO RECOMMENDED** for Phase 4 exit and Phase 5 planning, subject to ope
 
 ## Recommendation
 
-Recommend **GO** for closing Phase 4 and beginning **Phase 5 planning** after operator acceptance.
+**NO-GO for formal Phase 4 closure** until `T4-12` (`scripts/verify.ps1` and `scripts/clean-checkout-verify.ps1` including `scripts/desktop-smoke.ps1`) exits **0** in an interactive Windows desktop PowerShell 7.5+ session. Do not start Phase 5.

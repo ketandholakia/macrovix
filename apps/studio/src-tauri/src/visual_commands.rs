@@ -30,6 +30,9 @@ use macrovix_workflow_engine::{
 use serde_json::Value;
 use std::sync::atomic::AtomicBool;
 use tauri::State;
+use tokio::sync::Semaphore;
+
+static SIMULATION_SEMAPHORE: Semaphore = Semaphore::const_new(2);
 
 fn validate_project_and_path(project_id: &str, relative_path: &str) -> Result<(), &'static str> {
     if project_id.trim().is_empty() || project_id.len() > 64 {
@@ -117,6 +120,9 @@ pub(crate) async fn workflow_simulate_inner(
     let val: Value = serde_json::to_value(&request).map_err(|_| "Invalid request payload.")?;
     check_visual_value("WorkflowSimulateRequest", &val).map_err(|_| "Invalid request payload.")?;
 
+    let _permit = SIMULATION_SEMAPHORE
+        .try_acquire()
+        .map_err(|_| "Too many concurrent workflow simulations.")?;
     let content = request.content;
     let max_steps = request.max_steps.clamp(1, MAX_INTERPRETER_STEPS);
     tokio::task::spawn_blocking(move || {
@@ -275,6 +281,22 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(sim.status, "unsupported");
+
+            // Bounded simulation concurrency (> 2 permits rejected)
+            let _p1 = SIMULATION_SEMAPHORE.try_acquire().unwrap();
+            let _p2 = SIMULATION_SEMAPHORE.try_acquire().unwrap();
+            let err_conc = workflow_simulate_inner(
+                &studio,
+                WorkflowSimulateRequest {
+                    project_id: "proj_1".to_string(),
+                    relative_path: "workflows/c.workflow.json".to_string(),
+                    content: "{}".to_string(),
+                    max_steps: 10,
+                },
+            )
+            .await
+            .unwrap_err();
+            assert!(err_conc.contains("concurrent"));
 
             let _ = std::fs::remove_dir_all(&dir);
         });

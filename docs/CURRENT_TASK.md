@@ -1,8 +1,8 @@
-# Current task - Phase 4 exit review (Phase 5 not started)
+# Current task - Phase 4 T4-12 qualification (Phase 4 NO-GO, Phase 5 not started)
 
-**Phase 0–3 COMPLETE. Phase 4 `T4-01`..`T4-12` implementation and verification are complete; exit decision is pending ([PHASE_04_EXIT_REVIEW.md](PHASE_04_EXIT_REVIEW.md), proposed [ADR-040](adr/ADR-040.md)). Active production ACL is 33 (`main` window only).**
+**Phase 0–3 COMPLETE. Phase 4 `T4-01`..`T4-11` accepted; `T4-12` IN PROGRESS (NO-GO for formal closure until interactive `scripts/verify.ps1` and `scripts/clean-checkout-verify.ps1` pass). [ADR-040](adr/ADR-040.md) remains proposed. Active production ACL is 33 (`main` window only).**
 
-**Recommendation:** **GO** for Phase 4 exit and Phase 5 planning, subject to operator acceptance. Do not begin Phase 5 implementation before the exit decision.
+**Next:** Operator interactive run of `scripts/verify.ps1` and `scripts/clean-checkout-verify.ps1` to qualify `scripts/desktop-smoke.ps1` graceful `WM_CLOSE` shutdown. Do not start Phase 5.
 
 T3-07 delivered and verified: five approved read-only language commands (exact allowlist 18 → 23, main window, zero filesystem scope), Rust-side authorization, buffer-version and sequence-gated diagnostics, Monaco markers/completion/hover/signature/workspace symbols over the existing model registry, 54/54 real-window checks, `verify.ps1` exit 0, Phase 0 regression 141/141.
 

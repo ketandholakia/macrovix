@@ -1,6 +1,6 @@
 # MacroVix implementation progress
 
-**Phase 0: COMPLETE. Phase 1: COMPLETE (closed 2026-11-30, [ADR-034](adr/ADR-034.md)). Phase 2: COMPLETE (closed 2026-11-30, [ADR-036](adr/ADR-036.md)). Phase 3: COMPLETE (closed 2026-12-02, [ADR-039](adr/ADR-039.md)). Phase 4: READY FOR EXIT DECISION (`T4-01`..`T4-12` complete; [PHASE_04_EXIT_REVIEW.md](PHASE_04_EXIT_REVIEW.md), proposed [ADR-040](adr/ADR-040.md)).**
+**Phase 0: COMPLETE. Phase 1: COMPLETE (closed 2026-11-30, [ADR-034](adr/ADR-034.md)). Phase 2: COMPLETE (closed 2026-11-30, [ADR-036](adr/ADR-036.md)). Phase 3: COMPLETE (closed 2026-12-02, [ADR-039](adr/ADR-039.md)). Phase 4: IN PROGRESS (`T4-01`..`T4-11` accepted; `T4-12` pending interactive desktop-shutdown qualification; [PHASE_04_EXIT_REVIEW.md](PHASE_04_EXIT_REVIEW.md), proposed [ADR-040](adr/ADR-040.md)).**
 
 | Date | Task | Result |
 |---|---|---|

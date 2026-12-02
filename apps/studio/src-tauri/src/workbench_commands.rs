@@ -394,6 +394,28 @@ pub(crate) async fn workbench_create_project(
     }))
 }
 
+pub(crate) fn validate_visual_save_bytes(
+    relative_path: &str,
+    content: &[u8],
+) -> Result<(), &'static str> {
+    if relative_path.ends_with(".form.json") {
+        let text =
+            std::str::from_utf8(content).map_err(|_| "Form document must be valid UTF-8.")?;
+        let (_, res) = macrovix_workbench::forms::validate_form_json(text);
+        if !res.valid {
+            return Err("Form document failed validation.");
+        }
+    } else if relative_path.ends_with(".workflow.json") {
+        let text =
+            std::str::from_utf8(content).map_err(|_| "Workflow document must be valid UTF-8.")?;
+        let (_, res) = macrovix_workflow_engine::validate_workflow_json(text);
+        if !res.valid {
+            return Err("Workflow document failed validation.");
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub(crate) async fn workbench_save_document(
     studio: State<'_, Studio>,
@@ -402,6 +424,7 @@ pub(crate) async fn workbench_save_document(
     authorize_workbench(&studio, true).await?;
     validate_relative(&args.relative_path)?;
     validate_bytes(&args.content)?;
+    validate_visual_save_bytes(&args.relative_path, &args.content)?;
     let service = project_service(&studio, &args.project_id).await?;
     let revision = service
         .save_document(
@@ -696,5 +719,26 @@ mod tests {
         studio.store.revoke_grant(expired).await.unwrap();
         studio.store.close().await;
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn visual_documents_cannot_bypass_validation_on_save() {
+        assert!(validate_visual_save_bytes("forms/bad.form.json", b"{}").is_err());
+        assert!(validate_visual_save_bytes("workflows/bad.workflow.json", b"{}").is_err());
+        assert!(
+            validate_visual_save_bytes(
+                "forms/ok.form.json",
+                br#"{"schemaVersion":1,"id":"f1","name":"F","title":"F","width":100,"height":100,"controls":[]}"#
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_visual_save_bytes(
+                "workflows/ok.workflow.json",
+                br#"{"schemaVersion":1,"id":"w1","nodes":[],"edges":[]}"#
+            )
+            .is_ok()
+        );
+        assert!(validate_visual_save_bytes("src/Main.bas", b"Sub Foo()\nEnd Sub").is_ok());
     }
 }

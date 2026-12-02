@@ -32,10 +32,10 @@ Exit gate: Version-aware diagnostics and completion — **satisfied**: 71 real-w
 Dependency: Phase 2 exit gate — **satisfied**.
 
 ## Phase 4 — Visual tools
-Status: **READY FOR EXIT DECISION.** `T4-01`..`T4-12` implementation and verification are complete; [PHASE_04_EXIT_REVIEW.md](PHASE_04_EXIT_REVIEW.md) recommends GO for Phase 5 planning. Phase 5 implementation has not started.
+Status: **IN PROGRESS (`T4-01`..`T4-11` accepted; `T4-12` pending interactive desktop-shutdown qualification).** [PHASE_04_EXIT_REVIEW.md](PHASE_04_EXIT_REVIEW.md) records **NO-GO** for formal closure until `scripts/verify.ps1` and `scripts/clean-checkout-verify.ps1` exit 0 interactively; [ADR-040](adr/ADR-040.md) remains proposed. Phase 5 is not authorized.
 Scope: Form IR/runtime, graph editor/interpreter.
 
-Exit gate: Validated visual automation — **satisfied**: 11/11 visual acceptance, 71/71 workbench, 6/6 Git inspection, 19/19 Git mutation, 30/30 Studio ACL (33 entries), `workflow-engine` 6/6, `forms` 4/4.
+Exit gate: Validated visual automation (`T4-01`..`T4-11` verified; `T4-12` full `verify.ps1` / `clean-checkout-verify.ps1` pending interactive run).
 
 Dependency: Phase 3 exit gate — **satisfied**.
 
