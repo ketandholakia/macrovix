@@ -76,4 +76,11 @@ With `.NET 10.0.15` (`MacroVix.SyntheticWorker.dll`) and `Node v26.13.1` (`synth
 
 Preserving the accepted `.NET 10.0.15` and `Node v26.13.1` synthetic worker qualification, the next independently approvable milestone is **offline `execute_runtime` authorization and artifact-bound consent wiring for `.NET` and `Node.js` synthetic workers only**:
 - Wire `execute_runtime` grant + `Trusted` workspace + `(workspace_id, actor, runtime, artifact_or_source_sha256, arguments_summary, context_id)` digest re-verification into `ExecutionManager` / `crates/database` (`execution_runs`) without adding new migrations.
+- **Remaining production consent requirements (not yet activated):**
+  - Trusted backend consent issuance (UI cannot mint or forge consent records).
+  - Exact runtime and artifact identity binding.
+  - Atomic single-use consent consumption and persistent replay protection across Studio restarts (persisted in SQLite, not in-memory only).
+  - Revocation and expiry checks re-evaluated at dispatch time.
+  - Protection against artifact replacement between fingerprint verification and execution (eliminating TOCTOU races via immutable/locked staging or handle-verified execution).
+  - Durable recovery integration (`execution_runs` + `VerifiedProcessTermination` / `RecoveryWitnessToken`).
 - Keep Python (`Python 3.13.17`), `debugpy`, and `netcoredbg` uninstalled, keep Node `--inspect` disabled, and keep arbitrary user-script execution disabled.

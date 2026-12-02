@@ -7,6 +7,8 @@
     Uses verified VGCoreAuto.tlb signatures:
       IVGGMSProjects.Load(VT_BSTR FileName, VT_BOOL CopyFile=false, VT_BOOL ForAllUsers=false) -> VT_PTR (IVGGMSProject*)
       IVGGMSProject.Unload() -> VT_VOID
+    Bounded startup readiness (<= 15s monotonic deadline) applies ONLY to initial
+    Application.Version reads; MutationFailFast mode is enforced before Load/Unload.
     Zero Application.VBE access, zero VBA execution, zero user-project modification.
 #>
 [CmdletBinding()]
@@ -30,6 +32,13 @@ using System.Threading;
 
 namespace MacroVixNq03b
 {
+    public enum ComFilterMode
+    {
+        StartupReadiness = 0,
+        ReadOnly = 1,
+        MutationFailFast = 2
+    }
+
     [ComImport, Guid("00000016-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     internal interface IMessageFilter
     {
@@ -38,10 +47,40 @@ namespace MacroVixNq03b
         [PreserveSig] int MessagePending(IntPtr hTaskCallee, int dwTickCount, int dwPendingType);
     }
 
-    internal sealed class FailFastMessageFilter : IMessageFilter
+    internal sealed class ScopedMessageFilter : IMessageFilter
     {
+        private readonly Stopwatch _sw;
+        private readonly int _startupDeadlineMs;
+        public ComFilterMode Mode { get; set; } = ComFilterMode.StartupReadiness;
+
+        public ScopedMessageFilter(Stopwatch sw, int startupDeadlineMs)
+        {
+            _sw = sw;
+            _startupDeadlineMs = startupDeadlineMs;
+        }
+
         public int HandleInComingCall(int dwCallType, IntPtr hTaskCaller, int dwTickCount, IntPtr lpInterfaceInfo) => 0;
-        public int RetryRejectedCall(IntPtr hTaskCallee, int dwTickCount, int dwRejectType) => -1; // Fail fast, no retry
+
+        public int RetryRejectedCall(IntPtr hTaskCallee, int dwTickCount, int dwRejectType)
+        {
+            if (Mode == ComFilterMode.MutationFailFast)
+            {
+                return -1; // Never retry mutations
+            }
+            if (dwRejectType == 2 /* SERVERCALL_RETRYLATER */)
+            {
+                if (Mode == ComFilterMode.StartupReadiness && (_sw.ElapsedMilliseconds + 150) < _startupDeadlineMs)
+                {
+                    return 150;
+                }
+                if (Mode == ComFilterMode.ReadOnly && dwTickCount < 2500)
+                {
+                    return 150;
+                }
+            }
+            return -1; // Let outer readiness loop handle RPC_E_CALL_REJECTED or fail fast
+        }
+
         public int MessagePending(IntPtr hTaskCallee, int dwTickCount, int dwPendingType) => 2; // PENDINGMSG_WAITDEFPROCESS
     }
 
@@ -55,11 +94,33 @@ namespace MacroVixNq03b
         public bool FilterRestored { get; set; }
         public ApartmentState WorkerApartmentState { get; set; }
         public bool UncertainMutation { get; set; }
+        public int ReadinessAttempts { get; set; }
+        public double ReadinessElapsedMs { get; set; }
+        public int ActivationAttempts { get; set; }
+        public int LoadAttempts { get; set; }
+        public int UnloadAttempts { get; set; }
+        public ComFilterMode FilterModeBeforeMutation { get; set; }
     }
 
     public static class Runner
     {
         private static readonly Guid Corel23Clsid = new Guid("6A5C0002-73E0-4955-850D-3E7D59090A50");
+        public const int HResultRpcCallRejected = unchecked((int)0x80010001);
+        public const int HResultServerCallRetryLater = unchecked((int)0x8001010A);
+        public const int HResultServerFault = unchecked((int)0x80010105);
+        public const int DefaultStartupDeadlineMs = 15000;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MSG
+        {
+            public IntPtr hwnd;
+            public uint message;
+            public IntPtr wParam;
+            public IntPtr lParam;
+            public uint time;
+            public int ptX;
+            public int ptY;
+        }
 
         [DllImport("ole32.dll")]
         private static extern int CoRegisterMessageFilter(IMessageFilter newFilter, out IMessageFilter oldFilter);
@@ -69,6 +130,24 @@ namespace MacroVixNq03b
 
         [DllImport("user32.dll")]
         private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll")]
+        private static extern bool PeekMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
+
+        [DllImport("user32.dll")]
+        private static extern bool TranslateMessage([In] ref MSG lpMsg);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr DispatchMessage([In] ref MSG lpMsg);
+
+        private static void PumpStaMessages()
+        {
+            while (PeekMessage(out MSG msg, IntPtr.Zero, 0, 0, 1 /* PM_REMOVE */))
+            {
+                TranslateMessage(ref msg);
+                DispatchMessage(ref msg);
+            }
+        }
 
         private static object GetProp(object target, string name) =>
             target.GetType().InvokeMember(name, BindingFlags.GetProperty, null, target, null);
@@ -96,15 +175,95 @@ namespace MacroVixNq03b
             return fullCand.StartsWith(fullDir, StringComparison.OrdinalIgnoreCase);
         }
 
+        public static string ProbeStartupReadiness(
+            Func<string> readVersion,
+            Stopwatch sw,
+            int deadlineMs,
+            int delayBetweenMs,
+            List<string> messages,
+            out int attempts,
+            out int exitCode)
+        {
+            attempts = 0;
+            exitCode = 0;
+            while (true)
+            {
+                attempts++;
+                try
+                {
+                    string ver = readVersion();
+                    messages.Add($"READINESS_ATTEMPT={attempts} STATUS=OK ELAPSED_MS={sw.Elapsed.TotalMilliseconds:F2} VERSION={ver}");
+                    return ver;
+                }
+                catch (TargetInvocationException tie) when (tie.InnerException is COMException cex)
+                {
+                    int hr = cex.HResult;
+                    messages.Add($"READINESS_ATTEMPT={attempts} HRESULT=0x{hr:X8} ELAPSED_MS={sw.Elapsed.TotalMilliseconds:F2}");
+                    if (hr == HResultServerFault)
+                    {
+                        messages.Add("READINESS_ABORT=RPC_E_SERVERFAULT (immediate fail-closed, no retry)");
+                        exitCode = 8;
+                        return null;
+                    }
+                    if (hr != HResultRpcCallRejected && hr != HResultServerCallRetryLater)
+                    {
+                        messages.Add($"READINESS_ABORT=UNEXPECTED_HRESULT 0x{hr:X8} (fail-closed, no retry)");
+                        exitCode = 9;
+                        return null;
+                    }
+                }
+                catch (COMException cex)
+                {
+                    int hr = cex.HResult;
+                    messages.Add($"READINESS_ATTEMPT={attempts} HRESULT=0x{hr:X8} ELAPSED_MS={sw.Elapsed.TotalMilliseconds:F2}");
+                    if (hr == HResultServerFault)
+                    {
+                        messages.Add("READINESS_ABORT=RPC_E_SERVERFAULT (immediate fail-closed, no retry)");
+                        exitCode = 8;
+                        return null;
+                    }
+                    if (hr != HResultRpcCallRejected && hr != HResultServerCallRetryLater)
+                    {
+                        messages.Add($"READINESS_ABORT=UNEXPECTED_HRESULT 0x{hr:X8} (fail-closed, no retry)");
+                        exitCode = 9;
+                        return null;
+                    }
+                }
+
+                if (sw.ElapsedMilliseconds >= deadlineMs)
+                {
+                    messages.Add($"READINESS_ABORT=DEADLINE_EXHAUSTED ({deadlineMs} ms)");
+                    exitCode = 7;
+                    return null;
+                }
+
+                int remaining = deadlineMs - (int)sw.ElapsedMilliseconds;
+                int sleepMs = Math.Min(delayBetweenMs, Math.Max(1, remaining));
+                Thread.Sleep(sleepMs);
+                PumpStaMessages();
+            }
+        }
+
         public static QualificationResult Run(string scratchPath, string expectedName, string expectedSha, string recoveryMarkerPath)
         {
             return RunStaCore(scratchPath, expectedName, expectedSha, recoveryMarkerPath, null);
         }
 
-        public static QualificationResult RunSynthetic(Func<Action<string>, int> syntheticOperation)
+        public static QualificationResult RunSynthetic(Func<ScopedMessageFilterAccessor, Action<string>, QualificationResult, int> syntheticOperation)
         {
             if (syntheticOperation == null) throw new ArgumentNullException(nameof(syntheticOperation));
             return RunStaCore(null, null, null, null, syntheticOperation);
+        }
+
+        public sealed class ScopedMessageFilterAccessor
+        {
+            private readonly ScopedMessageFilter _filter;
+            internal ScopedMessageFilterAccessor(ScopedMessageFilter filter) { _filter = filter; }
+            public ComFilterMode Mode
+            {
+                get => _filter.Mode;
+                set => _filter.Mode = value;
+            }
         }
 
         private static QualificationResult RunStaCore(
@@ -112,7 +271,7 @@ namespace MacroVixNq03b
             string expectedName,
             string expectedSha,
             string recoveryMarkerPath,
-            Func<Action<string>, int> syntheticOperation)
+            Func<ScopedMessageFilterAccessor, Action<string>, QualificationResult, int> syntheticOperation)
         {
             var result = new QualificationResult();
             var messages = new List<string>();
@@ -122,28 +281,53 @@ namespace MacroVixNq03b
                 var owned = new List<object>();
                 IMessageFilter prevFilter = null;
                 bool filterRegistered = false;
+                var readinessSw = new Stopwatch();
+                var filter = new ScopedMessageFilter(readinessSw, DefaultStartupDeadlineMs);
                 try
                 {
-                    if (syntheticOperation != null)
-                    {
-                        result.ExitCode = syntheticOperation(msg => messages.Add(msg));
-                        return;
-                    }
-
-                    int fhr = CoRegisterMessageFilter(new FailFastMessageFilter(), out prevFilter);
+                    int fhr = CoRegisterMessageFilter(filter, out prevFilter);
                     filterRegistered = (fhr == 0);
                     messages.Add($"FILTER_REGISTER_HR=0x{fhr:X8} PREV_PRESENT={prevFilter != null}");
 
+                    if (syntheticOperation != null)
+                    {
+                        result.ExitCode = syntheticOperation(new ScopedMessageFilterAccessor(filter), msg => messages.Add(msg), result);
+                        return;
+                    }
+
                     Guid clsid = Corel23Clsid;
                     Guid iid = new Guid("00020400-0000-0000-C000-000000000046"); // IDispatch
-                    var sw = Stopwatch.StartNew();
+                    var actSw = Stopwatch.StartNew();
+                    result.ActivationAttempts = 1;
                     int hr = CoCreateInstance(ref clsid, IntPtr.Zero, 4 /* CLSCTX_LOCAL_SERVER */, ref iid, out object app);
-                    sw.Stop();
-                    messages.Add($"COCREATE_HR=0x{hr:X8} ELAPSED_MS={sw.Elapsed.TotalMilliseconds:F2}");
+                    actSw.Stop();
+                    messages.Add($"COCREATE_HR=0x{hr:X8} ELAPSED_MS={actSw.Elapsed.TotalMilliseconds:F2} ATTEMPTS=1");
                     if (hr != 0 || app == null) { result.ExitCode = 3; return; }
                     owned.Add(app);
 
-                    string version = Convert.ToString(GetProp(app, "Version"));
+                    // Bounded startup readiness window (max 15,000 ms) for Version property only
+                    readinessSw.Start();
+                    filter.Mode = ComFilterMode.StartupReadiness;
+                    string version = ProbeStartupReadiness(
+                        () => Convert.ToString(GetProp(app, "Version")),
+                        readinessSw,
+                        DefaultStartupDeadlineMs,
+                        250,
+                        messages,
+                        out int rAttempts,
+                        out int rExit);
+                    readinessSw.Stop();
+                    result.ReadinessAttempts = rAttempts;
+                    result.ReadinessElapsedMs = readinessSw.Elapsed.TotalMilliseconds;
+                    if (version == null)
+                    {
+                        result.ExitCode = rExit;
+                        return;
+                    }
+
+                    // Disable startup-specific retry behavior immediately after readiness
+                    filter.Mode = ComFilterMode.ReadOnly;
+
                     long hwndVal = Convert.ToInt64(GetProp(app, "AppWindow") != null ? GetProp(GetProp(app, "AppWindow"), "Handle") : 0);
                     uint ownerPid = 0;
                     if (hwndVal != 0) GetWindowThreadProcessId(new IntPtr(hwndVal), out ownerPid);
@@ -202,12 +386,17 @@ namespace MacroVixNq03b
                         }
                     }
 
-                    // Write durable qualification recovery marker before Load mutation
+                    // Enforce fail-fast mutation policy BEFORE Load or Unload
+                    filter.Mode = ComFilterMode.MutationFailFast;
+                    result.FilterModeBeforeMutation = filter.Mode;
+                    messages.Add($"MUTATION_FILTER_MODE={filter.Mode}");
+
                     File.WriteAllText(recoveryMarkerPath, $"{{\"stage\":\"before_load\",\"scratchPath\":\"{scratchPath.Replace("\\", "\\\\")}\",\"expectedSha\":\"{expectedSha}\",\"initialGmsCount\":{initialCount}}}");
                     messages.Add($"RECOVERY_MARKER_WRITTEN={recoveryMarkerPath}");
 
                     // IVGGMSProjects.Load(FileName, CopyFile=false, ForAllUsers=false)
                     result.UncertainMutation = true;
+                    result.LoadAttempts = 1;
                     object loaded = InvokeMethod(projects, "Load", scratchPath, false, false);
                     if (loaded == null)
                     {
@@ -238,6 +427,7 @@ namespace MacroVixNq03b
                     }
 
                     File.WriteAllText(recoveryMarkerPath, $"{{\"stage\":\"loaded_verified\",\"scratchPath\":\"{scratchPath.Replace("\\", "\\\\")}\",\"loadedName\":\"{loadedName}\"}}");
+                    result.UnloadAttempts = 1;
                     InvokeMethod(loaded, "Unload");
                     int finalCount = Convert.ToInt32(GetProp(projects, "Count"));
                     int finalDocs = Convert.ToInt32(GetProp(docs, "Count"));
@@ -343,13 +533,16 @@ if ($globalSha -ne $ExpectedGlobalGmsSha) { throw 'GlobalMacros.gms SHA mismatch
 if ($phase0BasSha -ne $ExpectedPhase0BasSha) { throw 'Phase 0 source fixture SHA mismatch' }
 if ($exportedBasSha -ne $ExpectedExportedBasSha) { throw 'Exported Phase 0 source SHA mismatch' }
 
-$exportedText = Get-Content -LiteralPath $ExportedBasPath -Raw
+$phase0Norm = (Get-Content -LiteralPath $Phase0BasPath -Raw) -replace "`r`n", "`n"
+$exportedNorm = (Get-Content -LiteralPath $ExportedBasPath -Raw) -replace "`r`n", "`n"
+if ($phase0Norm -ne $exportedNorm) { throw 'Normalized BAS source mismatch' }
+
 foreach ($hook in @('AutoExec', 'AutoOpen', 'Document_', 'Application_', 'GlobalMacroStorage', 'Class_Initialize', 'UserForm_')) {
-    if ($exportedText -match [regex]::Escape($hook)) {
+    if ($exportedNorm -match [regex]::Escape($hook)) {
         throw "Startup/event hook '$hook' found in Phase 0 source."
     }
 }
-Write-Output 'STARTUP_CODE_SAFETY=VERIFIED_NO_AUTO_OR_EVENT_HOOKS'
+Write-Output 'STARTUP_CODE_SAFETY=VERIFIED_NO_AUTO_OR_EVENT_HOOKS NORMALIZED_SOURCE_MATCH=True'
 
 $scratchDir = Join-Path $env:TEMP ("macrovix-nq03b-" + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $scratchDir -Force | Out-Null
