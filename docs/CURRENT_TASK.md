@@ -1,6 +1,6 @@
 # Current task - Phase 5 offline/mock milestone complete (Gates T5-05 / T5-08 / T5-09)
 
-**Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)). Phase 5 IN PROGRESS (Stage A `33 -> 39` ACL, `0007_execution_runtime.sql`, `RecoveryWitnessToken`, `ArtworkTargetValidator`, `NQ-01`–`NQ-02`, [ADR-041](adr/ADR-041.md), `NQ-04` source-first callable discovery, and `NativeVbeCapabilityGate` complete; `NQ-03` negative in headless `CoCreateInstance`, stopped at `NQ-03` interactive / `NQ-05`–`NQ-08` / `T5-05` gates). Active production ACL is 39 (`main` window only).**
+**Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)). Phase 5 IN PROGRESS (Stage A `33 -> 39` ACL, `0007_execution_runtime.sql`, `RecoveryWitnessToken`, `ArtworkTargetValidator`, `NQ-01`–`NQ-02`, [ADR-041](adr/ADR-041.md), `NQ-04` source-first callable discovery, `NativeVbeCapabilityGate`, and interactive `NQ-03` diagnostic [Invoke-InteractiveNq03Diagnostic.ps1](../tools/compatibility-runner/Invoke-InteractiveNq03Diagnostic.ps1) ready for operator execution). Active production ACL is 39 (`main` window only).**
 
 **Next:** Review and approve [PHASE_05_T5_05_EXTERNAL_RUNTIME_PROPOSAL.md](PHASE_05_T5_05_EXTERNAL_RUNTIME_PROPOSAL.md), [PHASE_05_T5_08_NATIVE_QUALIFICATION_PROPOSAL.md](PHASE_05_T5_08_NATIVE_QUALIFICATION_PROPOSAL.md), and [PHASE_05_T5_09_PERMISSION_PROPOSAL.md](PHASE_05_T5_09_PERMISSION_PROPOSAL.md) (incl. `0007_execution_runtime.sql` and `33 -> 40` ACL).
 

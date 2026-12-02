@@ -1,6 +1,6 @@
 # Session handoff
 
-**Current status:** Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)); **Phase 5 IN PROGRESS (Stage A `33 -> 39` ACL + `0007_execution_runtime.sql` + `RecoveryWitnessToken` + `ArtworkTargetValidator` + `NQ-01`–`NQ-02` + [ADR-041](adr/ADR-041.md) + `NQ-04` source-first callable discovery + `NativeVbeCapabilityGate` complete; `NQ-03` negative in headless `CoCreateInstance`; stopped at interactive `NQ-03` / `NQ-05`–`NQ-08` / `T5-05` / `T5-09` Stage B)**. Active production ACL is **39** (`main` window only).
+**Current status:** Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)); **Phase 5 IN PROGRESS (Stage A `33 -> 39` ACL + `0007_execution_runtime.sql` + `RecoveryWitnessToken` + `ArtworkTargetValidator` + `NQ-01`–`NQ-02` + [ADR-041](adr/ADR-041.md) + `NQ-04` source-first callable discovery + `NativeVbeCapabilityGate` complete; interactive `NQ-03` diagnostic [Invoke-InteractiveNq03Diagnostic.ps1](../tools/compatibility-runner/Invoke-InteractiveNq03Diagnostic.ps1) ready for operator execution; `NQ-05`–`NQ-08` / `T5-05` / `T5-09` Stage B gated)**. Active production ACL is **39** (`main` window only).
 
 ## Agent transition record (2026-12-02)
 

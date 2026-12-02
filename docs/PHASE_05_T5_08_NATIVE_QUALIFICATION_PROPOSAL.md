@@ -38,15 +38,27 @@ Background shells (such as Antigravity's non-interactive runner) spawn headless 
    - Confirm zero stale `CorelDRW.exe` processes (`Get-Process CorelDRW -ErrorAction SilentlyContinue`).
    - Launch CorelDRAW 2021.5 x64 (`23.5.0.506`) interactively from the Windows desktop with `0` open documents; dismiss any startup splash/dialogs; do **not** alter CorelDRAW Trust Center macro security settings or the Windows registry.
 2. **Proposed interactive diagnostic commands (operator PowerShell 7 STA session, read-only, single attempt):**
-   ```powershell
-   pwsh -NoProfile -STA -Command {
-     $p = Get-Process CorelDRW -ErrorAction Stop
-     [pscustomobject]@{ Id=$p.Id; MainWindowHandle=$p.MainWindowHandle; StartTime=$p.StartTime }
-     # Single read-only probe against running interactive instance (only after explicit approval)
-   }
-   ```
-   - Verify `MainWindowHandle -ne 0`, check `GMSManager.Projects.Count`, and perform at most **1** read-only `Application.VBE` check without retrying `RPC_E_SERVERFAULT`.
-   - Stop for explicit operator approval before running any live native probe.
+   - Working directory: `D:\ketan\github\macrovix`
+   - Command:
+     ```powershell
+     pwsh -NoProfile -STA -File tools/compatibility-runner/Invoke-InteractiveNq03Diagnostic.ps1
+     ```
+   - Script: [Invoke-InteractiveNq03Diagnostic.ps1](../tools/compatibility-runner/Invoke-InteractiveNq03Diagnostic.ps1) — verifies `23.5.0.506`, `CorelDRW.exe` SHA-256, `MacroVixPhase00Lab.gms` & `GlobalMacros.gms` SHA-256s, single interactive `CorelDRW.exe` process (`MainWindowHandle != 0` does **not** prove ROT registration), performs **1** read-only `GetActiveObject` ROT attach on a dedicated STA thread with `IMessageFilter` (zero `CoCreateInstance` fallback), checks `Documents.Count == 0`, enumerates `GMSManager.Projects`, and performs **1** read-only `Application.VBE` / `VBProjects` (`Name`, `Protection`, `FileName`) check without enumerating `VBComponents`.
+   - **Manual VBE visibility (observational only):** The operator may manually open CorelDRAW's VBA editor to observe whether VBE is initialized in the interactive UI; this is observational only, must not alter macro security/trust/protection or execute VBA, and does not prove COM project identity.
+
+## Independent `GMSManager` Scratch Qualification Proposal (PROPOSED — NOT EXECUTED)
+
+Per Phase 0 evidence ([PHASE_00_ADVANCED_CAPABILITIES.md](PHASE_00_ADVANCED_CAPABILITIES.md), [PHASE_00_EVIDENCE.md](PHASE_00_EVIDENCE.md)), `GMSManager` operations do not depend on `Application.VBE` and remain independently approvable without promoting the Phase 0 fixture-only `RunMacro` exception to unrestricted native execution:
+
+- **Exact supported `VGCoreAuto.tlb` signatures:**
+  - `GMSProjects.Load(string FileName, bool CopyFile, bool ForAllUsers) → GMSProject` (`CopyFile = false`, `ForAllUsers = false` for isolated scratch)
+  - `GMSProject.Unload() → void`
+- **Scratch project ownership & path containment:** Copy `MacroVixPhase00Lab.gms` to an isolated MacroVix scratch path outside CorelDRAW's auto-load `GMSPath`/`UserGMSPath` directories; never target `GlobalMacros.gms`.
+- **Project-name collision prevention:** Enumerate `GMSManager.Projects` first; fail closed (`NOT_DISPATCHED`) if any loaded project already shares the scratch project's `Name` or `FullFileName`.
+- **Source & artifact provenance:** Record SHA-256 of the scratch `.gms` and verified workspace `.bas` source before `Load`; static discovery (`DiscoveredSourceOnly`) never authorizes execution.
+- **Startup-code safety:** Only load operator-reviewed laboratory/scratch `.gms` fixtures with known zero-side-effect startup code; never enable unrestricted macro execution or alter Trust Center settings.
+- **Loaded-project identity:** After `Load(...)`, verify returned `GMSProject.Name`, `FullFileName`, `Locked == false`, and `PasswordProtected == false`.
+- **Cleanup, recovery & fingerprint preservation:** Call `GMSProject.Unload()`, verify `GMSManager.Projects.Count` returns to baseline, delete the scratch copy, and re-verify `MacroVixPhase00Lab.gms` (`4389C8EB...`) and `GlobalMacros.gms` (`04BA5056...`) SHA-256s unchanged; any timeout or `UNKNOWN` halts without auto-retry.
 
 ## Staged Native Qualification Sequence (Independently Approvable)
 
