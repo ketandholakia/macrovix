@@ -1,14 +1,8 @@
-# Current task - Phase 4 visual tools (T4-10 permission gate)
+# Current task - Phase 4 exit review (Phase 5 not started)
 
-**Phase 0–3 COMPLETE. Phase 4 IN PROGRESS (`T4-01`..`T4-09` complete; stopped at the `T4-10` production permission review gate).**
+**Phase 0–3 COMPLETE. Phase 4 `T4-01`..`T4-12` implementation and verification are complete; exit decision is pending ([PHASE_04_EXIT_REVIEW.md](PHASE_04_EXIT_REVIEW.md), proposed [ADR-040](adr/ADR-040.md)). Active production ACL is 33 (`main` window only).**
 
-Delivered in `T4-01`..`T4-09`:
-- Reconciled `contracts/form.schema.json`, `contracts/workflow.schema.json`, and `contracts/visual.schema.json` (`schemaVersion: 1`), `tools/codegen/visual.mjs`, and TS/Rust/C# contract fixtures.
-- `crates/workbench/src/forms.rs`: bounded Form IR validator (1 MiB, 256 controls, depth ≤ 8) and static `WorkspaceIndex` event-handler resolution.
-- `crates/workflow-engine`: pure-Rust Workflow IR validator, bounded interpreter (loop ≤ 1,000, steps ≤ 10,000, cancellation, no retry on failure, `script` disabled offline), and typed action recording normalization.
-- `apps/studio/src/form-designer/` & `apps/studio/src/workflow-designer/`: React Form Designer (toolbox, canvas, resize, align, Property Inspector, hierarchy/tab order, undo/redo, allowlisted React Preview) and Workflow Designer (graph editor, mock simulator, typed recorder), wired into the Activity Bar and `ProjectService` document save.
-
-**Active gate:** Review [PHASE_04_T4_10_PERMISSION_PROPOSAL.md](PHASE_04_T4_10_PERMISSION_PROPOSAL.md) before activating `form_validate`, `form_resolve_events`, `workflow_validate`, `workflow_simulate` (ACL remains **29**).
+**Recommendation:** **GO** for Phase 4 exit and Phase 5 planning, subject to operator acceptance. Do not begin Phase 5 implementation before the exit decision.
 
 T3-07 delivered and verified: five approved read-only language commands (exact allowlist 18 → 23, main window, zero filesystem scope), Rust-side authorization, buffer-version and sequence-gated diagnostics, Monaco markers/completion/hover/signature/workspace symbols over the existing model registry, 54/54 real-window checks, `verify.ps1` exit 0, Phase 0 regression 141/141.
 

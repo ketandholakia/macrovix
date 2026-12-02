@@ -32,10 +32,10 @@ Exit gate: Version-aware diagnostics and completion — **satisfied**: 71 real-w
 Dependency: Phase 2 exit gate — **satisfied**.
 
 ## Phase 4 — Visual tools
-Status: **PLANNING** (authorized 2026-12-02; implementation not started). See [PHASE_04_PLAN.md](PHASE_04_PLAN.md).
+Status: **READY FOR EXIT DECISION.** `T4-01`..`T4-12` implementation and verification are complete; [PHASE_04_EXIT_REVIEW.md](PHASE_04_EXIT_REVIEW.md) recommends GO for Phase 5 planning. Phase 5 implementation has not started.
 Scope: Form IR/runtime, graph editor/interpreter.
 
-Exit gate: Validated visual automation.
+Exit gate: Validated visual automation — **satisfied**: 11/11 visual acceptance, 71/71 workbench, 6/6 Git inspection, 19/19 Git mutation, 30/30 Studio ACL (33 entries), `workflow-engine` 6/6, `forms` 4/4.
 
 Dependency: Phase 3 exit gate — **satisfied**.
 

@@ -1,6 +1,6 @@
 # MacroVix — Backlog
 
-Status: Phase 0–3 COMPLETE ([ADR-031](adr/ADR-031.md), [ADR-034](adr/ADR-034.md), [ADR-036](adr/ADR-036.md), [ADR-039](adr/ADR-039.md)); Phase 4 IN PROGRESS (`T4-01`..`T4-09` complete). Native capabilities require qualification.
+Status: Phase 0–3 COMPLETE ([ADR-031](adr/ADR-031.md), [ADR-034](adr/ADR-034.md), [ADR-036](adr/ADR-036.md), [ADR-039](adr/ADR-039.md)); Phase 4 READY FOR EXIT DECISION ([PHASE_04_EXIT_REVIEW.md](PHASE_04_EXIT_REVIEW.md), proposed [ADR-040](adr/ADR-040.md)). Native capabilities require qualification.
 
 | ID | Phase | Task | Status |
 |---|---|---|---|
@@ -19,8 +19,8 @@ Status: Phase 0–3 COMPLETE ([ADR-031](adr/ADR-031.md), [ADR-034](adr/ADR-034.m
 | MVX-0013 | 3 | metadata | **Complete** (T3-08..T3-09): version-selected, provenance-tagged local-only metadata store and read-only extractor. |
 | MVX-0014 | 3 | inspector | **Complete (static metadata scope, T3-09)**: static descriptor inspector; live COM object inspection remains out of scope until native qualification. |
 | MVX-0015 | 3 | Git and tests | **Complete** (T3-11..T3-14): contained read-only Git status/diff, authorized local stage/commit (ACL 29, [ADR-038](adr/ADR-038.md)), 71 workbench / 6 Git inspection / 19 Git mutation checks, fresh-clone `verify.ps1`. |
-| MVX-0016 | 4 | Form IR/runtime | **In progress (T4-01..T4-05 complete)**: Form IR v1, Rust validator, static event resolution, Form Designer, Property Inspector, allowlisted Preview; T4-10 ACL gate pending. |
-| MVX-0017 | 4 | graph editor/interpreter | **In progress (T4-06..T4-09 complete)**: `crates/workflow-engine`, bounded interpreter, typed action recording, Workflow Graph Designer; T4-10 ACL gate pending. |
+| MVX-0016 | 4 | Form IR/runtime | **Complete (Phase 4 exit review)**: Form IR v1, Rust validator (`forms.rs` 4/4), static `WorkspaceIndex` event resolution, Form Designer, Property Inspector, allowlisted React Preview, `ProjectService` persistence. |
+| MVX-0017 | 4 | graph editor/interpreter | **Complete (Phase 4 exit review)**: `crates/workflow-engine` (6/6), bounded interpreter (`10,000` steps, `loop <= 1000`), typed action recording, Workflow Graph Designer, `visual-acceptance.mjs` (11/11). |
 | MVX-0018 | 5 | Python/VB.NET/JS | Planned |
 | MVX-0019 | 5 | DAP | Planned |
 | MVX-0020 | 5 | batch | Planned |

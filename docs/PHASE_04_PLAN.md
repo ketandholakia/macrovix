@@ -1,6 +1,6 @@
 # Phase 4 — Visual forms and workflows implementation plan
 
-Status: **IN PROGRESS** (`T4-01`..`T4-09` complete; stopped at `T4-10` permission-review gate, [PHASE_04_T4_10_PERMISSION_PROPOSAL.md](PHASE_04_T4_10_PERMISSION_PROPOSAL.md)). Active ACL remains **29**.
+Status: **READY FOR PHASE 4 EXIT DECISION** (`T4-01`..`T4-12` complete; active `main`-window ACL is **33**). See [PHASE_04_EXIT_REVIEW.md](PHASE_04_EXIT_REVIEW.md) and proposed [ADR-040](adr/ADR-040.md).
 
 Authoritative scope: [prompts/phase-04.md](../prompts/phase-04.md) (Form IR/runtime, graph editor/interpreter; acceptance = validated visual automation) reconciled against [FORM_DESIGNER.md](FORM_DESIGNER.md), [WORKFLOW_ENGINE.md](WORKFLOW_ENGINE.md), [PROJECT_FORMAT.md](PROJECT_FORMAT.md), [SECURITY_MODEL.md](SECURITY_MODEL.md), [UI_UX_SPEC.md](UI_UX_SPEC.md), [TEST_STRATEGY.md](TEST_STRATEGY.md), [BACKLOG.md](BACKLOG.md) (`MVX-0016`, `MVX-0017`, `MVX-0039`, `MVX-0055`), [contracts/form.schema.json](../contracts/form.schema.json), and [contracts/workflow.schema.json](../contracts/workflow.schema.json).
 

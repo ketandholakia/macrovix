@@ -1,6 +1,6 @@
 # MacroVix implementation progress
 
-**Phase 0: COMPLETE. Phase 1: COMPLETE (closed 2026-11-30, [ADR-034](adr/ADR-034.md)). Phase 2: COMPLETE (closed 2026-11-30, [ADR-036](adr/ADR-036.md)). Phase 3: COMPLETE (closed 2026-12-02, [ADR-039](adr/ADR-039.md)). Phase 4: IN PROGRESS (`T4-01`..`T4-09` complete; T4-10 ACL gate pending).** See [PHASE_03_EXIT_REVIEW.md](PHASE_03_EXIT_REVIEW.md), [PHASE_04_PLAN.md](PHASE_04_PLAN.md), and [SESSION_HANDOFF.md](SESSION_HANDOFF.md).
+**Phase 0: COMPLETE. Phase 1: COMPLETE (closed 2026-11-30, [ADR-034](adr/ADR-034.md)). Phase 2: COMPLETE (closed 2026-11-30, [ADR-036](adr/ADR-036.md)). Phase 3: COMPLETE (closed 2026-12-02, [ADR-039](adr/ADR-039.md)). Phase 4: READY FOR EXIT DECISION (`T4-01`..`T4-12` complete; [PHASE_04_EXIT_REVIEW.md](PHASE_04_EXIT_REVIEW.md), proposed [ADR-040](adr/ADR-040.md)).**
 
 | Date | Task | Result |
 |---|---|---|
@@ -54,5 +54,6 @@
 | 2026-12-02 | Phase 3 T3-12..T3-14 | T3-12 authorized local Git mutations (`git_stage`, `git_commit`, ACL 29, [ADR-038](adr/ADR-038.md), 19/19 real-window acceptance, checkpoint `72d758c`); T3-13 extended workbench acceptance (71 checks); T3-14 fresh-clone `verify.ps1` PASS at `72d758c`; exit recommendation at `66b4861`. |
 | 2026-12-02 | **Phase 3 closure & agent handover** | Operator formally accepted Phase 3 COMPLETE ([ADR-039](adr/ADR-039.md)) and authorized Phase 4 planning. Development agent transitioned from OpenCode (ChatGPT) to Google Antigravity at baseline `66b4861`. `scripts/doctor.ps1` verified PASS; [PHASE_04_PLAN.md](PHASE_04_PLAN.md), [PHASE_04_CHECKLIST.md](PHASE_04_CHECKLIST.md), and [PHASE_04_EVIDENCE.md](PHASE_04_EVIDENCE.md) prepared. |
 | 2026-12-02 | Phase 4 `T4-01`..`T4-09` | Reconciled Form/Workflow schemas + `visual.schema.json` + `tools/codegen/visual.mjs` (TS/Rust/C# fixtures PASS); implemented `crates/workbench/src/forms.rs` (2/2), `crates/workflow-engine` (4/4), and Studio Form & Workflow Designers (42/42 studio tests, `clippy -D warnings` 0, `cargo test --workspace` PASS). Active ACL remains **29**; stopped at [PHASE_04_T4_10_PERMISSION_PROPOSAL.md](PHASE_04_T4_10_PERMISSION_PROPOSAL.md). |
+| 2026-12-02 | Phase 4 `T4-10`..`T4-12` | Activated 4 visual commands (`29 -> 33` ACL, `macrovix-studio` 30/30 PASS); `visual-acceptance.mjs` **11/11 PASS** + `desktop-workbench.mjs` **71/71** + `git-inspection` **6/6** + `git-mutation` **19/19**; fresh-clone `69036ff` recorded; [PHASE_04_EXIT_REVIEW.md](PHASE_04_EXIT_REVIEW.md) & proposed [ADR-040](adr/ADR-040.md) recommend **GO** for Phase 4 exit / Phase 5 planning. |
 
 See [current task](CURRENT_TASK.md), [checklist](PHASE_00_CHECKLIST.md), [evidence](PHASE_00_EVIDENCE.md), and [session handoff](SESSION_HANDOFF.md).
