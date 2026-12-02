@@ -7,7 +7,7 @@
 
 use super::{
     GitInspectionError, MAX_DIFF_BYTES, WorkspaceContext, read_workspace_diff,
-    run_git_allow_status_with_env, trusted_git_executable, validate_git_relative_path,
+    run_mutation_git_allow_status_with_env, trusted_git_executable, validate_git_relative_path,
     workspace_context,
 };
 use serde::{Deserialize, Serialize};
@@ -90,7 +90,7 @@ impl GitMutationError {
             }
             Self::OutputLimit => "Git mutation output exceeded the accepted limit.",
             Self::RecoveryRequired => {
-                "Git index installation may have been interrupted; preserve artifacts and reconcile before retrying."
+                "A Git mutation subprocess or repository outcome is uncertain; the durable recovery gate is active. Do not retry, reset, or restore automatically. Preserve the repository and recovery records for operator reconciliation."
             }
             Self::CommitObjectUnreferenced => {
                 "A commit object exists, but its branch reference was not updated; reconcile before retrying."
@@ -172,6 +172,11 @@ pub fn reconcile_commit_recovery(
 ) -> Result<Option<GitCommitRecoveryStatus>, GitMutationError> {
     let executable = trusted_git_executable().map_err(map_inspection)?;
     let context = mutation_context(root, &executable)?;
+    match fs::symlink_metadata(process_recovery_path(&context)) {
+        Ok(_) => return Err(GitMutationError::RecoveryRequired),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(GitMutationError::RecoveryRequired),
+    }
     let path = commit_recovery_path(&context);
     let metadata = match fs::symlink_metadata(&path) {
         Ok(metadata) => metadata,
@@ -415,6 +420,12 @@ pub fn stage_selected<A: GitMutationAuthorizer>(
         // An unborn repository gets an empty index via `read-tree --empty`.
         fs::remove_file(&temp_index_path).map_err(|_| GitMutationError::Failed)?;
         let env = [(OsStr::new("GIT_INDEX_FILE"), temp_index_path.as_os_str())];
+        let launch_gate = MutationLaunchGate::create(
+            &context,
+            "stage-read-tree",
+            &repo_id,
+            expected_state_token,
+        )?;
         run_checked(
             &executable,
             &context.root,
@@ -422,6 +433,7 @@ pub fn stage_selected<A: GitMutationAuthorizer>(
             MAX_MUTATION_OUTPUT,
             &env,
         )?;
+        launch_gate.clear_after_quiescence()?;
     }
     process_checkpoint(
         "during-candidate-preparation",
@@ -444,7 +456,10 @@ pub fn stage_selected<A: GitMutationAuthorizer>(
             .map(|file| file.relative_path.as_str()),
     );
     let env = [(OsStr::new("GIT_INDEX_FILE"), temp_index_path.as_os_str())];
+    let launch_gate =
+        MutationLaunchGate::create(&context, "stage-add", &repo_id, expected_state_token)?;
     run_checked(&executable, &context.root, &args, MAX_MUTATION_OUTPUT, &env)?;
+    launch_gate.clear_after_quiescence()?;
     let candidate_paths = staged_paths_with_index(&context, &executable, &temp_index_path)?;
     let candidate_diff = staged_diff_with_index(&context, &executable, &temp_index_path)?;
     process_checkpoint(
@@ -714,6 +729,12 @@ pub fn commit_staged<A: GitMutationAuthorizer>(
     let tree_index = unique_temp_file("mvx-git-commit-index")?;
     fs::copy(index_path(&context), &tree_index.path).map_err(|_| GitMutationError::Failed)?;
     let tree_index_env = [(OsStr::new("GIT_INDEX_FILE"), tree_index.path.as_os_str())];
+    let launch_gate = MutationLaunchGate::create(
+        &context,
+        "commit-write-tree",
+        &repo_id,
+        expected_state_token,
+    )?;
     let tree = run_text(
         &executable,
         &context.root,
@@ -721,6 +742,7 @@ pub fn commit_staged<A: GitMutationAuthorizer>(
         MAX_MUTATION_OUTPUT,
         &tree_index_env,
     )?;
+    launch_gate.clear_after_quiescence()?;
     if !valid_object_id(&tree) {
         return Err(GitMutationError::Failed);
     }
@@ -759,6 +781,8 @@ pub fn commit_staged<A: GitMutationAuthorizer>(
     process_checkpoint("before-commit-object-creation", Some(&before_object_detail));
     commit_attempt.append("object-creation-started", &tree)?;
     process_checkpoint("during-commit-object-creation", Some(&before_object_detail));
+    let launch_gate =
+        MutationLaunchGate::create(&context, "commit-object", &repo_id, expected_state_token)?;
     let commit = run_text(
         &executable,
         &context.root,
@@ -766,6 +790,7 @@ pub fn commit_staged<A: GitMutationAuthorizer>(
         MAX_MUTATION_OUTPUT,
         &author_env,
     )?;
+    launch_gate.clear_after_quiescence()?;
     if !valid_object_id(&commit) {
         return Err(GitMutationError::Failed);
     }
@@ -800,6 +825,8 @@ pub fn commit_staged<A: GitMutationAuthorizer>(
     pinned.verify_directories()?;
     commit_attempt.append("reference-update-started", &commit)?;
     process_checkpoint("before-reference-update", Some(&commit_detail));
+    let launch_gate =
+        MutationLaunchGate::create(&context, "reference-update", &repo_id, expected_state_token)?;
     let update = run_bytes_allow_status(
         &executable,
         &context.root,
@@ -816,6 +843,7 @@ pub fn commit_staged<A: GitMutationAuthorizer>(
         MAX_MUTATION_OUTPUT,
         &[],
     )?;
+    launch_gate.clear_after_quiescence()?;
     let observed_ref = optional_git_text(
         &executable,
         &context.root,
@@ -1484,13 +1512,17 @@ fn run_bytes_allow_status(
     max: usize,
     env: &[(&OsStr, &OsStr)],
 ) -> Result<(Vec<u8>, std::process::ExitStatus), GitMutationError> {
-    let started = SystemTime::now();
-    let result =
-        run_git_allow_status_with_env(executable, root, args, max, env).map_err(map_inspection)?;
-    if started.elapsed().unwrap_or_default() > MUTATION_TIMEOUT {
-        return Err(GitMutationError::TimedOut);
-    }
-    Ok(result)
+    #[cfg(test)]
+    let timeout = std::env::var("MACROVIX_GIT_TEST_TIMEOUT_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|millis| *millis > 0 && *millis <= MUTATION_TIMEOUT.as_millis() as u64)
+        .map(Duration::from_millis)
+        .unwrap_or(MUTATION_TIMEOUT);
+    #[cfg(not(test))]
+    let timeout = MUTATION_TIMEOUT;
+    run_mutation_git_allow_status_with_env(executable, root, args, max, env, timeout)
+        .map_err(map_inspection)
 }
 
 fn run_text(
@@ -1577,6 +1609,77 @@ impl Drop for OwnedLock {
                 }
             }
         }
+    }
+}
+
+#[cfg(windows)]
+struct MutationLaunchGate {
+    lock: OwnedLock,
+}
+
+#[cfg(windows)]
+impl MutationLaunchGate {
+    fn create(
+        context: &WorkspaceContext,
+        operation: &str,
+        repo_identity: &str,
+        state_token: &str,
+    ) -> Result<Self, GitMutationError> {
+        let mut lock = create_exclusive_lock(&process_recovery_path(context), &context.repo_root)
+            .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                GitMutationError::RecoveryRequired
+            } else {
+                GitMutationError::Failed
+            }
+        })?;
+        lock.disarm();
+        let record =
+            format!("mutation-launch-intent\tv1\t{operation}\t{repo_identity}\t{state_token}\n");
+        lock.file
+            .as_mut()
+            .ok_or(GitMutationError::RecoveryRequired)?
+            .write_all(record.as_bytes())
+            .and_then(|_| lock.file.as_ref().unwrap().sync_all())
+            .map_err(|_| GitMutationError::RecoveryRequired)?;
+        Ok(Self { lock })
+    }
+
+    /// The runner calls this only after the direct Git process is exited and
+    /// job accounting plus the job PID list repeatedly establish no active
+    /// members. A crash before this explicit success leaves the durable gate.
+    fn clear_after_quiescence(mut self) -> Result<(), GitMutationError> {
+        let path = self.lock.path.clone();
+        let root = self.lock.repository_root.clone();
+        let identity = self.lock.identity;
+        drop(self.lock.file.take());
+        let marker = crate::fs_security::VerifiedHandle::open_for_commit(&path, &root)
+            .map_err(|_| GitMutationError::RecoveryRequired)?;
+        if marker.identity() != identity {
+            return Err(GitMutationError::RecoveryRequired);
+        }
+        marker
+            .delete_on_close()
+            .map_err(|_| GitMutationError::RecoveryRequired)
+    }
+}
+
+#[cfg(not(windows))]
+struct MutationLaunchGate;
+
+#[cfg(not(windows))]
+impl MutationLaunchGate {
+    fn create(
+        _context: &WorkspaceContext,
+        _operation: &str,
+        _repo_identity: &str,
+        _state_token: &str,
+    ) -> Result<Self, GitMutationError> {
+        Err(GitMutationError::UnsupportedInstallation)
+    }
+
+    fn clear_after_quiescence(self) -> Result<(), GitMutationError> {
+        Err(GitMutationError::UnsupportedInstallation)
     }
 }
 
@@ -1863,6 +1966,11 @@ fn refuse_index_recovery_artifacts(context: &WorkspaceContext) -> Result<(), Git
     if commit_recovery_path(context).exists() {
         return Err(GitMutationError::RecoveryRequired);
     }
+    match fs::symlink_metadata(process_recovery_path(context)) {
+        Ok(_) => return Err(GitMutationError::RecoveryRequired),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(GitMutationError::RecoveryRequired),
+    }
     let index_name = index_path(context)
         .file_name()
         .ok_or(GitMutationError::UnsafeRepository)?
@@ -1885,6 +1993,13 @@ fn commit_recovery_path(context: &WorkspaceContext) -> PathBuf {
         .repo_root
         .join(".git")
         .join("macrovix-commit-recovery.log")
+}
+
+fn process_recovery_path(context: &WorkspaceContext) -> PathBuf {
+    context
+        .repo_root
+        .join(".git")
+        .join("macrovix-process-recovery.log")
 }
 
 struct TemporaryDirectory {
@@ -1945,6 +2060,7 @@ fn map_inspection(error: GitInspectionError) -> GitMutationError {
         GitInspectionError::UnsupportedConfiguration => GitMutationError::UnsupportedPolicy,
         GitInspectionError::OutputLimit => GitMutationError::OutputLimit,
         GitInspectionError::TimedOut => GitMutationError::TimedOut,
+        GitInspectionError::RecoveryRequired => GitMutationError::RecoveryRequired,
         GitInspectionError::InvalidOutput => GitMutationError::UnsafePath,
         GitInspectionError::Failed => GitMutationError::Failed,
     }
@@ -1959,6 +2075,38 @@ mod tests {
         sync::atomic::{AtomicUsize, Ordering},
         time::Instant,
     };
+
+    #[cfg(windows)]
+    use std::ffi::c_void;
+
+    #[cfg(windows)]
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    #[cfg(windows)]
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    #[cfg(windows)]
+    const WAIT_OBJECT_0: u32 = 0;
+    #[cfg(windows)]
+    const WAIT_TIMEOUT: u32 = 258;
+
+    #[cfg(windows)]
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, process_id: u32) -> *mut c_void;
+        fn WaitForSingleObject(handle: *mut c_void, milliseconds: u32) -> u32;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+
+    #[cfg(windows)]
+    struct ProcessWitness(*mut c_void);
+
+    #[cfg(windows)]
+    impl Drop for ProcessWitness {
+        fn drop(&mut self) {
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
 
     struct Allow;
 
@@ -2101,6 +2249,149 @@ mod tests {
         ready_file: PathBuf,
     }
 
+    #[cfg(windows)]
+    struct ActiveGitChild {
+        child: Child,
+        _stdin: ChildStdin,
+        ready_file: PathBuf,
+    }
+
+    #[cfg(windows)]
+    fn start_active_git_child(
+        root: &Path,
+        ready_file: &Path,
+        mode: &str,
+        subcommand: &str,
+        hold_owner: bool,
+        timeout_ms: Option<&str>,
+    ) -> ActiveGitChild {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "git::mutation::tests::process_checkpoint_worker",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("MACROVIX_GIT_TEST_MODE", mode)
+            .env("MACROVIX_GIT_TEST_ROOT", root)
+            .env("MACROVIX_GIT_ACTIVE_TEST_READY", ready_file)
+            .env("MACROVIX_GIT_ACTIVE_TEST_SUBCOMMAND", subcommand)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if hold_owner {
+            command.env("MACROVIX_GIT_ACTIVE_TEST_HOLD", "1");
+        }
+        if let Some(timeout_ms) = timeout_ms {
+            command.env("MACROVIX_GIT_TEST_TIMEOUT_MS", timeout_ms);
+        }
+        let mut child = command.spawn().unwrap();
+        let stdin = child.stdin.take().unwrap();
+        ActiveGitChild {
+            child,
+            _stdin: stdin,
+            ready_file: ready_file.to_path_buf(),
+        }
+    }
+
+    #[cfg(windows)]
+    fn await_active_git_ready(child: &mut ActiveGitChild) -> String {
+        let started = Instant::now();
+        loop {
+            if child.ready_file.exists() {
+                return fs::read_to_string(&child.ready_file).unwrap();
+            }
+            if let Some(status) = child.child.try_wait().unwrap() {
+                panic!("active-Git worker exited before process barrier: {status}");
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(90),
+                "active-Git worker did not launch its pinned Git child"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[cfg(windows)]
+    fn active_git_pid(barrier: &str) -> u32 {
+        barrier
+            .lines()
+            .find_map(|line| line.strip_prefix("pid="))
+            .unwrap()
+            .parse()
+            .unwrap()
+    }
+
+    #[cfg(windows)]
+    fn active_git_args(barrier: &str) -> &str {
+        barrier
+            .lines()
+            .find_map(|line| line.strip_prefix("args="))
+            .unwrap()
+    }
+
+    #[cfg(windows)]
+    fn open_active_process_witness(pid: u32) -> ProcessWitness {
+        let witness = ProcessWitness(unsafe {
+            OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)
+        });
+        assert!(
+            !witness.0.is_null(),
+            "could not open live Git process {pid}"
+        );
+        witness
+    }
+
+    #[cfg(windows)]
+    fn assert_process_still_running(witness: &ProcessWitness) {
+        assert_eq!(
+            unsafe { WaitForSingleObject(witness.0, 0) },
+            WAIT_TIMEOUT,
+            "Git exited before the independent termination witness"
+        );
+    }
+
+    #[cfg(windows)]
+    fn assert_process_terminated(witness: &ProcessWitness, pid: u32) {
+        assert_eq!(
+            unsafe { WaitForSingleObject(witness.0, 10_000) },
+            WAIT_OBJECT_0,
+            "contained Git process {pid} survived owner termination"
+        );
+        eprintln!("contained Git process pid={pid} is signaled after termination");
+    }
+
+    #[cfg(windows)]
+    fn remove_active_git_recovery_artifacts(root: &Path, barrier: &str) {
+        for name in [
+            "macrovix-process-recovery.log",
+            "macrovix-commit-recovery.log",
+        ] {
+            let path = root.join(".git").join(name);
+            if fs::symlink_metadata(&path).is_ok() {
+                let identity = open_identity(&path);
+                remove_verified_test_artifact(&path, &root.canonicalize().unwrap(), identity);
+            }
+        }
+        if let Some(candidate) = barrier
+            .lines()
+            .find_map(|line| line.strip_prefix("env:GIT_INDEX_FILE="))
+            .map(PathBuf::from)
+        {
+            let temp_root = std::env::temp_dir().canonicalize().unwrap();
+            for path in [
+                candidate.clone(),
+                PathBuf::from(format!("{}.lock", candidate.display())),
+            ] {
+                if fs::symlink_metadata(&path).is_ok() {
+                    let identity = open_identity(&path);
+                    remove_verified_test_artifact(&path, &temp_root, identity);
+                }
+            }
+        }
+    }
+
     fn start_checkpoint_child(root: &Path, mode: &str, checkpoint: &str) -> CheckpointChild {
         static NEXT_CHECKPOINT: AtomicU64 = AtomicU64::new(0);
         let ready_file = std::env::temp_dir().join(format!(
@@ -2207,6 +2498,42 @@ mod tests {
         };
         let root = PathBuf::from(root);
         match mode.as_str() {
+            #[cfg(windows)]
+            "active-stage-add" | "active-stage-timeout" => {
+                let selected = fs::read_dir(&root)
+                    .unwrap()
+                    .filter_map(Result::ok)
+                    .filter_map(|entry| {
+                        let name = entry.file_name().to_string_lossy().into_owned();
+                        name.starts_with("selected-").then_some(name)
+                    })
+                    .collect::<Vec<_>>();
+                let preview = mutation_preview(&root, &selected).unwrap();
+                let result = stage_selected(
+                    &root,
+                    &scope(),
+                    &preview.state_token,
+                    &preview.selected_files,
+                    true,
+                    &Allow,
+                );
+                if mode == "active-stage-timeout" {
+                    assert_eq!(result, Err(GitMutationError::TimedOut));
+                }
+            }
+            #[cfg(windows)]
+            "active-commit-tree" | "active-update-ref" => {
+                let preview = mutation_preview(&root, &[]).unwrap();
+                let _ = commit_staged(
+                    &root,
+                    &scope(),
+                    &preview.state_token,
+                    preview.author_identity.as_deref().unwrap(),
+                    "active interruption qualification",
+                    true,
+                    &Allow,
+                );
+            }
             "stage" => {
                 let preview = mutation_preview(&root, &["tracked.txt".into()]).unwrap();
                 let _ = stage_selected(
@@ -2232,6 +2559,392 @@ mod tests {
             }
             _ => panic!("unknown checkpoint test mode"),
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn active_pinned_git_stage_interruption_kills_child_and_blocks_recovery_and_retry() {
+        let root = root();
+        fs::write(root.join("unrelated.txt"), "unrelated staged entry\n").unwrap();
+        git(&root, &["add", "--", "unrelated.txt"]);
+
+        // Large binary inputs keep the real add operation observable without
+        // introducing a mock helper, hook, filter, or alternate Git executable.
+        let selected_paths = (0..16)
+            .map(|index| format!("selected-{index:02}.bin"))
+            .collect::<Vec<_>>();
+        for (index, relative) in selected_paths.iter().enumerate() {
+            let mut bytes = vec![0u8; MAX_SELECTED_FILE_BYTES as usize];
+            let mut state = 0x9e37_79b9u32 ^ index as u32;
+            let (chunks, _) = bytes.as_chunks_mut::<4>();
+            for chunk in chunks {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                chunk.copy_from_slice(&state.to_le_bytes());
+            }
+            fs::write(root.join(relative), bytes).unwrap();
+        }
+
+        let before_index = fs::read(root.join(".git").join("index")).unwrap();
+        let before_entries = Command::new("git")
+            .args(["ls-files", "--stage", "-z"])
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(before_entries.status.success());
+        let before_entries = before_entries.stdout;
+        assert_eq!(before_entries.split(|byte| *byte == 0).count() - 1, 2);
+
+        let preview = mutation_preview(&root, &selected_paths).unwrap();
+        let ready_file = std::env::temp_dir().join(format!(
+            "mvx-active-git-stage-{}-{}.ready",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut worker =
+            start_active_git_child(&root, &ready_file, "active-stage-add", "add", true, None);
+        let barrier = await_active_git_ready(&mut worker);
+        let pid = barrier
+            .lines()
+            .find_map(|line| line.strip_prefix("pid="))
+            .unwrap()
+            .parse::<u32>()
+            .unwrap();
+        let exe = barrier
+            .lines()
+            .find_map(|line| line.strip_prefix("exe="))
+            .unwrap();
+        assert_eq!(
+            Path::new(exe).canonicalize().unwrap(),
+            trusted_git_executable().unwrap().canonicalize().unwrap()
+        );
+        let args = barrier
+            .lines()
+            .find_map(|line| line.strip_prefix("args="))
+            .unwrap();
+        assert!(args.contains("\"add\""), "unexpected Git args: {args}");
+        eprintln!("active Git witness: pid={pid}; exe={exe}; args={args}");
+        let candidate_index = barrier
+            .lines()
+            .find_map(|line| line.strip_prefix("env:GIT_INDEX_FILE="))
+            .map(PathBuf::from)
+            .expect("stage child did not expose its private candidate index");
+
+        // This independently owned process handle is the termination witness:
+        // WAIT_TIMEOUT proves the exact Git process is still alive immediately
+        // before we terminate the service/Job-Object owner.
+        let witness = ProcessWitness(unsafe {
+            OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)
+        });
+        assert!(!witness.0.is_null(), "could not open the live Git process");
+        assert_eq!(
+            unsafe { WaitForSingleObject(witness.0, 0) },
+            WAIT_TIMEOUT,
+            "Git exited before the owner-termination witness"
+        );
+        worker.child.kill().unwrap();
+        let owner_status = worker.child.wait().unwrap();
+        assert!(!owner_status.success(), "the Git owner was not terminated");
+        assert_eq!(
+            unsafe { WaitForSingleObject(witness.0, 10_000) },
+            WAIT_OBJECT_0,
+            "the actual pinned Git process survived owner termination"
+        );
+        eprintln!("active Git process pid={pid} became signaled after owner termination");
+        drop(witness);
+
+        let marker_path = root.join(".git").join("macrovix-process-recovery.log");
+        assert!(
+            marker_path.is_file(),
+            "durable launch gate was not retained"
+        );
+        let marker_identity = open_identity(&marker_path);
+        std::thread::sleep(Duration::from_millis(250));
+        assert_eq!(
+            fs::read(root.join(".git").join("index")).unwrap(),
+            before_index,
+            "the real index changed after Git termination"
+        );
+        let after_entries = Command::new("git")
+            .args(["ls-files", "--stage", "-z"])
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(after_entries.status.success());
+        assert_eq!(
+            after_entries.stdout, before_entries,
+            "unrelated staged entries changed"
+        );
+        eprintln!(
+            "stage interruption state preserved: real-index-sha256={}; unrelated staged entries=2; recovery gate=present; reconcile/retry=blocked",
+            crate::sha256_hex(&before_index)
+        );
+        assert_eq!(
+            reconcile_commit_recovery(&root),
+            Err(GitMutationError::RecoveryRequired),
+            "restart-time reconciliation must retain the uncertain-launch gate"
+        );
+        assert_eq!(
+            stage_selected(
+                &root,
+                &scope(),
+                &preview.state_token,
+                &preview.selected_files,
+                true,
+                &Allow,
+            ),
+            Err(GitMutationError::RecoveryRequired),
+            "unsafe stage retry was not blocked"
+        );
+
+        remove_verified_test_artifact(&marker_path, &root.canonicalize().unwrap(), marker_identity);
+        let temp_root = std::env::temp_dir().canonicalize().unwrap();
+        for candidate in [
+            &candidate_index,
+            &PathBuf::from(format!("{}.lock", candidate_index.display())),
+        ] {
+            if fs::symlink_metadata(candidate).is_ok() {
+                let identity = open_identity(candidate);
+                remove_verified_test_artifact(candidate, &temp_root, identity);
+            }
+        }
+        let _ = fs::remove_file(&ready_file);
+        cleanup(root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn active_pinned_git_stage_timeout_terminates_child_and_keeps_recovery_gate() {
+        let root = root();
+        fs::write(root.join("unrelated.txt"), "unrelated staged entry\n").unwrap();
+        git(&root, &["add", "--", "unrelated.txt"]);
+        let selected_paths = (0..16)
+            .map(|index| format!("selected-{index:02}.bin"))
+            .collect::<Vec<_>>();
+        for (index, relative) in selected_paths.iter().enumerate() {
+            let mut bytes = vec![0u8; MAX_SELECTED_FILE_BYTES as usize];
+            let mut state = 0x7f4a_7c15u32 ^ index as u32;
+            let (chunks, _) = bytes.as_chunks_mut::<4>();
+            for chunk in chunks {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                chunk.copy_from_slice(&state.to_le_bytes());
+            }
+            fs::write(root.join(relative), bytes).unwrap();
+        }
+        let before_index = fs::read(root.join(".git").join("index")).unwrap();
+        let preview = mutation_preview(&root, &selected_paths).unwrap();
+        let ready_file = std::env::temp_dir().join(format!(
+            "mvx-active-git-timeout-{}-{}.ready",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut worker = start_active_git_child(
+            &root,
+            &ready_file,
+            "active-stage-timeout",
+            "add",
+            false,
+            Some("1000"),
+        );
+        let barrier = await_active_git_ready(&mut worker);
+        let pid = active_git_pid(&barrier);
+        let args = active_git_args(&barrier);
+        assert!(args.contains("\"add\""), "{args}");
+        let witness = open_active_process_witness(pid);
+        eprintln!("active timeout witness: pid={pid}; args={args}");
+        assert_process_still_running(&witness);
+        let owner_status = worker.child.wait().unwrap();
+        assert!(
+            owner_status.success(),
+            "worker did not observe TimedOut: {owner_status}"
+        );
+        assert_process_terminated(&witness, pid);
+        assert_eq!(
+            fs::read(root.join(".git").join("index")).unwrap(),
+            before_index
+        );
+        let marker_path = root.join(".git").join("macrovix-process-recovery.log");
+        assert!(
+            marker_path.is_file(),
+            "timed-out Git lost its recovery gate"
+        );
+        assert_eq!(
+            reconcile_commit_recovery(&root),
+            Err(GitMutationError::RecoveryRequired)
+        );
+        assert_eq!(
+            stage_selected(
+                &root,
+                &scope(),
+                &preview.state_token,
+                &preview.selected_files,
+                true,
+                &Allow,
+            ),
+            Err(GitMutationError::RecoveryRequired)
+        );
+        remove_active_git_recovery_artifacts(&root, &barrier);
+        let _ = fs::remove_file(&ready_file);
+        cleanup(root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn active_pinned_git_commit_tree_interruption_retains_journal_and_blocks_retry() {
+        let root = root();
+        fs::write(root.join("tracked.txt"), "commit object candidate\n").unwrap();
+        git(&root, &["add", "--", "tracked.txt"]);
+        let head_before = git(&root, &["rev-parse", "--verify", "HEAD"]);
+        let preview = mutation_preview(&root, &[]).unwrap();
+        let ready_file = std::env::temp_dir().join(format!(
+            "mvx-active-git-commit-tree-{}-{}.ready",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut worker = start_active_git_child(
+            &root,
+            &ready_file,
+            "active-commit-tree",
+            "commit-tree",
+            true,
+            None,
+        );
+        let barrier = await_active_git_ready(&mut worker);
+        let pid = active_git_pid(&barrier);
+        let args = active_git_args(&barrier);
+        assert!(args.contains("\"commit-tree\""), "{args}");
+        let witness = open_active_process_witness(pid);
+        eprintln!("active commit-tree witness: pid={pid}; args={args}");
+        assert_process_still_running(&witness);
+        worker.child.kill().unwrap();
+        assert!(!worker.child.wait().unwrap().success());
+        assert_process_terminated(&witness, pid);
+
+        assert_eq!(git(&root, &["rev-parse", "--verify", "HEAD"]), head_before);
+        eprintln!(
+            "commit-tree interruption state: HEAD unchanged at {head_before}; commit journal and process recovery gate retained"
+        );
+        assert!(
+            root.join(".git")
+                .join("macrovix-process-recovery.log")
+                .is_file()
+        );
+        assert!(
+            root.join(".git")
+                .join("macrovix-commit-recovery.log")
+                .is_file()
+        );
+        assert_eq!(
+            reconcile_commit_recovery(&root),
+            Err(GitMutationError::RecoveryRequired)
+        );
+        assert_eq!(
+            commit_staged(
+                &root,
+                &scope(),
+                &preview.state_token,
+                preview.author_identity.as_deref().unwrap(),
+                "unsafe retry must be blocked",
+                true,
+                &Allow,
+            ),
+            Err(GitMutationError::RecoveryRequired)
+        );
+        remove_active_git_recovery_artifacts(&root, &barrier);
+        let _ = fs::remove_file(&ready_file);
+        cleanup(root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn active_pinned_git_update_ref_interruption_retains_journal_and_blocks_retry() {
+        let root = root();
+        fs::write(
+            root.join("tracked.txt"),
+            "reference publication candidate\n",
+        )
+        .unwrap();
+        git(&root, &["add", "--", "tracked.txt"]);
+        let head_before = git(&root, &["rev-parse", "--verify", "HEAD"]);
+        let branch = git(&root, &["symbolic-ref", "--quiet", "HEAD"]);
+        let preview = mutation_preview(&root, &[]).unwrap();
+        let ready_file = std::env::temp_dir().join(format!(
+            "mvx-active-git-update-ref-{}-{}.ready",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut worker = start_active_git_child(
+            &root,
+            &ready_file,
+            "active-update-ref",
+            "update-ref",
+            true,
+            None,
+        );
+        let barrier = await_active_git_ready(&mut worker);
+        let pid = active_git_pid(&barrier);
+        let args = active_git_args(&barrier);
+        assert!(args.contains("\"update-ref\""), "{args}");
+        let witness = open_active_process_witness(pid);
+        eprintln!("active update-ref witness: pid={pid}; args={args}");
+        assert_process_still_running(&witness);
+        worker.child.kill().unwrap();
+        assert!(!worker.child.wait().unwrap().success());
+        assert_process_terminated(&witness, pid);
+
+        let resulting_head = git(&root, &["rev-parse", "--verify", &branch]);
+        let journal =
+            fs::read_to_string(root.join(".git").join("macrovix-commit-recovery.log")).unwrap();
+        let published_candidate = journal
+            .lines()
+            .find_map(|line| line.strip_prefix("object-created\t"));
+        assert!(
+            resulting_head == head_before || Some(resulting_head.as_str()) == published_candidate,
+            "ref changed to an unrelated commit: {resulting_head}"
+        );
+        eprintln!(
+            "update-ref interruption state: prior={head_before}; candidate={}; observed={resulting_head}",
+            published_candidate.unwrap_or("<not-created>")
+        );
+        assert!(
+            root.join(".git")
+                .join("macrovix-process-recovery.log")
+                .is_file()
+        );
+        assert_eq!(
+            reconcile_commit_recovery(&root),
+            Err(GitMutationError::RecoveryRequired)
+        );
+        assert_eq!(
+            commit_staged(
+                &root,
+                &scope(),
+                &preview.state_token,
+                preview.author_identity.as_deref().unwrap(),
+                "unsafe retry must be blocked",
+                true,
+                &Allow,
+            ),
+            Err(GitMutationError::RecoveryRequired)
+        );
+        remove_active_git_recovery_artifacts(&root, &barrier);
+        let _ = fs::remove_file(&ready_file);
+        cleanup(root);
     }
 
     struct StageCrashFixture {

@@ -57,6 +57,9 @@ pub struct GitDiff {
 }
 
 pub mod mutation;
+#[cfg(windows)]
+#[path = "git/windows_mutation_process.rs"]
+mod windows_mutation_process;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GitInspectionError {
@@ -67,6 +70,7 @@ pub enum GitInspectionError {
     InvalidOutput,
     OutputLimit,
     TimedOut,
+    RecoveryRequired,
     Failed,
 }
 
@@ -84,8 +88,30 @@ impl GitInspectionError {
             Self::InvalidOutput => "Git returned data that cannot be represented safely.",
             Self::OutputLimit => "The Git result exceeds the accepted size limit.",
             Self::TimedOut => "Git inspection exceeded the time limit.",
+            Self::RecoveryRequired => {
+                "Git process termination could not be confirmed; recovery is required."
+            }
             Self::Failed => "Git inspection could not be completed.",
         }
+    }
+}
+
+pub(crate) fn run_mutation_git_allow_status_with_env(
+    executable: &Path,
+    root: &Path,
+    args: &[&str],
+    max_bytes: usize,
+    extra_env: &[(&std::ffi::OsStr, &std::ffi::OsStr)],
+    timeout: Duration,
+) -> Result<(Vec<u8>, ExitStatus), GitInspectionError> {
+    #[cfg(windows)]
+    {
+        windows_mutation_process::run(executable, root, args, max_bytes, extra_env, timeout)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (executable, root, args, max_bytes, extra_env, timeout);
+        Err(GitInspectionError::UnsupportedInstallation)
     }
 }
 

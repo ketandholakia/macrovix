@@ -448,3 +448,67 @@ the production ACL remains exactly **27** and `git_stage`/`git_commit` remain
 inactive. The focused actual-Git and recovery tests, application process
 runner integration, and then the existing regression/real-window suites remain
 required before exercising the conditional permission approval.
+
+#### Contained-runner implementation progress (2026-12-02; not qualified)
+
+An unregistered Windows-only mutation runner has been added in
+`crates/workbench/src/git/windows_mutation_process.rs`; read-only inspection
+continues to use the prior runner. The new path uses the pinned executable,
+UTF-16 command/environment blocks, explicit cwd, NUL stdin, bounded stdout and
+stderr readers, a non-inheritable Job Object configured with the verified
+144-byte extended-limit structure, and creation-time job-list assignment plus
+an explicit inherited-handle list. It polls the direct process and Job Object
+accounting/PID-list state and terminates the job on timeout, output overflow,
+or an uncertain child outcome. Mutation call sites write a flushed,
+exclusive, repository-local launch-intent marker immediately before each
+mutation-capable subprocess and remove it only after the runner reports
+quiescence. A surviving marker blocks mutation and journal reconciliation;
+there is deliberately no restart-time PID guess or automatic retry.
+
+At this implementation milestone, the suite covered normal pinned-Git
+invocations only (**146 passed, 0 failed, 1 ignored**); active-Git interruption
+tests had not yet run. The following qualification record supersedes that
+initial limitation statement.
+
+#### Actual pinned-Git interruption tests (2026-12-02)
+
+The mutation test binary now has a test-only post-`CreateProcessW` barrier. For
+owner-death cases, the contained runner flushes a ready record containing the
+actual PID, executable, arguments and temporary-index path, then blocks its
+owner on the test worker's private stdin while the real Git process continues.
+The external test controller opens a separate process handle and requires
+`WaitForSingleObject(pid, 0) == WAIT_TIMEOUT` immediately before terminating
+that exact worker. It then waits on the independently owned Git process handle
+for termination. The barrier is absent from production builds.
+
+The focused command
+`cargo test -p macrovix-workbench active_pinned_git_ -- --nocapture --test-threads=1`
+passed **4/4**:
+
+| Test | Actual child arguments / interruption | Observed postcondition |
+|---|---|---|
+| `active_pinned_git_stage_interruption_kills_child_and_blocks_recovery_and_retry` | `-c core.hooksPath=<empty-temp-dir> --literal-pathspecs add -- selected-00.bin ... selected-15.bin`; 16 selected 8-MiB binary files in a disposable local repository. | PID 23708 was live at the independent witness and became signaled after owner termination. Real `.git/index` SHA-256 remained `41c2bfdc9f1a37c585a5209dafc6975800b5ed437552ec55e41e9a91e3968f03`; both prior staged entries remained identical. The durable process-recovery marker remained; reconciliation and stage retry returned `RecoveryRequired`. A 250-ms post-termination observation found no late index mutation. |
+| `active_pinned_git_commit_tree_interruption_retains_journal_and_blocks_retry` | `-c core.hooksPath=<empty-temp-dir> -c commit.gpgsign=false commit-tree <tree> -p <old-head> -m "active interruption qualification"`. | PID 32228 was live at the witness and became signaled after owner termination. HEAD stayed `6675f65ff08af8d65d8e71e75ef4fe6693b828d7`; both commit journal and process gate remained. Reconciliation and commit retry were blocked. |
+| `active_pinned_git_update_ref_interruption_retains_journal_and_blocks_retry` | `-c core.hooksPath=<empty-temp-dir> update-ref -m "MacroVix explicit local commit" refs/heads/main <candidate> <expected-old-head>`. | PID 35104 was live at the witness and became signaled after owner termination. The observed branch stayed at prior HEAD `2137eab5770dc38e35edeb1c7ae82e2b7b879dc1`; the candidate was not published. The process gate blocked reconciliation and retry. |
+| `active_pinned_git_stage_timeout_terminates_child_and_keeps_recovery_gate` | Same actual `git add` shape as the stage interruption test; test-only timeout was 1,000 ms. | PID 30340 was live at the witness. The runner returned `TimedOut`, the actual Git PID became signaled, the real index remained byte-identical, and the durable gate blocked reconciliation and retry. |
+
+These are actual invocations of the pinned
+`\\?\C:\Program Files\Git\ucrt64\bin\git.exe`, not synthetic child programs.
+The test worker's parent acts as the restart observer after the owner dies:
+it verifies persistent gate behavior in a fresh service process context. The
+tests do not infer quiescence from missing PID data, clear a surviving marker,
+or auto-retry. Owner termination tests also exercise cancellation through
+owner/job teardown; the unregistered service has no separate user-facing
+cancellation API.
+
+After adding these cases, the normal parallel workbench run passed **150
+passed, 0 failed, 1 ignored**. Workspace clippy, formatting, and
+`pwsh -NoProfile -File scripts/verify.ps1` passed. The real-window suites also
+passed: `node apps/studio/e2e/desktop-workbench.mjs` and
+`node apps/studio/e2e/git-inspection-acceptance.mjs` (6/6). The latter's
+disposable WebView2 profile was removed after confirming no WebView2 process
+referenced it.
+
+This qualifies the tested active termination and fail-closed recovery paths;
+it does not authorize Tauri mutation command registration or a permission
+change. ACL remains exactly **27**. T3-13/T3-14 and Phase 4 have not started.
