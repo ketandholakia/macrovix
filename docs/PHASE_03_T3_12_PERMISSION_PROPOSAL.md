@@ -358,10 +358,8 @@ passed, including workspace tests (workbench 146 passed, 1 ignored), and both
 real-window suites passed (desktop-workbench 71 checks; Git inspection 6/6).
 The independent concurrent-writer test, formatting and strict workspace
 clippy passed. The pre-existing large Monaco bundle and synthetic MIDL
-optional-parameter warnings remain. Permission activation is still blocked
-until this exact proposal and incremental Tauri diff receive separate approval;
-production T3-12 integration, T3-13 acceptance, and T3-14 clean-checkout
-verification follow that approval.
+optional-parameter warnings remain. The conditional approval is recorded, but
+activation remains blocked on the active-subprocess gate described below.
 
 ### Final gate status
 
@@ -385,3 +383,68 @@ check and `ReplaceFileW`; post-call digest/backup checks detect many, but not
 all, possible interleavings. Such ambiguity fails closed and retains recovery
 artifacts; the implementation does not claim exclusion of arbitrary local
 writers.
+
+### Windows subprocess-containment recovery (2026-12-02)
+
+The failed prototype's exact native error was reproduced independently of Git
+mutation logic using the installed x64 Windows SDK 10.0.26100.0 and MSVC
+14.44.35207. `SetInformationJobObject` returned `FALSE`; an immediate
+`GetLastError()` returned **87 (`ERROR_INVALID_PARAMETER`)** for
+`JobObjectBasicLimitInformation` (class 2), a 64-byte
+`JOBOBJECT_BASIC_LIMIT_INFORMATION`, and only
+`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. The failing API/configuration is not an
+ABI, buffer-length, or invalid-handle failure: Microsoft documents that this
+specific limit requires `JOBOBJECT_EXTENDED_LIMIT_INFORMATION`; the prior
+prototype supplied the basic information class/structure instead. The SDK's
+native x64 layout is pointer size 8, basic structure size/alignment 64/8,
+`LimitFlags` offset 16, `Affinity` offset 48.
+The corrected call zero-initializes
+`JOBOBJECT_EXTENDED_LIMIT_INFORMATION`, sets only its nested
+`BasicLimitInformation.LimitFlags`, uses `JobObjectExtendedLimitInformation`
+(class 9), and supplies the SDK-sized 144-byte buffer. It succeeds;
+`QueryInformationJobObject` confirms the effective `0x00002000` flag. The
+structure has alignment 8, `IoInfo` offset 64, and `ProcessMemoryLimit` offset
+112.
+
+The standalone, SDK-header-based test is
+[`scripts/windows/job-object-containment-probe.c`](../scripts/windows/job-object-containment-probe.c).
+It exercises both `CREATE_SUSPENDED` → `AssignProcessToJobObject` → resume and
+creation-time `STARTUPINFOEXW` with `PROC_THREAD_ATTRIBUTE_JOB_LIST`. Both
+passed on this Windows 11 host, including a nested outer/inner job, a
+non-inheritable job handle, an explicit breakaway attempt refused with access
+denied, owner-process termination, and direct process-handle confirmation that
+the owned child and grandchild terminated before the test released their
+late-marker barriers. A reduced-access job handle also produced the expected
+assignment refusal (error 5); the still-suspended test child was explicitly
+terminated. The controller reported it was not itself in a pre-existing job;
+the harness independently created the outer job to exercise nested assignment.
+Both creation approaches passed once serially and in four concurrent runs per
+approach (8/8 concurrent harness processes). The tests use only helper
+processes created by the harness.
+
+For production, creation-time job-list assignment is the selected candidate:
+it avoids executing Git before assignment and avoids an uncontained suspended
+child if the owner exits between process creation and a later assignment.
+Microsoft documents `PROC_THREAD_ATTRIBUTE_JOB_LIST` for Windows 10 and newer.
+Implementation must fail closed on unsupported systems or any attribute,
+process-creation, or assignment failure; it must not fall back to a normally
+running Git process. This standalone qualification is not yet application
+integration and does not test owner death at every instruction inside the
+native `CreateProcessW` call.
+
+References: [SetInformationJobObject](https://learn.microsoft.com/en-us/windows/win32/api/jobapi2/nf-jobapi2-setinformationjobobject),
+[JOBOBJECT_EXTENDED_LIMIT_INFORMATION](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_extended_limit_information),
+[JOBOBJECT_BASIC_LIMIT_INFORMATION](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_basic_limit_information),
+[Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects),
+[Nested Jobs](https://learn.microsoft.com/en-us/windows/win32/procthread/nested-jobs),
+and [UpdateProcThreadAttribute / PROC_THREAD_ATTRIBUTE_JOB_LIST](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute).
+
+**The production gate remains NO-GO.** The probe uses synthetic children, not
+the pinned Git executable, disposable repository mutations, the Rust commit
+journal, or recovery reconciliation. It does not establish active-Git
+termination, phase-specific late-mutation prevention, recovery quiescence, or
+safe retry behavior. No Git mutation handler has been integrated or exposed;
+the production ACL remains exactly **27** and `git_stage`/`git_commit` remain
+inactive. The focused actual-Git and recovery tests, application process
+runner integration, and then the existing regression/real-window suites remain
+required before exercising the conditional permission approval.
