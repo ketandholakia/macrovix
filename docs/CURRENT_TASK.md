@@ -1,6 +1,6 @@
 # Current task - Phase 5 offline/mock milestone complete (Gates T5-05 / T5-08 / T5-09)
 
-**Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)). Phase 5 IN PROGRESS (Stage A `33 -> 39` ACL, `0007_execution_runtime.sql`, `RecoveryWitnessToken`, `ArtworkTargetValidator`, `NQ-01`–`NQ-02`, [ADR-041](adr/ADR-041.md) + `NQ-03` deferred, `NQ-04` source-first discovery, `NativeVbeCapabilityGate`, and `NQ-03b` `GMSManager` offline harness `4/4` complete; awaiting `-AuthorizeActivation` approval for live `NQ-03b`). Active production ACL is 39 (`main` window only).**
+**Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)). Phase 5 IN PROGRESS (Stage A `33 -> 39` ACL, `0007_execution_runtime.sql`, `RecoveryWitnessToken`, `ArtworkTargetValidator`, `NQ-01`–`NQ-02`, [ADR-041](adr/ADR-041.md), `NQ-04` source-first discovery, `NativeVbeCapabilityGate`, `gms_scratch` `4/4`, and `runtime_consent` `2/2` complete; `NQ-03b` live attempt BLOCKED on `0x80010001 RPC_E_CALL_REJECTED` at `Version`, `PID 11668` left open cleanly). Active production ACL is 39 (`main` window only).**
 
 **Next:** Review and approve [PHASE_05_T5_05_EXTERNAL_RUNTIME_PROPOSAL.md](PHASE_05_T5_05_EXTERNAL_RUNTIME_PROPOSAL.md), [PHASE_05_T5_08_NATIVE_QUALIFICATION_PROPOSAL.md](PHASE_05_T5_08_NATIVE_QUALIFICATION_PROPOSAL.md), and [PHASE_05_T5_09_PERMISSION_PROPOSAL.md](PHASE_05_T5_09_PERMISSION_PROPOSAL.md) (incl. `0007_execution_runtime.sql` and `33 -> 40` ACL).
 

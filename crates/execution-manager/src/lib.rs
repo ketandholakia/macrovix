@@ -7,6 +7,7 @@ pub mod limits;
 pub mod mock_dap;
 pub mod mock_runtime;
 pub mod native_capability;
+pub mod runtime_consent;
 pub mod state;
 pub mod workflow_dispatch;
 
