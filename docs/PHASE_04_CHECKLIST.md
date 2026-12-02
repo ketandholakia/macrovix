@@ -20,6 +20,6 @@ Status: **IN PROGRESS** (`T4-01`..`T4-09` complete; stopped at the `T4-10` produ
 - [x] T4-07 Visual Workflow Graph Designer (`apps/studio/src/workflow-designer/`).
 - [x] T4-08 Bounded Workflow Interpreter (deterministic mock simulation, cancellation, redacted traces).
 - [x] T4-09 Typed Action Recording model & mock-to-workflow normalization.
-- [ ] T4-10 Proposed Tauri commands & permission-diff gate (**stopped — awaiting separate operator ACL approval**; see [PHASE_04_T4_10_PERMISSION_PROPOSAL.md](PHASE_04_T4_10_PERMISSION_PROPOSAL.md)).
-- [ ] T4-11 Real-window desktop acceptance extension.
+- [x] T4-10 Proposed Tauri commands & permission-diff gate (approved `29 -> 33` `main`-window ACL: `form_validate`, `form_resolve_events`, `workflow_validate`, `workflow_simulate`; `macrovix-studio` 30/30 PASS).
+- [x] T4-11 Real-window desktop acceptance extension (`visual-acceptance.mjs` **11/11**, `desktop-workbench.mjs` **71/71**, `git-inspection-acceptance.mjs` **6/6**, `git-mutation-acceptance.mjs` **19/19**, `desktop-ui.mjs` PASS, `desktop-mock.mjs` PASS).
 - [ ] T4-12 Full regression, fresh-clone verification, and Phase 4 exit review.

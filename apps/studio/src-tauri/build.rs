@@ -30,6 +30,10 @@ fn main() {
             "git_diff",
             "git_stage",
             "git_commit",
+            "form_validate",
+            "form_resolve_events",
+            "workflow_validate",
+            "workflow_simulate",
         ]),
     ))
     .expect("Studio Tauri build configuration");

@@ -3,7 +3,9 @@ import type {
   RecordedAction,
   WorkflowNodeKind,
   WorkflowSimulateResult,
+  WorkflowValidateResult,
 } from "../../../../packages/protocol/src/visual.generated";
+import { invokeWorkflowSimulate, invokeWorkflowValidate } from "../visual-api";
 import {
   NODE_CATALOG,
   addWorkflowEdge,
@@ -11,6 +13,7 @@ import {
   createEmptyWorkflow,
   createHistory,
   deleteWorkflowNodes,
+  getNodeSpec,
   hasCycle,
   normalizeRecordedActionsMock,
   pushHistory,
@@ -23,15 +26,17 @@ import {
 } from "./model";
 
 export interface WorkflowDesignerPanelProps {
-  onSaveJson?: (relativePath: string, content: string) => Promise<void> | void;
+  projectId?: string | undefined;
+  onSaveJson?: ((relativePath: string, content: string) => Promise<void> | void) | undefined;
 }
 
-export function WorkflowDesignerPanel({ onSaveJson }: WorkflowDesignerPanelProps): React.JSX.Element {
+export function WorkflowDesignerPanel({ projectId, onSaveJson }: WorkflowDesignerPanelProps): React.JSX.Element {
   const [history, setHistory] = useState(() => createHistory<WorkflowDocument>(createEmptyWorkflow()));
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>("n_1");
   const [pendingFrom, setPendingFrom] = useState<{ nodeId: string; port: string } | null>(null);
   const [edgeError, setEdgeError] = useState<string | null>(null);
   const [simResult, setSimResult] = useState<WorkflowSimulateResult | null>(null);
+  const [valResult, setValResult] = useState<WorkflowValidateResult | null>(null);
   const [recordedInputs, setRecordedInputs] = useState<RecordedActionInput[]>([]);
   const [recordedLog, setRecordedLog] = useState<RecordedAction[]>([]);
   const [savePath, setSavePath] = useState<string>("workflows/main.workflow.json");
@@ -73,13 +78,58 @@ export function WorkflowDesignerPanel({ onSaveJson }: WorkflowDesignerPanelProps
     commit(normalized.workflow);
   }
 
+  async function handleSimulate(): Promise<void> {
+    setEdgeError(null);
+    const jsonText = JSON.stringify(doc, null, 2);
+    if (projectId) {
+      try {
+        const res = await invokeWorkflowSimulate({
+          projectId,
+          relativePath: savePath,
+          content: jsonText,
+          maxSteps: 10000,
+        });
+        setSimResult(res);
+        return;
+      } catch (err) {
+        setEdgeError(err instanceof Error ? err.message : String(err));
+        return;
+      }
+    }
+    setSimResult(simulateWorkflowMock(doc));
+  }
+
+  async function handleValidateAndSave(): Promise<void> {
+    if (!onSaveJson) return;
+    setEdgeError(null);
+    const jsonText = JSON.stringify(doc, null, 2);
+    if (projectId) {
+      try {
+        const res = await invokeWorkflowValidate({
+          projectId,
+          relativePath: savePath,
+          content: jsonText,
+        });
+        setValResult(res);
+        if (!res.valid) {
+          setEdgeError("Save refused: Rust Workflow IR validation failed.");
+          return;
+        }
+      } catch (err) {
+        setEdgeError(err instanceof Error ? err.message : String(err));
+        return;
+      }
+    }
+    await onSaveJson(savePath, jsonText);
+  }
+
   return (
     <div className="sidebar-section" aria-label="Visual Workflow Designer">
       <h3>Workflow Designer</h3>
       <div className="explorer-actions">
         <button type="button" disabled={history.past.length === 0} onClick={() => setHistory((h) => undoHistory(h))}>Undo</button>
         <button type="button" disabled={history.future.length === 0} onClick={() => setHistory((h) => redoHistory(h))}>Redo</button>
-        <button type="button" onClick={() => setSimResult(simulateWorkflowMock(doc))}>Simulate (Mock)</button>
+        <button type="button" onClick={() => void handleSimulate()}>Simulate (Mock)</button>
         {selectedNodeId && (
           <button type="button" onClick={() => { commit(deleteWorkflowNodes(doc, [selectedNodeId])); setSelectedNodeId(null); }}>
             Delete Node
@@ -111,9 +161,11 @@ export function WorkflowDesignerPanel({ onSaveJson }: WorkflowDesignerPanelProps
                   {pendingFrom ? "Connect -> in" : "in"}
                 </button>
               )}
-              <button type="button" onClick={() => setPendingFrom({ nodeId: node.id, port: "out" })}>
-                out →
-              </button>
+              {(getNodeSpec(node.type)?.outputs ?? []).map((port) => (
+                <button key={port.name} type="button" onClick={() => setPendingFrom({ nodeId: node.id, port: port.name })}>
+                  {port.name} →
+                </button>
+              ))}
             </li>
           ))}
         </ul>
@@ -170,9 +222,14 @@ export function WorkflowDesignerPanel({ onSaveJson }: WorkflowDesignerPanelProps
       {onSaveJson && (
         <div>
           <input aria-label="Workflow save path" value={savePath} onChange={(e) => setSavePath(e.currentTarget.value)} />
-          <button type="button" onClick={() => void onSaveJson(savePath, JSON.stringify(doc, null, 2))}>
+          <button type="button" onClick={() => void handleValidateAndSave()}>
             Save Workflow IR
           </button>
+          {valResult && (
+            <p>
+              Validation: {valResult.valid ? "VALID" : "INVALID"} ({valResult.nodeCount} nodes, {valResult.edgeCount} edges)
+            </p>
+          )}
         </div>
       )}
     </div>

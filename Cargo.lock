@@ -2019,6 +2019,7 @@ dependencies = [
  "macrovix-protocol",
  "macrovix-security",
  "macrovix-workbench",
+ "macrovix-workflow-engine",
  "serde",
  "serde_json",
  "tauri",

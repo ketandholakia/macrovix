@@ -65,8 +65,8 @@ flowchart TD
 
 ### C. Form preview & typed event binding
 
-- **Isolated WebView Preview**:
-  - Toggleable `Design` / `Preview` mode inside the same React workbench using **allowlisted React control components only**.
+- **Preview Architecture (Allowlisted React Component Rendering)**:
+  - Toggleable `Design` / `Preview` mode inside the **existing application WebView** using **allowlisted React control components only** (not a separate OS process or independent WebView context).
   - Zero `innerHTML`, zero `dangerouslySetInnerHTML`, zero `<script>`, zero remote URLs, zero VBA execution.
   - Interactive preview simulates control state changes and records triggered events in a bounded preview event log (or invokes the offline workflow simulator if bound to a local workflow).
 - **Typed Event Binding**:

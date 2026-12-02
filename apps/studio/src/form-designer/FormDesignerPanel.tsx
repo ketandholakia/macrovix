@@ -25,11 +25,18 @@ import {
   type FormDocument,
 } from "./model";
 
+import type {
+  EventBindingResolution,
+  FormValidateResult,
+} from "../../../../packages/protocol/src/visual.generated";
+import { invokeFormResolveEvents, invokeFormValidate } from "../visual-api";
+
 export interface FormDesignerPanelProps {
-  onSaveJson?: (relativePath: string, content: string) => Promise<void> | void;
+  projectId?: string | undefined;
+  onSaveJson?: ((relativePath: string, content: string) => Promise<void> | void) | undefined;
 }
 
-export function FormDesignerPanel({ onSaveJson }: FormDesignerPanelProps): React.JSX.Element {
+export function FormDesignerPanel({ projectId, onSaveJson }: FormDesignerPanelProps): React.JSX.Element {
   const [history, setHistory] = useState(() => createHistory<FormDocument>(createEmptyForm()));
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [mode, setMode] = useState<"design" | "preview">("design");
@@ -38,6 +45,9 @@ export function FormDesignerPanel({ onSaveJson }: FormDesignerPanelProps): React
   const [savePath, setSavePath] = useState<string>("forms/main.form.json");
   const [previewValues, setPreviewValues] = useState<Record<string, unknown>>({});
   const [previewEvents, setPreviewEvents] = useState<string[]>([]);
+  const [validationResult, setValidationResult] = useState<FormValidateResult | null>(null);
+  const [eventResolutions, setEventResolutions] = useState<readonly EventBindingResolution[]>([]);
+  const [backendError, setBackendError] = useState<string | null>(null);
 
   const doc = history.present;
   const flat = useMemo(() => flattenControls(doc.controls), [doc.controls]);
@@ -47,8 +57,58 @@ export function FormDesignerPanel({ onSaveJson }: FormDesignerPanelProps): React
     setHistory((prev) => pushHistory(prev, next));
   }
 
+  async function runBackendValidationAndSave(): Promise<void> {
+    if (!onSaveJson) return;
+    setBackendError(null);
+    const jsonText = JSON.stringify(doc, null, 2);
+    if (projectId) {
+      try {
+        const res = await invokeFormValidate({
+          projectId,
+          relativePath: savePath,
+          content: jsonText,
+        });
+        setValidationResult(res);
+        if (!res.valid) {
+          setBackendError("Save refused: Rust Form IR validation failed.");
+          return;
+        }
+        const evRes = await invokeFormResolveEvents({
+          projectId,
+          relativePath: savePath,
+          content: jsonText,
+          indexGeneration: 0,
+        });
+        setEventResolutions(evRes.bindings);
+      } catch (err) {
+        setBackendError(err instanceof Error ? err.message : String(err));
+        return;
+      }
+    }
+    await onSaveJson(savePath, jsonText);
+  }
+
+  async function runBackendValidateOnly(): Promise<void> {
+    if (!projectId) return;
+    setBackendError(null);
+    try {
+      const jsonText = JSON.stringify(doc, null, 2);
+      const res = await invokeFormValidate({ projectId, relativePath: savePath, content: jsonText });
+      setValidationResult(res);
+      const evRes = await invokeFormResolveEvents({
+        projectId,
+        relativePath: savePath,
+        content: jsonText,
+        indexGeneration: 0,
+      });
+      setEventResolutions(evRes.bindings);
+    } catch (err) {
+      setBackendError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
   function handleInsert(kind: CoreControlKind): void {
-    const res = insertControl(doc, kind, { x: 24 + (flat.length % 6) * 16, y: 24 + (flat.length % 6) * 16 });
+    const res = insertControl(doc, kind, { x: 24 + (flat.length % 6) * 16, y: 24 + (flat.length % 6) * 44 });
     if (!res) return;
     commit(res.doc);
     setSelectedIds([res.insertedId]);
@@ -359,9 +419,27 @@ export function FormDesignerPanel({ onSaveJson }: FormDesignerPanelProps): React
       {onSaveJson && (
         <div>
           <input aria-label="Form save path" value={savePath} onChange={(e) => setSavePath(e.currentTarget.value)} />
-          <button type="button" onClick={() => void onSaveJson(savePath, JSON.stringify(doc, null, 2))}>
+          {projectId && (
+            <button type="button" onClick={() => void runBackendValidateOnly()}>
+              Validate (Rust)
+            </button>
+          )}
+          <button type="button" onClick={() => void runBackendValidationAndSave()}>
             Save Form IR
           </button>
+          {backendError && <p role="alert">{backendError}</p>}
+          {validationResult && (
+            <p>
+              Validation: {validationResult.valid ? "VALID" : "INVALID"} ({validationResult.controlCount} controls, depth {validationResult.maxDepth})
+            </p>
+          )}
+          {eventResolutions.length > 0 && (
+            <ul>
+              {eventResolutions.map((b, i) => (
+                <li key={i}>{b.controlId}.{b.eventName} [{b.status}]: {b.detail}</li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
     </div>

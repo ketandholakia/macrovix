@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workflow-simulate"
+description = "Enables the workflow_simulate command without any pre-configured scope."
+commands.allow = ["workflow_simulate"]
+
+[[permission]]
+identifier = "deny-workflow-simulate"
+description = "Denies the workflow_simulate command without any pre-configured scope."
+commands.deny = ["workflow_simulate"]

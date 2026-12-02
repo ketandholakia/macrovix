@@ -10,6 +10,7 @@ pub const MAX_WORKFLOW_BYTES: usize = 1_048_576;
 pub const MAX_NODES: usize = 256;
 pub const MAX_EDGES: usize = 512;
 pub const MAX_VARIABLES: usize = 128;
+pub const MAX_VARIABLE_BYTES: usize = 65_536;
 pub const MAX_LOOP_ITERATIONS: u64 = 1_000;
 pub const MAX_SUBWORKFLOW_DEPTH: usize = 8;
 pub const MAX_INTERPRETER_STEPS: u32 = 10_000;
@@ -213,7 +214,13 @@ pub fn validate_workflow(doc: &WorkflowDocument) -> WorkflowValidateResult {
     }
 
     let mut var_names = BTreeSet::new();
+    let mut var_bytes = 0usize;
     for var in &doc.variables {
+        var_bytes += var.name.len()
+            + var
+                .default_value
+                .as_ref()
+                .map_or(0, |v| v.to_string().len());
         let lower = var.name.to_ascii_lowercase();
         if var.name.trim().is_empty() || var.name.len() > 64 {
             diagnostics.push(diag(
@@ -230,6 +237,14 @@ pub fn validate_workflow(doc: &WorkflowDocument) -> WorkflowValidateResult {
                 format!("Duplicate variable name '{}'.", var.name),
             ));
         }
+    }
+    if var_bytes > MAX_VARIABLE_BYTES {
+        diagnostics.push(diag(
+            "WF_VARIABLE_MEMORY_LIMIT",
+            "error",
+            &doc.id,
+            format!("Workflow variables exceed {MAX_VARIABLE_BYTES} byte aggregate limit."),
+        ));
     }
 
     let mut nodes_by_id = BTreeMap::new();

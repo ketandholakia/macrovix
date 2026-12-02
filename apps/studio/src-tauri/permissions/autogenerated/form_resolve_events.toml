@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-form-resolve-events"
+description = "Enables the form_resolve_events command without any pre-configured scope."
+commands.allow = ["form_resolve_events"]
+
+[[permission]]
+identifier = "deny-form-resolve-events"
+description = "Denies the form_resolve_events command without any pre-configured scope."
+commands.deny = ["form_resolve_events"]

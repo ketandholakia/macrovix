@@ -68,6 +68,7 @@ export const CONTROL_CATALOG: readonly ControlSpec[] = [
 export const MAX_FORM_CONTROLS = 256;
 export const MAX_FORM_DEPTH = 8;
 export const MAX_UNDO_HISTORY = 100;
+export const MAX_UNDO_BYTES = 4 * 1024 * 1024;
 
 export function getControlSpec(kind: string): ControlSpec | undefined {
   return CONTROL_CATALOG.find((item) => item.kind === kind);
@@ -378,8 +379,16 @@ export function createHistory<T>(initial: T): UndoHistory<T> {
 }
 
 export function pushHistory<T>(history: UndoHistory<T>, next: T): UndoHistory<T> {
-  const past = [...history.past, history.present].slice(-MAX_UNDO_HISTORY);
-  return { past, present: next, future: [] };
+  let past = [...history.past, history.present].slice(-MAX_UNDO_HISTORY);
+  let totalBytes = 0;
+  const kept: T[] = [];
+  for (let i = past.length - 1; i >= 0; i -= 1) {
+    const size = JSON.stringify(past[i]).length;
+    if (kept.length > 0 && totalBytes + size > MAX_UNDO_BYTES) break;
+    totalBytes += size;
+    kept.unshift(past[i]!);
+  }
+  return { past: kept, present: next, future: [] };
 }
 
 export function undoHistory<T>(history: UndoHistory<T>): UndoHistory<T> {

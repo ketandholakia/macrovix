@@ -31,6 +31,10 @@
     "allow-git-status",
     "allow-git-diff",
     "allow-git-stage",
-    "allow-git-commit"
+    "allow-git-commit",
+    "allow-form-validate",
+    "allow-form-resolve-events",
+    "allow-workflow-validate",
+    "allow-workflow-simulate"
   ]
 }

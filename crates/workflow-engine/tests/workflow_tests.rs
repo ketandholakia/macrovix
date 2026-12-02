@@ -184,3 +184,116 @@ fn normalizes_typed_recorded_actions_and_reports_unsupported() {
     assert_eq!(records[0].status, "supported".to_string());
     assert_eq!(records[1].status, "unsupported".to_string());
 }
+
+#[test]
+fn validates_draft_compatibility_ports_duplicates_and_variable_memory_limits() {
+    // Draft v1 without optional label, position, variables, edge id
+    let draft = json!({
+        "schemaVersion": 1,
+        "id": "wf_draft",
+        "nodes": [
+            { "id": "n1", "type": "trigger", "config": {} },
+            { "id": "n2", "type": "document", "config": {} }
+        ],
+        "edges": [
+            { "from": "n1", "fromPort": "out", "to": "n2", "toPort": "in" }
+        ]
+    })
+    .to_string();
+    let (_, res_draft) = validate_workflow_json(&draft);
+    assert!(res_draft.valid, "{:?}", res_draft.diagnostics);
+
+    // Duplicate node & edge IDs, missing endpoint, incompatible port
+    let bad = json!({
+        "schemaVersion": 1,
+        "id": "wf_bad",
+        "nodes": [
+            { "id": "n1", "type": "document", "config": {} },
+            { "id": "n1", "type": "shape", "config": {} }
+        ],
+        "edges": [
+            { "id": "e1", "from": "n1", "fromPort": "document", "to": "missing", "toPort": "in" },
+            { "id": "e1", "from": "n1", "fromPort": "document", "to": "n1", "toPort": "in" }
+        ]
+    })
+    .to_string();
+    let (_, res_bad) = validate_workflow_json(&bad);
+    assert!(!res_bad.valid);
+    assert!(
+        res_bad
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "WF_DUPLICATE_NODE_ID")
+    );
+    assert!(
+        res_bad
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "WF_DUPLICATE_EDGE_ID")
+    );
+    assert!(
+        res_bad
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "WF_DANGLING_EDGE")
+    );
+
+    // Variable memory limit > 65,536 bytes
+    let big_val = "x".repeat(70_000);
+    let (_, res_mem) = validate_workflow_json(
+        &json!({
+            "schemaVersion": 1,
+            "id": "wf_varmem",
+            "variables": [{ "name": "big", "type": "string", "defaultValue": big_val }],
+            "nodes": [],
+            "edges": []
+        })
+        .to_string(),
+    );
+    assert!(!res_mem.valid);
+    assert!(
+        res_mem
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "WF_VARIABLE_MEMORY_LIMIT")
+    );
+}
+
+#[test]
+fn truncates_traces_beyond_500_and_supports_concurrent_simulations() {
+    let (doc, res) = validate_workflow_json(
+        &json!({
+            "schemaVersion": 1,
+            "id": "wf_trunc",
+            "nodes": [{ "id": "l1", "type": "loop", "config": { "maxIterations": 600 } }],
+            "edges": []
+        })
+        .to_string(),
+    );
+    assert!(res.valid);
+    let doc = doc.unwrap();
+    let sim = simulate_workflow(
+        &doc,
+        &SimulationContext::default(),
+        MAX_INTERPRETER_STEPS,
+        &AtomicBool::new(false),
+    );
+    assert_eq!(sim.status, "completed");
+    assert_eq!(sim.steps_executed, 600);
+    assert_eq!(sim.traces.len(), 500);
+    assert!(sim.truncated);
+
+    // Concurrent simulation threads with independent cancellation
+    let handles: Vec<_> = (0..4)
+        .map(|i| {
+            let d = doc.clone();
+            std::thread::spawn(move || {
+                let cancel = AtomicBool::new(i == 0);
+                simulate_workflow(&d, &SimulationContext::default(), 100, &cancel)
+            })
+        })
+        .collect();
+    let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+    assert_eq!(results[0].status, "cancelled");
+    assert_eq!(results[1].status, "stepLimitReached");
+}

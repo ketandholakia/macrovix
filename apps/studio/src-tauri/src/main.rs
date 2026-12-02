@@ -16,6 +16,7 @@ mod git_commands;
 mod git_mutation_commands;
 mod language_commands;
 mod metadata_commands;
+mod visual_commands;
 mod workbench_commands;
 
 const MOCK_INSTALLATION: &str = "mock-coreldraw";
@@ -351,6 +352,10 @@ fn main() {
             git_commands::git_diff,
             git_mutation_commands::git_stage,
             git_mutation_commands::git_commit,
+            visual_commands::form_validate,
+            visual_commands::form_resolve_events,
+            visual_commands::workflow_validate,
+            visual_commands::workflow_simulate,
         ])
         .run(tauri::generate_context!())
         .expect("Studio desktop runtime");
@@ -435,6 +440,8 @@ mod security_tests {
             [
                 "allow-connect-mock",
                 "allow-disconnect-mock",
+                "allow-form-resolve-events",
+                "allow-form-validate",
                 "allow-git-commit",
                 "allow-git-diff",
                 "allow-git-stage",
@@ -462,6 +469,8 @@ mod security_tests {
                 "allow-workbench-save-editor-session",
                 "allow-workbench-save-layout",
                 "allow-workbench-save-recovery-buffer",
+                "allow-workflow-simulate",
+                "allow-workflow-validate",
             ]
         );
         for granted in &permissions {
@@ -518,6 +527,10 @@ mod security_tests {
             "git_diff",
             "git_stage",
             "git_commit",
+            "form_validate",
+            "form_resolve_events",
+            "workflow_validate",
+            "workflow_simulate",
         ] {
             let identifier = command.replace('_', "-");
             assert!(
@@ -607,6 +620,10 @@ mod security_tests {
             "git_diff",
             "git_stage",
             "git_commit",
+            "form_validate",
+            "form_resolve_events",
+            "workflow_validate",
+            "workflow_simulate",
         ] {
             assert!(
                 build.contains(&format!(r#""{command}""#)),
@@ -691,7 +708,7 @@ mod security_tests {
             assert!(main.contains(&format!("git_mutation_commands::{command}")));
         }
         assert!(!build.contains(r#""git_file_history""#));
-        assert_eq!(capabilities["permissions"].as_array().unwrap().len(), 29);
+        assert_eq!(capabilities["permissions"].as_array().unwrap().len(), 33);
     }
 
     /// The registry admission gate as wired into `connect_mock`: a mock report stays

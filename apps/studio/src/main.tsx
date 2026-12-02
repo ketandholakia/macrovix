@@ -1476,6 +1476,7 @@ function Workbench() {
         {view === "api" && <ApiBrowserPanel state={metadataState} />}
         {view === "forms" && (
           <FormDesignerPanel
+            projectId={adapter instanceof ProductionWorkbenchAdapter ? adapter.currentProjectId : undefined}
             onSaveJson={async (relativePath, content) => {
               await adapter.saveDocument(relativePath, new TextEncoder().encode(content));
               addOutputEntry("info", `Saved form IR to ${relativePath}.`);
@@ -1484,6 +1485,7 @@ function Workbench() {
         )}
         {view === "workflows" && (
           <WorkflowDesignerPanel
+            projectId={adapter instanceof ProductionWorkbenchAdapter ? adapter.currentProjectId : undefined}
             onSaveJson={async (relativePath, content) => {
               await adapter.saveDocument(relativePath, new TextEncoder().encode(content));
               addOutputEntry("info", `Saved workflow IR to ${relativePath}.`);

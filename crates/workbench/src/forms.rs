@@ -600,4 +600,201 @@ mod tests {
         assert_eq!(res.bindings[1].status, "missing".to_string());
         assert_eq!(res.bindings[2].status, "unsupported".to_string());
     }
+
+    #[test]
+    fn supports_all_11_core_controls_flags_deferred_and_rejects_depth_and_duplicates() {
+        let core_kinds = [
+            "label",
+            "textInput",
+            "multilineInput",
+            "button",
+            "checkbox",
+            "radioButton",
+            "comboBox",
+            "listBox",
+            "numericInput",
+            "groupBox",
+            "panel",
+        ];
+        let controls: Vec<Value> = core_kinds
+            .iter()
+            .enumerate()
+            .map(|(i, k)| {
+                json!({
+                    "id": format!("c{i}"),
+                    "type": k,
+                    "name": format!("ctrl{i}"),
+                    "bounds": { "x": 10, "y": (i * 30) as f64, "width": 100, "height": 24 },
+                    "properties": { "text": "<script>alert(1)</script>" },
+                    "events": {}
+                })
+            })
+            .collect();
+        let (doc, res) = validate_form_json(
+            &json!({
+                "schemaVersion": 1,
+                "id": "f_all",
+                "name": "AllCore",
+                "title": "All Core",
+                "width": 500,
+                "height": 500,
+                "controls": controls
+            })
+            .to_string(),
+        );
+        assert!(res.valid, "{:?}", res.diagnostics);
+        assert!(res.diagnostics.is_empty());
+        assert_eq!(res.control_count, 11);
+        assert!(doc.is_some());
+
+        let (_, res_def) = validate_form_json(
+            &json!({
+                "schemaVersion": 1,
+                "id": "f_def",
+                "name": "Def",
+                "title": "Def",
+                "width": 300,
+                "height": 200,
+                "controls": [{
+                    "id": "img1",
+                    "type": "image",
+                    "name": "imgLogo",
+                    "bounds": { "x": 0, "y": 0, "width": 50, "height": 50 },
+                    "properties": {},
+                    "events": {}
+                }]
+            })
+            .to_string(),
+        );
+        assert!(res_def.valid);
+        assert!(
+            res_def
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "FORM_CONTROL_UNSUPPORTED")
+        );
+
+        let (_, res_dup) = validate_form_json(
+            &json!({
+                "schemaVersion": 1,
+                "id": "f_dup",
+                "name": "Dup",
+                "title": "Dup",
+                "width": 300,
+                "height": 200,
+                "controls": [
+                    { "id": "c1", "type": "label", "name": "LblA", "bounds": { "x": 0, "y": 0, "width": 20, "height": 10 }, "properties": {}, "events": {} },
+                    { "id": "c1", "type": "label", "name": "lbla", "bounds": { "x": 0, "y": 20, "width": 20, "height": 10 }, "properties": {}, "events": {} }
+                ]
+            })
+            .to_string(),
+        );
+        assert!(!res_dup.valid);
+        assert!(
+            res_dup
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "FORM_DUPLICATE_CONTROL_ID")
+        );
+        assert!(
+            res_dup
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "FORM_DUPLICATE_CONTROL_NAME")
+        );
+
+        let mut nested = json!({
+            "id": "c9", "type": "label", "name": "c9",
+            "bounds": { "x": 0, "y": 0, "width": 10, "height": 10 },
+            "properties": {}, "events": {}
+        });
+        for d in (1..=8).rev() {
+            nested = json!({
+                "id": format!("p{d}"), "type": "panel", "name": format!("p{d}"),
+                "bounds": { "x": 0, "y": 0, "width": 100, "height": 100 },
+                "properties": {}, "events": {},
+                "children": [nested]
+            });
+        }
+        let (_, res_depth) = validate_form_json(
+            &json!({
+                "schemaVersion": 1, "id": "f_deep", "name": "Deep", "title": "Deep",
+                "width": 300, "height": 200, "controls": [nested]
+            })
+            .to_string(),
+        );
+        assert!(!res_depth.valid);
+        assert!(
+            res_depth
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "FORM_DEPTH_LIMIT")
+        );
+    }
+
+    #[test]
+    fn resolves_ambiguous_handlers_and_persists_forms_via_project_service() {
+        let mut idx = WorkspaceIndex::new("proj_1").unwrap();
+        idx.update_document(
+            "src/ModA.bas",
+            "Public Sub SharedProc()\nEnd Sub\n",
+            DocumentProvenance::Buffer { buffer_version: 1 },
+        )
+        .unwrap();
+        idx.update_document(
+            "src/ModB.bas",
+            "Public Sub SharedProc()\nEnd Sub\n",
+            DocumentProvenance::Buffer { buffer_version: 1 },
+        )
+        .unwrap();
+
+        let (doc, _) = validate_form_json(
+            &json!({
+                "schemaVersion": 1,
+                "id": "f_amb",
+                "name": "Amb",
+                "title": "Amb",
+                "width": 300,
+                "height": 200,
+                "controls": [{
+                    "id": "b1", "type": "button", "name": "btn1",
+                    "bounds": { "x": 0, "y": 0, "width": 80, "height": 24 },
+                    "properties": {}, "events": { "onClick": "vba:SharedProc" }
+                }]
+            })
+            .to_string(),
+        );
+        let res = resolve_form_events(&doc.unwrap(), Some(&idx), idx.generation() as u32);
+        assert_eq!(res.bindings[0].status, "ambiguous");
+        assert_eq!(res.bindings[0].candidate_count, 2);
+
+        let root = std::env::temp_dir().join(format!("mvx-form-persist-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let proj_dir = root.join("VisualProj");
+        std::fs::create_dir_all(proj_dir.join("forms")).unwrap();
+        let svc = crate::ProjectService::new(proj_dir.clone());
+        let _ = svc
+            .create_project(&macrovix_protocol::CreateProjectRequest {
+                name: "VisualProj".to_string(),
+                template: "blank-vba".to_string(),
+                source_dir: None,
+            })
+            .unwrap();
+        let rel = "forms/main.form.json".to_string();
+        let zero_rev = "mvxrev-0000000000000000000000000000000000000000000000000000000000000000";
+        let form_bytes = b"{\"schemaVersion\":1,\"id\":\"f1\",\"name\":\"F1\",\"title\":\"F1\",\"width\":300,\"height\":200,\"controls\":[]}";
+        let saved_rev = svc.save_document(&rel, form_bytes, zero_rev).unwrap();
+        let (read_bytes, _meta) = svc.read_document(&rel).unwrap();
+        assert_eq!(crate::revision_token_from_bytes(&read_bytes), saved_rev);
+        assert_eq!(read_bytes, form_bytes);
+        let conflict = svc.save_document(&rel, b"{}", zero_rev);
+        assert!(matches!(conflict, Err(crate::ProjectError::Conflict)));
+        let traversal = svc.read_document(&"../escape.form.json".to_string());
+        assert!(matches!(
+            traversal,
+            Err(crate::ProjectError::InvalidWorkspace)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
