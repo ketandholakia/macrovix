@@ -1,8 +1,8 @@
-# Current task - Phase 5 planning (Phase 4 CLOSED)
+# Current task - Phase 5 offline/mock milestone complete (Gates T5-05 / T5-08 / T5-09)
 
-**Phase 0–4 COMPLETE ([ADR-031](adr/ADR-031.md), [ADR-034](adr/ADR-034.md), [ADR-036](adr/ADR-036.md), [ADR-039](adr/ADR-039.md), [ADR-040](adr/ADR-040.md), closed 2026-12-02). Phase 5 PLANNING (implementation not started). Active production ACL is 33 (`main` window only).**
+**Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)). Phase 5 IN PROGRESS (`T5-01`..`T5-04`, `T5-06`, `T5-07` complete; stopped at `T5-05`, `T5-08`, and `T5-09` approval gates). Active production ACL remains 33 (`main` window only).**
 
-**Active work:** Phase 5 planning only — [PHASE_05_PLAN.md](PHASE_05_PLAN.md), [PHASE_05_CHECKLIST.md](PHASE_05_CHECKLIST.md), and [PHASE_05_EVIDENCE.md](PHASE_05_EVIDENCE.md). **STOP at the Phase 5 implementation-plan approval gate.** Do not begin Phase 5 implementation, add dependencies, create migrations, expand the 33-entry ACL, or activate CorelDRAW without explicit operator approval.
+**Next:** Review and approve [PHASE_05_T5_05_EXTERNAL_RUNTIME_PROPOSAL.md](PHASE_05_T5_05_EXTERNAL_RUNTIME_PROPOSAL.md), [PHASE_05_T5_08_NATIVE_QUALIFICATION_PROPOSAL.md](PHASE_05_T5_08_NATIVE_QUALIFICATION_PROPOSAL.md), and [PHASE_05_T5_09_PERMISSION_PROPOSAL.md](PHASE_05_T5_09_PERMISSION_PROPOSAL.md) (incl. `0007_execution_runtime.sql` and `33 -> 40` ACL).
 
 T3-07 delivered and verified: five approved read-only language commands (exact allowlist 18 → 23, main window, zero filesystem scope), Rust-side authorization, buffer-version and sequence-gated diagnostics, Monaco markers/completion/hover/signature/workspace symbols over the existing model registry, 54/54 real-window checks, `verify.ps1` exit 0, Phase 0 regression 141/141.
 

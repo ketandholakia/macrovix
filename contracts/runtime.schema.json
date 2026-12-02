@@ -1,0 +1,363 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://macrovix.local/contracts/runtime.schema.json",
+  "title": "MacroVix Phase 5 execution, debug, and batch contracts",
+  "description": "Typed cross-language contracts for RuntimeProvider lifecycle, mock/native provenance, mock DAP debugging, batch execution, and UNKNOWN-outcome recovery.",
+  "x-protocol": { "major": 1, "minor": 0 },
+  "$defs": {
+    "Identifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "RelativePath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 260
+    },
+    "EntryPoint": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "LogLine": {
+      "type": "object",
+      "properties": {
+        "sequence": { "type": "integer", "minimum": 1, "maximum": 100000 },
+        "text": { "type": "string", "minLength": 0, "maxLength": 1024 }
+      },
+      "required": ["sequence", "text"],
+      "additionalProperties": false
+    },
+    "TimeoutMs": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 300000
+    },
+    "RuntimeKind": {
+      "type": "string",
+      "enum": ["mock", "vba", "dotnet", "python", "javascript"]
+    },
+    "RuntimeCapabilityState": {
+      "type": "string",
+      "enum": ["verified", "simulated", "unsupported", "unknown"]
+    },
+    "ExecutionLifecycleState": {
+      "type": "string",
+      "enum": [
+        "queued",
+        "validating",
+        "awaitingApproval",
+        "running",
+        "completed",
+        "failed",
+        "cancelled",
+        "unknown"
+      ]
+    },
+    "RpcDispatchOutcome": {
+      "type": "string",
+      "enum": ["NOT_DISPATCHED", "SUCCEEDED", "FAILED", "UNKNOWN"]
+    },
+    "DiagnosticLevel": {
+      "type": "string",
+      "enum": ["info", "warning", "error"]
+    },
+    "RuntimeDescriptor": {
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/Identifier" },
+        "kind": { "$ref": "#/$defs/RuntimeKind" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "provenance": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "capabilityState": { "$ref": "#/$defs/RuntimeCapabilityState" },
+        "supportsDebug": { "type": "boolean" },
+        "supportsBatch": { "type": "boolean" }
+      },
+      "required": ["id", "kind", "displayName", "provenance", "capabilityState", "supportsDebug", "supportsBatch"],
+      "additionalProperties": false
+    },
+    "ExecutionRequest": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": { "type": "integer", "minimum": 1, "maximum": 1 },
+        "executionId": { "$ref": "#/$defs/Identifier" },
+        "projectId": { "$ref": "#/$defs/Identifier" },
+        "sessionId": { "$ref": "#/$defs/Identifier" },
+        "runtime": { "$ref": "#/$defs/RuntimeKind" },
+        "entryPoint": { "$ref": "#/$defs/EntryPoint" },
+        "timeoutMs": { "$ref": "#/$defs/TimeoutMs" },
+        "permissionProfileId": { "$ref": "#/$defs/Identifier" },
+        "argumentsSummary": { "type": "string", "minLength": 0, "maxLength": 1024 }
+      },
+      "required": [
+        "schemaVersion",
+        "executionId",
+        "projectId",
+        "sessionId",
+        "runtime",
+        "entryPoint",
+        "timeoutMs",
+        "permissionProfileId",
+        "argumentsSummary"
+      ],
+      "additionalProperties": false
+    },
+    "ExecutionDiagnosticEvent": {
+      "type": "object",
+      "properties": {
+        "sequence": { "type": "integer", "minimum": 1, "maximum": 100000 },
+        "level": { "$ref": "#/$defs/DiagnosticLevel" },
+        "category": { "$ref": "#/$defs/Identifier" },
+        "message": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "sourcePath": { "type": "string", "minLength": 0, "maxLength": 260 },
+        "line": { "type": "integer", "minimum": 0, "maximum": 1000000 }
+      },
+      "required": ["sequence", "level", "category", "message", "sourcePath", "line"],
+      "additionalProperties": false
+    },
+    "ExecutionResult": {
+      "type": "object",
+      "properties": {
+        "executionId": { "$ref": "#/$defs/Identifier" },
+        "sessionId": { "$ref": "#/$defs/Identifier" },
+        "runtime": { "$ref": "#/$defs/RuntimeKind" },
+        "lifecycle": { "$ref": "#/$defs/ExecutionLifecycleState" },
+        "rpcOutcome": { "$ref": "#/$defs/RpcDispatchOutcome" },
+        "provenance": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "logLineCount": { "type": "integer", "minimum": 0, "maximum": 2000 },
+        "logTruncated": { "type": "boolean" },
+        "logs": {
+          "type": "array",
+          "maxItems": 2000,
+          "items": { "$ref": "#/$defs/LogLine" }
+        },
+        "diagnostics": {
+          "type": "array",
+          "maxItems": 256,
+          "items": { "$ref": "#/$defs/ExecutionDiagnosticEvent" }
+        },
+        "recoveryRequired": { "type": "boolean" },
+        "errorCode": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "errorMessage": { "type": "string", "minLength": 0, "maxLength": 512 }
+      },
+      "required": [
+        "executionId",
+        "sessionId",
+        "runtime",
+        "lifecycle",
+        "rpcOutcome",
+        "provenance",
+        "logLineCount",
+        "logTruncated",
+        "logs",
+        "diagnostics",
+        "recoveryRequired",
+        "errorCode",
+        "errorMessage"
+      ],
+      "additionalProperties": false
+    },
+    "ExecutionCancelRequest": {
+      "type": "object",
+      "properties": {
+        "executionId": { "$ref": "#/$defs/Identifier" },
+        "sessionId": { "$ref": "#/$defs/Identifier" }
+      },
+      "required": ["executionId", "sessionId"],
+      "additionalProperties": false
+    },
+    "ExecutionCancelResult": {
+      "type": "object",
+      "properties": {
+        "executionId": { "$ref": "#/$defs/Identifier" },
+        "lifecycle": { "$ref": "#/$defs/ExecutionLifecycleState" },
+        "rpcOutcome": { "$ref": "#/$defs/RpcDispatchOutcome" },
+        "accepted": { "type": "boolean" },
+        "detail": { "type": "string", "minLength": 1, "maxLength": 256 }
+      },
+      "required": ["executionId", "lifecycle", "rpcOutcome", "accepted", "detail"],
+      "additionalProperties": false
+    },
+    "DebugSessionState": {
+      "type": "string",
+      "enum": ["starting", "running", "paused", "terminated", "unsupported"]
+    },
+    "DebugStepKind": {
+      "type": "string",
+      "enum": ["continue", "pause", "stepOver", "stepInto", "stepOut", "terminate"]
+    },
+    "BreakpointSpec": {
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/Identifier" },
+        "sourcePath": { "$ref": "#/$defs/RelativePath" },
+        "line": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+        "verified": { "type": "boolean" }
+      },
+      "required": ["id", "sourcePath", "line", "verified"],
+      "additionalProperties": false
+    },
+    "StackFrame": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer", "minimum": 1, "maximum": 1000 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sourcePath": { "$ref": "#/$defs/RelativePath" },
+        "line": { "type": "integer", "minimum": 1, "maximum": 1000000 }
+      },
+      "required": ["id", "name", "sourcePath", "line"],
+      "additionalProperties": false
+    },
+    "VariableEntry": {
+      "type": "object",
+      "properties": {
+        "name": { "$ref": "#/$defs/Identifier" },
+        "typeName": { "$ref": "#/$defs/Identifier" },
+        "valuePreview": { "type": "string", "minLength": 0, "maxLength": 256 }
+      },
+      "required": ["name", "typeName", "valuePreview"],
+      "additionalProperties": false
+    },
+    "DebugSessionStartRequest": {
+      "type": "object",
+      "properties": {
+        "sessionId": { "$ref": "#/$defs/Identifier" },
+        "projectId": { "$ref": "#/$defs/Identifier" },
+        "runtime": { "$ref": "#/$defs/RuntimeKind" },
+        "entryPoint": { "$ref": "#/$defs/EntryPoint" },
+        "breakpoints": {
+          "type": "array",
+          "maxItems": 128,
+          "items": { "$ref": "#/$defs/BreakpointSpec" }
+        }
+      },
+      "required": ["sessionId", "projectId", "runtime", "entryPoint", "breakpoints"],
+      "additionalProperties": false
+    },
+    "DebugStepRequest": {
+      "type": "object",
+      "properties": {
+        "sessionId": { "$ref": "#/$defs/Identifier" },
+        "action": { "$ref": "#/$defs/DebugStepKind" },
+        "frameId": { "type": "integer", "minimum": 0, "maximum": 1000 }
+      },
+      "required": ["sessionId", "action", "frameId"],
+      "additionalProperties": false
+    },
+    "DebugSessionStatus": {
+      "type": "object",
+      "properties": {
+        "sessionId": { "$ref": "#/$defs/Identifier" },
+        "runtime": { "$ref": "#/$defs/RuntimeKind" },
+        "provenance": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "state": { "$ref": "#/$defs/DebugSessionState" },
+        "frames": {
+          "type": "array",
+          "maxItems": 128,
+          "items": { "$ref": "#/$defs/StackFrame" }
+        },
+        "variables": {
+          "type": "array",
+          "maxItems": 256,
+          "items": { "$ref": "#/$defs/VariableEntry" }
+        },
+        "message": { "type": "string", "minLength": 0, "maxLength": 256 }
+      },
+      "required": ["sessionId", "runtime", "provenance", "state", "frames", "variables", "message"],
+      "additionalProperties": false
+    },
+    "BatchCollisionPolicy": {
+      "type": "string",
+      "enum": ["fail", "skip", "overwriteWithApproval"]
+    },
+    "BatchItemOutcome": {
+      "type": "string",
+      "enum": ["completed", "failed", "skipped", "collisionRefused", "cancelled", "unknown"]
+    },
+    "BatchItemRequest": {
+      "type": "object",
+      "properties": {
+        "itemId": { "$ref": "#/$defs/Identifier" },
+        "sourcePath": { "$ref": "#/$defs/RelativePath" },
+        "outputPath": { "$ref": "#/$defs/RelativePath" }
+      },
+      "required": ["itemId", "sourcePath", "outputPath"],
+      "additionalProperties": false
+    },
+    "BatchItemResult": {
+      "type": "object",
+      "properties": {
+        "itemId": { "$ref": "#/$defs/Identifier" },
+        "outcome": { "$ref": "#/$defs/BatchItemOutcome" },
+        "detail": { "type": "string", "minLength": 0, "maxLength": 256 }
+      },
+      "required": ["itemId", "outcome", "detail"],
+      "additionalProperties": false
+    },
+    "BatchRunRequest": {
+      "type": "object",
+      "properties": {
+        "batchId": { "$ref": "#/$defs/Identifier" },
+        "projectId": { "$ref": "#/$defs/Identifier" },
+        "runtime": { "$ref": "#/$defs/RuntimeKind" },
+        "collisionPolicy": { "$ref": "#/$defs/BatchCollisionPolicy" },
+        "items": {
+          "type": "array",
+          "maxItems": 256,
+          "items": { "$ref": "#/$defs/BatchItemRequest" }
+        }
+      },
+      "required": ["batchId", "projectId", "runtime", "collisionPolicy", "items"],
+      "additionalProperties": false
+    },
+    "BatchRunResult": {
+      "type": "object",
+      "properties": {
+        "batchId": { "$ref": "#/$defs/Identifier" },
+        "provenance": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "completedCount": { "type": "integer", "minimum": 0, "maximum": 256 },
+        "failedCount": { "type": "integer", "minimum": 0, "maximum": 256 },
+        "results": {
+          "type": "array",
+          "maxItems": 256,
+          "items": { "$ref": "#/$defs/BatchItemResult" }
+        }
+      },
+      "required": ["batchId", "provenance", "completedCount", "failedCount", "results"],
+      "additionalProperties": false
+    }
+  },
+  "x-types": [
+    "Identifier",
+    "RelativePath",
+    "EntryPoint",
+    "LogLine",
+    "TimeoutMs",
+    "RuntimeKind",
+    "RuntimeCapabilityState",
+    "ExecutionLifecycleState",
+    "RpcDispatchOutcome",
+    "DiagnosticLevel",
+    "RuntimeDescriptor",
+    "ExecutionRequest",
+    "ExecutionDiagnosticEvent",
+    "ExecutionResult",
+    "ExecutionCancelRequest",
+    "ExecutionCancelResult",
+    "DebugSessionState",
+    "DebugStepKind",
+    "BreakpointSpec",
+    "StackFrame",
+    "VariableEntry",
+    "DebugSessionStartRequest",
+    "DebugStepRequest",
+    "DebugSessionStatus",
+    "BatchCollisionPolicy",
+    "BatchItemOutcome",
+    "BatchItemRequest",
+    "BatchItemResult",
+    "BatchRunRequest",
+    "BatchRunResult"
+  ]
+}

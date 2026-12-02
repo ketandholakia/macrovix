@@ -54,7 +54,8 @@ export type ActivityView =
   | "api"
   | "git"
   | "forms"
-  | "workflows";
+  | "workflows"
+  | "execution";
 
 export type OutputEntry = {
   kind: "info" | "error" | "warn";

@@ -1,0 +1,119 @@
+{
+  "schemaRequests": {
+    "valid": [
+      {
+        "schemaVersion": 1,
+        "projectId": "proj_1",
+        "entryPoint": "Main.Run",
+        "runtime": "mock",
+        "arguments": {},
+        "timeoutMs": 5000,
+        "permissionProfileId": "prof_mock"
+      },
+      {
+        "schemaVersion": 1,
+        "projectId": "proj_1",
+        "target": {
+          "session": { "id": "sess_1", "generation": 1 },
+          "document": { "id": "doc_1", "type": "document", "generation": 1 },
+          "page": { "id": "page_1", "type": "page", "generation": 1 },
+          "layer": { "id": "layer_1", "type": "layer", "generation": 1 }
+        },
+        "entryPoint": "Main.Run",
+        "runtime": "vba",
+        "arguments": { "flag": true },
+        "timeoutMs": 300000,
+        "permissionProfileId": "prof_vba"
+      }
+    ],
+    "invalid": [
+      {
+        "schemaVersion": 2,
+        "projectId": "proj_1",
+        "entryPoint": "Main.Run",
+        "runtime": "mock",
+        "arguments": {},
+        "timeoutMs": 5000,
+        "permissionProfileId": "prof_mock"
+      },
+      {
+        "projectId": "proj_1",
+        "entryPoint": "Main.Run",
+        "runtime": "vba",
+        "arguments": {},
+        "timeoutMs": 5000,
+        "permissionProfileId": "prof_vba"
+      },
+      {
+        "projectId": "proj_1",
+        "entryPoint": "Main.Run",
+        "runtime": "mock",
+        "arguments": {},
+        "timeoutMs": 300001,
+        "permissionProfileId": "prof_mock"
+      }
+    ]
+  },
+  "types": [
+    { "type": "RuntimeKind", "value": "mock", "accept": true },
+    { "type": "RuntimeKind", "value": "powershell", "accept": false },
+    { "type": "ExecutionLifecycleState", "value": "awaitingApproval", "accept": true },
+    { "type": "RpcDispatchOutcome", "value": "NOT_DISPATCHED", "accept": true },
+    { "type": "RpcDispatchOutcome", "value": "SKIPPED", "accept": false },
+    { "type": "DebugSessionState", "value": "paused", "accept": true },
+    { "type": "BatchCollisionPolicy", "value": "overwriteWithApproval", "accept": true }
+  ],
+  "objects": [
+    {
+      "type": "ExecutionRequest",
+      "value": {
+        "schemaVersion": 1,
+        "executionId": "exec_1",
+        "projectId": "proj_1",
+        "sessionId": "sess_1",
+        "runtime": "mock",
+        "entryPoint": "Main.Run",
+        "timeoutMs": 5000,
+        "permissionProfileId": "prof_mock",
+        "argumentsSummary": "{}"
+      },
+      "accept": true
+    },
+    {
+      "type": "ExecutionRequest",
+      "value": {
+        "schemaVersion": 2,
+        "executionId": "exec_1",
+        "projectId": "proj_1",
+        "sessionId": "sess_1",
+        "runtime": "mock",
+        "entryPoint": "Main.Run",
+        "timeoutMs": 5000,
+        "permissionProfileId": "prof_mock",
+        "argumentsSummary": "{}"
+      },
+      "accept": false
+    },
+    {
+      "type": "DebugStepRequest",
+      "value": { "sessionId": "dbg_1", "action": "stepOver", "frameId": 1 },
+      "accept": true
+    },
+    {
+      "type": "BatchRunRequest",
+      "value": {
+        "batchId": "batch_1",
+        "projectId": "proj_1",
+        "runtime": "mock",
+        "collisionPolicy": "fail",
+        "items": [
+          { "itemId": "i1", "sourcePath": "src/a.bas", "outputPath": "dist/a.out" }
+        ]
+      },
+      "accept": true
+    }
+  ],
+  "unknown": [
+    { "type": "UnknownExecutionType", "value": {}, "accept": false }
+  ]
+}

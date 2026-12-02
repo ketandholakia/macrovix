@@ -1,6 +1,6 @@
 # Phase 5 — Professional runtimes and debugging implementation plan
 
-Status: **PLANNING** (authorized 2026-12-02, [ADR-040](adr/ADR-040.md)). Phase 5 implementation has **not** started; this plan requires explicit operator approval before any code, dependency, migration, permission change, or native CorelDRAW activation is performed.
+Status: **IN PROGRESS** (`T5-01`..`T5-04`, `T5-06`, `T5-07` offline/mock complete; stopped at `T5-05` external runtime, `T5-08` native qualification, and `T5-09` permission-review gates). Active production ACL remains **33**.
 
 Authoritative scope: [prompts/phase-05.md](../prompts/phase-05.md) (`Python/VB.NET/JS, DAP, batch, verified GMS`; acceptance = runtime and debugger qualification) reconciled against [EXECUTION_ENGINE.md](EXECUTION_ENGINE.md), [DEBUGGER_SPEC.md](DEBUGGER_SPEC.md), [COREL_BRIDGE_SPEC.md](COREL_BRIDGE_SPEC.md), [COMPATIBILITY_MATRIX.md](COMPATIBILITY_MATRIX.md), [SECURITY_MODEL.md](SECURITY_MODEL.md), [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md), [BACKLOG.md](BACKLOG.md) (`MVX-0011`, `MVX-0018`..`MVX-0021`, `MVX-0035`..`MVX-0041`, `MVX-0043`, `MVX-0045`), [execution.schema.json](../contracts/execution.schema.json), and [artwork-target.schema.json](../contracts/artwork-target.schema.json).
 

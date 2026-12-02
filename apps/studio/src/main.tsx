@@ -13,6 +13,7 @@ import { ModelRegistry, VBA_LANGUAGE_CONFIG, VBA_MONARCH_LANGUAGE } from "./edit
 import { LanguageProviders } from "./language-providers";
 import type { RenameImpactResult } from "../../../packages/protocol/src/language.generated";
 import { ApiBrowserPanel } from "./api-browser-panel";
+import { ExecutionPanel } from "./execution/ExecutionPanel";
 import { FormDesignerPanel } from "./form-designer/FormDesignerPanel";
 import { GitInspectionPanel } from "./git-panel";
 import { WorkflowDesignerPanel } from "./workflow-designer/WorkflowDesignerPanel";
@@ -1336,6 +1337,7 @@ function Workbench() {
         <button aria-label="API Browser" title="API Browser and static inspector" aria-current={view === "api" ? "page" : undefined} onClick={() => setView("api")}>API</button>
         <button aria-label="Forms" title="Visual Form Designer" aria-current={view === "forms" ? "page" : undefined} onClick={() => setView("forms")}>Form</button>
         <button aria-label="Workflows" title="Visual Workflow Designer" aria-current={view === "workflows" ? "page" : undefined} onClick={() => setView("workflows")}>Flow</button>
+        <button aria-label="Run" title="Run, Batch & Debug (Mock / Offline)" aria-current={view === "execution" ? "page" : undefined} onClick={() => setView("execution")}>Run</button>
         <button aria-label="Git" title="Read-only Git inspection" aria-current={view === "git" ? "page" : undefined} onClick={() => setView("git")}>Git</button>
         <button aria-label="Recovery" title="Recovery" aria-current={view === "recovery" ? "page" : undefined} onClick={() => setView("recovery")}>⚑</button>
         <button aria-label="Settings" title="Settings" aria-current={view === "settings" ? "page" : undefined} onClick={() => setView("settings")}>⚙</button>
@@ -1489,6 +1491,17 @@ function Workbench() {
             onSaveJson={async (relativePath, content) => {
               await adapter.saveDocument(relativePath, new TextEncoder().encode(content));
               addOutputEntry("info", `Saved workflow IR to ${relativePath}.`);
+            }}
+          />
+        )}
+        {view === "execution" && (
+          <ExecutionPanel
+            onNavigateSource={(sourcePath, line) => {
+              if (sourcePath) {
+                void openFile(sourcePath).then(() => {
+                  addOutputEntry("info", `Navigated to ${sourcePath}:${line}`);
+                });
+              }
             }}
           />
         )}

@@ -1,0 +1,11 @@
+[package]
+name = "macrovix-execution-manager"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+macrovix-protocol = { path = "../protocol" }
+macrovix-workflow-engine = { path = "../workflow-engine" }
+serde.workspace = true
+serde_json.workspace = true

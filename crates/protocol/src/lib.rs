@@ -1,4 +1,5 @@
 mod bridge_generated;
+mod execution_generated;
 mod language_generated;
 mod version_generated;
 mod visual_generated;
@@ -18,6 +19,11 @@ pub mod language {
 /// Namespace for Phase 4 visual forms and workflows contracts.
 pub mod visual {
     pub use crate::visual_generated::*;
+}
+
+/// Namespace for Phase 5 execution, debug, and batch runtime contracts.
+pub mod execution {
+    pub use crate::execution_generated::*;
 }
 
 pub fn negotiate(local: ProtocolVersion, peer: ProtocolVersion) -> Option<ProtocolVersion> {
@@ -134,6 +140,23 @@ mod tests {
         }
         assert!(visual::is_known_visual_type("FormValidateRequest"));
         assert!(!visual::is_known_visual_type("UnknownVisualType"));
+    }
+
+    #[test]
+    fn execution_fixtures_match_rust_contracts() {
+        let fixtures: Value = serde_json::from_str(include_str!(
+            "../../../tests/contract/fixtures/execution.json"
+        ))
+        .unwrap();
+        for group in ["types", "objects", "unknown"] {
+            for fixture in fixtures[group].as_array().unwrap() {
+                let type_ = fixture["type"].as_str().unwrap();
+                let accepted = execution::check_execution_value(type_, &fixture["value"]).is_ok();
+                assert_eq!(accepted, fixture["accept"].as_bool().unwrap(), "{fixture}");
+            }
+        }
+        assert!(execution::is_known_execution_type("ExecutionRequest"));
+        assert!(!execution::is_known_execution_type("UnknownExecutionType"));
     }
 
     #[test]

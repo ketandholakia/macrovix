@@ -1,32 +1,43 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://macrovix.local/contracts/execution.schema.json",
+  "title": "MacroVix Execution Request Schema v1",
+  "description": "Reconciled execution request schema for Phase 5 runtimes. Timeout capped at 300,000 ms; VBA runtime requires an explicit artwork target.",
   "type": "object",
   "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
     "projectId": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "maxLength": 64
     },
     "target": {
-      "$ref": "artwork-target.schema.json"
+      "$ref": "#/$defs/artworkTarget"
     },
     "entryPoint": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "maxLength": 256
     },
     "runtime": {
       "type": "string",
-      "minLength": 1
+      "enum": ["mock", "vba", "dotnet", "python", "javascript"]
     },
     "arguments": {
       "type": "object"
     },
     "timeoutMs": {
       "type": "integer",
-      "minimum": 1
+      "minimum": 1,
+      "maximum": 300000
     },
     "permissionProfileId": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "maxLength": 64
     }
   },
   "required": [
@@ -42,5 +53,36 @@
     "required": ["runtime"]
   },
   "then": { "required": ["target"] },
-  "additionalProperties": false
+  "additionalProperties": false,
+  "$defs": {
+    "handle": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "type": { "type": "string", "minLength": 1 },
+        "generation": { "type": "integer", "minimum": 1 }
+      },
+      "required": ["id", "type", "generation"],
+      "additionalProperties": false
+    },
+    "artworkTarget": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 }
+          },
+          "required": ["id", "generation"],
+          "additionalProperties": false
+        },
+        "document": { "$ref": "#/$defs/handle" },
+        "page": { "$ref": "#/$defs/handle" },
+        "layer": { "$ref": "#/$defs/handle" }
+      },
+      "required": ["session", "document", "page", "layer"],
+      "additionalProperties": false
+    }
+  }
 }

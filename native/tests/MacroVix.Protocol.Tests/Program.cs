@@ -94,4 +94,21 @@ if (!VisualTypes.IsKnown("FormValidateRequest") || VisualTypes.IsKnown("UnknownV
     VisualProtocol.Major != 1 || VisualProtocol.Minor != 0)
     throw new InvalidOperationException("Unexpected visual type registry state.");
 
-Console.WriteLine("PASS C# shared protocol, bridge-method, workbench and visual fixtures.");
+using var execFixtures = JsonDocument.Parse(File.ReadAllText(Path.Combine(baseDirectory, "execution.json")));
+foreach (var group in new[] { "types", "objects", "unknown" })
+{
+    foreach (JsonElement fixture in execFixtures.RootElement.GetProperty(group).EnumerateArray())
+    {
+        var type = fixture.GetProperty("type").GetString()
+            ?? throw new InvalidOperationException("Fixture type is not a string.");
+        var accepted = ExecutionTypes.Check(type, fixture.GetProperty("value").Clone());
+        if (accepted != fixture.GetProperty("accept").GetBoolean())
+            throw new InvalidOperationException($"Unexpected C# execution result: {fixture}");
+    }
+}
+
+if (!ExecutionTypes.IsKnown("ExecutionRequest") || ExecutionTypes.IsKnown("UnknownExecutionType") ||
+    ExecutionProtocol.Major != 1 || ExecutionProtocol.Minor != 0)
+    throw new InvalidOperationException("Unexpected execution type registry state.");
+
+Console.WriteLine("PASS C# shared protocol, bridge-method, workbench, visual and execution fixtures.");

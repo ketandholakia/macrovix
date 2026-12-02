@@ -2,6 +2,7 @@ export * from "./version.generated.ts";
 export * from "./bridge.generated.ts";
 export * from "./workbench.generated.ts";
 export * as visual from "./visual.generated.ts";
+export * as execution from "./execution.generated.ts";
 
 import type { ProtocolVersion } from "./version.generated.ts";
 

@@ -8,5 +8,6 @@
     <None Include="../../../tests/contract/fixtures/bridge-methods.json" Link="bridge-methods.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../../tests/contract/fixtures/workbench.json" Link="workbench.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../../tests/contract/fixtures/visual.json" Link="visual.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../../tests/contract/fixtures/execution.json" Link="execution.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

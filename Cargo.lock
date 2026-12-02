@@ -1972,6 +1972,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "macrovix-execution-manager"
+version = "0.1.0"
+dependencies = [
+ "macrovix-protocol",
+ "macrovix-workflow-engine",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "macrovix-ipc-client"
 version = "0.1.0"
 dependencies = [

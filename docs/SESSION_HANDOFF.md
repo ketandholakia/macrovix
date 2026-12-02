@@ -1,6 +1,6 @@
 # Session handoff
 
-**Current status:** Phase 0 COMPLETE ([ADR-031](adr/ADR-031.md)); Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)); Phase 2 COMPLETE ([ADR-036](adr/ADR-036.md)); Phase 3 COMPLETE ([ADR-039](adr/ADR-039.md)); **Phase 4 COMPLETE** ([ADR-040](adr/ADR-040.md), closed 2026-12-02 at `cc33d9b7280da4078c0743b985a443c7c901739b`); **Phase 5 PLANNING** (implementation not started). Active production ACL is **33** (`main` window only).
+**Current status:** Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)); **Phase 5 IN PROGRESS (`T5-01`..`T5-04`, `T5-06`, `T5-07` offline/mock complete; stopped at `T5-05` / `T5-08` / `T5-09` gates)**. Active production ACL remains **33** (`main` window only).
 
 ## Agent transition record (2026-12-02)
 
@@ -20,7 +20,7 @@ Phase 3 delivered: hand-written VBA lexer/parser with recovery and bounded resou
 
 Phase 2 delivered and verified: typed contracts + migrations 0001-0006, secure local-NTFS filesystem services ([ADR-035](adr/ADR-035.md)), workspace trust + WorkbenchWrite authorization, full opaque revision tokens, Monaco 0.58.0 with split editors/shared models/view-state persistence, encoding-aware editing (windows-1252 verified byte-exact; unrepresentable refusal), conflict diff + manual resolution, recovery autosave/restore/compare/discard, controlled replacement with preview-revision validation, command registry/palette/menus, recorded native status. CSP: approved attribute-scoped allowance ([ADR-037](adr/ADR-037.md)); stylesheet-element limitation tracked MVX-0056. Verification: 38/38 real-window acceptance, full pipeline exit 0, clean-checkout PASS (`49de4b3` code commit; docs-only commits after).
 
-**Next:** Operator review and approval of [PHASE_05_PLAN.md](PHASE_05_PLAN.md) before any Phase 5 implementation begins. Do not expand the 33-entry ACL, install dependencies, create migrations, or activate CorelDRAW until approved. Note: future `desktop-smoke.ps1` runs must be executed in an interactive Windows desktop PowerShell session.
+**Next:** Operator review of [PHASE_05_T5_05_EXTERNAL_RUNTIME_PROPOSAL.md](PHASE_05_T5_05_EXTERNAL_RUNTIME_PROPOSAL.md), [PHASE_05_T5_08_NATIVE_QUALIFICATION_PROPOSAL.md](PHASE_05_T5_08_NATIVE_QUALIFICATION_PROPOSAL.md), and [PHASE_05_T5_09_PERMISSION_PROPOSAL.md](PHASE_05_T5_09_PERMISSION_PROPOSAL.md) before activating external workers, native qualification, migration `0007_execution_runtime.sql`, or the `33 -> 40` ACL.
 
 **Historical Phase 0 context:** [Original plan](PHASE_00_PLAN.md), [current task](CURRENT_TASK.md), and [evidence](PHASE_00_EVIDENCE.md).
 
