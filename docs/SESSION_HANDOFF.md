@@ -1,6 +1,6 @@
 # Session handoff
 
-**Current status:** Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)); **Phase 5 IN PROGRESS (Stage A `33 -> 39` ACL + `0007_execution_runtime.sql` + `RecoveryWitnessToken` + `ArtworkTargetValidator` + `NQ-01`–`NQ-02` + [ADR-041](adr/ADR-041.md) + `NQ-03` deferred + `NQ-04` source-first discovery + `NativeVbeCapabilityGate` + `gms_scratch` + `runtime_consent` complete; `NQ-03b` passed readiness on `PID 32920` (`5044.32 ms`) then `GMSProjects.Load` threw `0x80010105 RPC_E_SERVERFAULT`; native workstream stopped; `T5-05` / `T5-09` Stage B gated)**. Active production ACL is **39** (`main` window only).
+**Current status:** Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)); **Phase 5 IN PROGRESS (Stage A `33 -> 39` ACL + `0007_execution_runtime.sql` + `RecoveryWitnessToken` + `ArtworkTargetValidator` + `NQ-01`–`NQ-02` + [ADR-041](adr/ADR-041.md) + [ADR-042](adr/ADR-042.md) + `NQ-04` offline + `StagedArtifact`/`runtime_consent` + proposed `0008` SQL qualified offline; `NQ-03b` `UNKNOWN` preserved; stopped before production `0008` migration, dependency installation, Companion, or further native probes)**. Active production ACL is **39** (`main` window only).
 
 ## Agent transition record (2026-12-02)
 

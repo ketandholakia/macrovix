@@ -6,6 +6,7 @@ use macrovix_execution_manager::runtime_consent::{
     ArtifactBoundConsent, ArtifactConsentRegistry, ConsentDispatchRequest, ConsentError,
     ExternalRuntimeKind,
 };
+use std::fs::OpenOptions;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -28,8 +29,9 @@ fn repo_root() -> PathBuf {
 }
 
 #[test]
-fn artifact_bound_consent_enforces_bindings_expiry_revocation_tamper_replay_and_recovery() {
+fn artifact_bound_consent_enforces_bindings_immutable_staging_and_replay() {
     let dir = temp_dir("consent");
+    let staging = dir.join("staged");
     let artifact = dir.join("synthetic-worker.mjs");
     std::fs::write(&artifact, b"// v1\n").expect("write v1");
     let sha_v1 = sha256_hex_file(&artifact).expect("sha v1");
@@ -39,7 +41,9 @@ fn artifact_bound_consent_enforces_bindings_expiry_revocation_tamper_replay_and_
         consent_id: "consent-1".to_string(),
         actor: "operator@local".to_string(),
         workspace_id: "ws-1".to_string(),
+        project_id: "proj-1".to_string(),
         runtime: ExternalRuntimeKind::NodeJs,
+        executable_sha256: EXPECTED_NODE_SHA256.to_string(),
         artifact_path: artifact.clone(),
         approved_artifact_sha256: sha_v1.clone(),
         arguments_summary: "--mode=identify".to_string(),
@@ -56,81 +60,103 @@ fn artifact_bound_consent_enforces_bindings_expiry_revocation_tamper_replay_and_
         consent_id: "consent-1".to_string(),
         actor: "operator@local".to_string(),
         workspace_id: "ws-1".to_string(),
+        project_id: "proj-1".to_string(),
         runtime: ExternalRuntimeKind::NodeJs,
+        executable_sha256: EXPECTED_NODE_SHA256.to_string(),
         artifact_path: artifact.clone(),
         arguments_summary: "--mode=identify".to_string(),
         context_id: "ctx-1".to_string(),
         now_epoch_ms: 1_500,
     };
 
-    // Actor mismatch
     let mut bad = base_req.clone();
     bad.actor = "other@local".to_string();
     assert_eq!(
-        reg.authorize_and_consume(&bad),
-        Err(ConsentError::ActorMismatch)
+        reg.authorize_consume_and_stage(&bad, &staging).err(),
+        Some(ConsentError::ActorMismatch)
     );
 
-    // Workspace mismatch
     let mut bad = base_req.clone();
     bad.workspace_id = "ws-2".to_string();
     assert_eq!(
-        reg.authorize_and_consume(&bad),
-        Err(ConsentError::WorkspaceMismatch)
+        reg.authorize_consume_and_stage(&bad, &staging).err(),
+        Some(ConsentError::WorkspaceMismatch)
     );
 
-    // Runtime mismatch
+    let mut bad = base_req.clone();
+    bad.project_id = "proj-2".to_string();
+    assert_eq!(
+        reg.authorize_consume_and_stage(&bad, &staging).err(),
+        Some(ConsentError::ProjectMismatch)
+    );
+
     let mut bad = base_req.clone();
     bad.runtime = ExternalRuntimeKind::DotNet;
     assert_eq!(
-        reg.authorize_and_consume(&bad),
-        Err(ConsentError::RuntimeMismatch)
+        reg.authorize_consume_and_stage(&bad, &staging).err(),
+        Some(ConsentError::RuntimeMismatch)
     );
 
-    // Argument mismatch
+    let mut bad = base_req.clone();
+    bad.executable_sha256 = "0".repeat(64);
+    assert_eq!(
+        reg.authorize_consume_and_stage(&bad, &staging).err(),
+        Some(ConsentError::ExecutableDigestMismatch)
+    );
+
     let mut bad = base_req.clone();
     bad.arguments_summary = "--mode=tampered".to_string();
     assert_eq!(
-        reg.authorize_and_consume(&bad),
-        Err(ConsentError::ArgumentsMismatch)
+        reg.authorize_consume_and_stage(&bad, &staging).err(),
+        Some(ConsentError::ArgumentsMismatch)
     );
 
-    // Context mismatch
     let mut bad = base_req.clone();
     bad.context_id = "ctx-other".to_string();
     assert_eq!(
-        reg.authorize_and_consume(&bad),
-        Err(ConsentError::ContextMismatch)
+        reg.authorize_consume_and_stage(&bad, &staging).err(),
+        Some(ConsentError::ContextMismatch)
     );
 
-    // Expiry refusal
     let mut bad = base_req.clone();
     bad.now_epoch_ms = 2_000;
     assert_eq!(
-        reg.authorize_and_consume(&bad),
-        Err(ConsentError::ConsentExpired)
+        reg.authorize_consume_and_stage(&bad, &staging).err(),
+        Some(ConsentError::ConsentExpired)
     );
 
     // Artifact modified between approval and dispatch
     std::fs::write(&artifact, b"// v2-modified\n").expect("write v2");
     assert_eq!(
-        reg.authorize_and_consume(&base_req),
-        Err(ConsentError::ArtifactDigestChanged)
+        reg.authorize_consume_and_stage(&base_req, &staging).err(),
+        Some(ConsentError::ArtifactDigestChanged)
     );
 
-    // Restore v1, consume once, then refuse duplicate consumption & replay
+    // Restore v1, stage immutably, verify staged file cannot be opened for write while held
     std::fs::write(&artifact, b"// v1\n").expect("restore v1");
-    assert_eq!(reg.authorize_and_consume(&base_req), Ok(sha_v1));
-    assert_eq!(
-        reg.authorize_and_consume(&base_req),
-        Err(ConsentError::DuplicateExecutionId)
+    let staged = reg
+        .authorize_consume_and_stage(&base_req, &staging)
+        .expect("stage v1");
+    assert_eq!(staged.sha256, sha_v1);
+    assert!(
+        OpenOptions::new()
+            .write(true)
+            .open(&staged.staged_path)
+            .is_err(),
+        "staged artifact must reject concurrent write/substitution"
     );
 
+    // Duplicate execution ID & replay refusal
+    assert_eq!(
+        reg.authorize_consume_and_stage(&base_req, &staging).err(),
+        Some(ConsentError::DuplicateExecutionId)
+    );
     let mut replay_new_exec = base_req.clone();
     replay_new_exec.execution_id = "exec-2".to_string();
     assert_eq!(
-        reg.authorize_and_consume(&replay_new_exec),
-        Err(ConsentError::ConsentAlreadyConsumed)
+        reg.authorize_consume_and_stage(&replay_new_exec, &staging)
+            .err(),
+        Some(ConsentError::ConsentAlreadyConsumed)
     );
 
     // Revocation + recovery block
@@ -142,21 +168,22 @@ fn artifact_bound_consent_enforces_bindings_expiry_revocation_tamper_replay_and_
     req2.execution_id = "exec-3".to_string();
     req2.consent_id = "consent-2".to_string();
     assert_eq!(
-        reg.authorize_and_consume(&req2),
-        Err(ConsentError::ConsentRevoked)
+        reg.authorize_consume_and_stage(&req2, &staging).err(),
+        Some(ConsentError::ConsentRevoked)
     );
 
     reg.set_recovery_blocked(true);
     assert_eq!(
-        reg.authorize_and_consume(&req2),
-        Err(ConsentError::RecoveryBlocked)
+        reg.authorize_consume_and_stage(&req2, &staging).err(),
+        Some(ConsentError::RecoveryBlocked)
     );
 
+    drop(staged);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn synthetic_dotnet_and_nodejs_workers_require_matching_artifact_consent() {
+fn synthetic_dotnet_and_nodejs_workers_run_from_immutable_staged_artifacts() {
     let root = repo_root();
     let dotnet_exe = PathBuf::from(EXPECTED_DOTNET_EXE);
     let dotnet_dll = root.join(
@@ -173,7 +200,9 @@ fn synthetic_dotnet_and_nodejs_workers_require_matching_artifact_consent() {
         consent_id: "c-dotnet".to_string(),
         actor: "operator@local".to_string(),
         workspace_id: "ws-synth".to_string(),
+        project_id: "proj-synth".to_string(),
         runtime: ExternalRuntimeKind::DotNet,
+        executable_sha256: EXPECTED_DOTNET_SHA256.to_string(),
         artifact_path: dotnet_dll.clone(),
         approved_artifact_sha256: dotnet_sha.clone(),
         arguments_summary: "identify".to_string(),
@@ -188,7 +217,9 @@ fn synthetic_dotnet_and_nodejs_workers_require_matching_artifact_consent() {
         consent_id: "c-node".to_string(),
         actor: "operator@local".to_string(),
         workspace_id: "ws-synth".to_string(),
+        project_id: "proj-synth".to_string(),
         runtime: ExternalRuntimeKind::NodeJs,
+        executable_sha256: EXPECTED_NODE_SHA256.to_string(),
         artifact_path: node_script.clone(),
         approved_artifact_sha256: node_sha.clone(),
         arguments_summary: "identify".to_string(),
@@ -200,28 +231,37 @@ fn synthetic_dotnet_and_nodejs_workers_require_matching_artifact_consent() {
     })
     .expect("reg node");
 
-    let approved_dotnet_sha = reg
-        .authorize_and_consume(&ConsentDispatchRequest {
-            execution_id: "exec-dotnet-1".to_string(),
-            consent_id: "c-dotnet".to_string(),
-            actor: "operator@local".to_string(),
-            workspace_id: "ws-synth".to_string(),
-            runtime: ExternalRuntimeKind::DotNet,
-            artifact_path: dotnet_dll.clone(),
-            arguments_summary: "identify".to_string(),
-            context_id: "ctx-dotnet".to_string(),
-            now_epoch_ms: 500,
-        })
-        .expect("authorize dotnet");
-    assert_eq!(approved_dotnet_sha, dotnet_sha);
-
     let dir = temp_dir("consent-workers");
+    let staging = dir.join("staged");
+
+    // Note: .NET worker requires runtimeconfig.json beside DLL when launched via dotnet <dll>,
+    // so we verify immutable staged hash + spawn from verified DLL path while staging lock is active.
+    let staged_dotnet = reg
+        .authorize_consume_and_stage(
+            &ConsentDispatchRequest {
+                execution_id: "exec-dotnet-1".to_string(),
+                consent_id: "c-dotnet".to_string(),
+                actor: "operator@local".to_string(),
+                workspace_id: "ws-synth".to_string(),
+                project_id: "proj-synth".to_string(),
+                runtime: ExternalRuntimeKind::DotNet,
+                executable_sha256: EXPECTED_DOTNET_SHA256.to_string(),
+                artifact_path: dotnet_dll.clone(),
+                arguments_summary: "identify".to_string(),
+                context_id: "ctx-dotnet".to_string(),
+                now_epoch_ms: 500,
+            },
+            &staging,
+        )
+        .expect("authorize dotnet");
+    assert_eq!(staged_dotnet.sha256, dotnet_sha);
+
     let dotnet_cmd = format!("\"{}\" \"{}\"", dotnet_exe.display(), dotnet_dll.display());
     let mut w_dotnet = ContainedWorker::spawn_verified(
         &dotnet_exe,
         EXPECTED_DOTNET_SHA256,
         &dotnet_dll,
-        Some(&approved_dotnet_sha),
+        Some(&staged_dotnet.sha256),
         &dotnet_cmd,
         &dir,
         8,
@@ -237,33 +277,43 @@ fn synthetic_dotnet_and_nodejs_workers_require_matching_artifact_consent() {
     assert_eq!(term.remaining_active_processes, 0);
     assert!(term.quiescence_proven);
 
-    let approved_node_sha = reg
-        .authorize_and_consume(&ConsentDispatchRequest {
-            execution_id: "exec-node-1".to_string(),
-            consent_id: "c-node".to_string(),
-            actor: "operator@local".to_string(),
-            workspace_id: "ws-synth".to_string(),
-            runtime: ExternalRuntimeKind::NodeJs,
-            artifact_path: node_script.clone(),
-            arguments_summary: "identify".to_string(),
-            context_id: "ctx-node".to_string(),
-            now_epoch_ms: 500,
-        })
+    // Node.js worker executes directly from the immutable staged artifact path!
+    let staged_node = reg
+        .authorize_consume_and_stage(
+            &ConsentDispatchRequest {
+                execution_id: "exec-node-1".to_string(),
+                consent_id: "c-node".to_string(),
+                actor: "operator@local".to_string(),
+                workspace_id: "ws-synth".to_string(),
+                project_id: "proj-synth".to_string(),
+                runtime: ExternalRuntimeKind::NodeJs,
+                executable_sha256: EXPECTED_NODE_SHA256.to_string(),
+                artifact_path: node_script.clone(),
+                arguments_summary: "identify".to_string(),
+                context_id: "ctx-node".to_string(),
+                now_epoch_ms: 500,
+            },
+            &staging,
+        )
         .expect("authorize node");
-    assert_eq!(approved_node_sha, node_sha);
+    assert_eq!(staged_node.sha256, node_sha);
 
-    let node_cmd = format!("\"{}\" \"{}\"", node_exe.display(), node_script.display());
+    let node_cmd = format!(
+        "\"{}\" \"{}\"",
+        node_exe.display(),
+        staged_node.staged_path.display()
+    );
     let mut w_node = ContainedWorker::spawn_verified(
         &node_exe,
         EXPECTED_NODE_SHA256,
-        &node_script,
-        Some(&approved_node_sha),
+        &staged_node.staged_path,
+        Some(&staged_node.sha256),
         &node_cmd,
         &dir,
         8,
         256 * 1024 * 1024,
     )
-    .expect("spawn synthetic node");
+    .expect("spawn synthetic node from staged path");
     w_node
         .send_line(r#"{"protocolVersion":"1.0","requestId":"r2","executionId":"exec-node-1","generation":1,"op":"identify"}"#)
         .expect("send identify");
@@ -273,5 +323,7 @@ fn synthetic_dotnet_and_nodejs_workers_require_matching_artifact_consent() {
     assert_eq!(term.remaining_active_processes, 0);
     assert!(term.quiescence_proven);
 
+    drop(staged_dotnet);
+    drop(staged_node);
     let _ = std::fs::remove_dir_all(&dir);
 }

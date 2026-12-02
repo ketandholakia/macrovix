@@ -56,9 +56,9 @@ Application runtimes and debugger adapters are kept strictly distinct:
 
 ## 6. Python & External Debugger Dependency Proposals (NOT Installed)
 
-- **Python**: `Python 3.13.17` Windows x64 (`https://www.python.org/ftp/python/3.13.17/python-3.13.17-amd64.exe`, SHA-256 `5da012101ba2e17113a9a1cd901e9ce1441086f2b7ecb5de06ec94163899a190`, PSF Authenticode + Sigstore, PSF License). Per-user local install (`%LOCALAPPDATA%\Programs\Python\Python313`, **no admin elevation required**); security maintenance until Oct 2029.
-- **`debugpy`**: `debugpy-1.8.22-cp313-cp313-win_amd64.whl` (`https://pypi.org/project/debugpy/1.8.22/#files`, SHA-256 `f49b1d6cecf326b63c06d7f517e4a6642777f758c58cb799e7bc5a6dd74721c2`, MIT License, `--require-hashes` into isolated venv).
-- **`netcoredbg`**: `3.1.3-1062` (`https://github.com/Samsung/netcoredbg/releases/tag/3.1.3-1062`, `netcoredbg-win64.zip` SHA-256 `c67ae052e0bcb9ce37000f261e2d397a0d5b6615cafe30c868239a78598dfb37`, MIT License; requires `.NET 10.0.15` CoreCLR compatibility check before enablement).
+- **Python**: `Python 3.13.3` Windows x64 (`https://www.python.org/ftp/python/3.13.3/python-3.13.3-amd64.exe`, PSF License; `python.org` distributes `.asc` / `.sigstore` / `.spdx.json` verification metadata rather than raw `.exe` SHA-256 lists on the FTP index; `Python 3.13.0` `python-3.13.0-amd64.exe` has published SHA-256 `78156AD0CF0EC4123BFB5333B40F078596EBF15F2D062A10144863680AFBDEFC`). Per-user local install (`-I -s -E` isolated launch, **no admin elevation required**); verified at download via PSF Authenticode + Sigstore before pinning local `.exe` SHA-256.
+- **`debugpy`**: `debugpy-1.8.22-cp313-cp313-win_amd64.whl` (`https://files.pythonhosted.org/packages/d0/f5/c2b3e8260388d7b76bc4e5a3a29648a0ca47dca6a2721d6549ff2d944eee/debugpy-1.8.22-cp313-cp313-win_amd64.whl`, verified via `pypi.org/pypi/debugpy/1.8.22/json`, SHA-256 `f49b1d6cecf326b63c06d7f517e4a6642777f758c58cb799e7bc5a6dd74721c2`, MIT License, `--require-hashes` into isolated venv).
+- **`netcoredbg`**: `3.1.3-1062` (`https://github.com/Samsung/netcoredbg/releases/download/3.1.3-1062/netcoredbg-win64.zip`, verified via `api.github.com/repos/Samsung/netcoredbg/releases/tags/3.1.3-1062`, SHA-256 `c67ae052e0bcb9ce37000f261e2d397a0d5b6615cafe30c868239a78598dfb37`, MIT License; requires `.NET 10.0.15` CoreCLR compatibility check before enablement).
 - **Node `--inspect` Evaluation**: Remains **disabled**; a random WebSocket path/loopback listener alone is NOT a complete authentication or isolation boundary against same-user local processes.
 
 ## 7. Remaining T5-05 Implementation Plan (Post-Synthetic-Worker Qualification)
@@ -83,4 +83,54 @@ Preserving the accepted `.NET 10.0.15` and `Node v26.13.1` synthetic worker qual
   - Revocation and expiry checks re-evaluated at dispatch time.
   - Protection against artifact replacement between fingerprint verification and execution (eliminating TOCTOU races via immutable/locked staging or handle-verified execution).
   - Durable recovery integration (`execution_runs` + `VerifiedProcessTermination` / `RecoveryWitnessToken`).
-- Keep Python (`Python 3.13.17`), `debugpy`, and `netcoredbg` uninstalled, keep Node `--inspect` disabled, and keep arbitrary user-script execution disabled.
+- Keep Python (`Python 3.13.3` / `3.13.0`), `debugpy`, and `netcoredbg` uninstalled, keep Node `--inspect` disabled, and keep arbitrary user-script execution disabled.
+
+## 9. Proposed Migration `0008_external_runtime_consent.sql` (PROPOSED — NOT IN `migrations/`)
+
+Qualified against a disposable test-only SQLite DB in `crates/database/tests/proposed_0008_consent_tests.rs` (**1/1 PASS**). Preserves all existing `authorization_grants` and `execution_runs` rows while adding durable single-use `runtime_consents` with composite `(project_id, workspace_id)` FK and `runtime_consents_single_use_immutable` trigger:
+
+```sql
+CREATE TABLE authorization_grants_0008 (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor TEXT NOT NULL CHECK (length(actor) > 0),
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    scope TEXT NOT NULL CHECK (scope IN ('connect_read_only', 'workbench_write', 'execute_mock', 'execute_runtime')),
+    expires_at INTEGER NOT NULL CHECK (expires_at > 0),
+    revoked_at INTEGER CHECK (revoked_at IS NULL OR revoked_at > 0)
+) STRICT;
+
+INSERT INTO authorization_grants_0008(id, actor, workspace_id, scope, expires_at, revoked_at)
+    SELECT id, actor, workspace_id, scope, expires_at, revoked_at FROM authorization_grants;
+DROP TABLE authorization_grants;
+ALTER TABLE authorization_grants_0008 RENAME TO authorization_grants;
+CREATE INDEX authorization_grants_lookup ON authorization_grants(actor, workspace_id, scope);
+
+CREATE TABLE runtime_consents (
+    consent_id TEXT PRIMARY KEY NOT NULL CHECK (length(consent_id) BETWEEN 1 AND 128),
+    actor TEXT NOT NULL CHECK (length(actor) > 0),
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE RESTRICT,
+    project_id TEXT NOT NULL CHECK (length(project_id) BETWEEN 1 AND 64),
+    grant_id INTEGER NOT NULL REFERENCES authorization_grants(id) ON DELETE RESTRICT,
+    runtime TEXT NOT NULL CHECK (runtime IN ('dotnet', 'nodejs')),
+    executable_sha256 TEXT NOT NULL CHECK (length(executable_sha256) = 64),
+    artifact_path TEXT NOT NULL CHECK (length(artifact_path) > 0),
+    approved_artifact_sha256 TEXT NOT NULL CHECK (length(approved_artifact_sha256) = 64),
+    arguments_summary TEXT NOT NULL,
+    context_id TEXT NOT NULL CHECK (length(context_id) > 0),
+    issued_at INTEGER NOT NULL CHECK (issued_at > 0),
+    expires_at INTEGER NOT NULL CHECK (expires_at > issued_at),
+    revoked_at INTEGER CHECK (revoked_at IS NULL OR revoked_at > 0),
+    consumed_at INTEGER CHECK (consumed_at IS NULL OR consumed_at > 0),
+    consumed_execution_id TEXT CHECK (consumed_execution_id IS NULL OR length(consumed_execution_id) BETWEEN 1 AND 128),
+    FOREIGN KEY (project_id, workspace_id) REFERENCES projects(id, workspace_id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE INDEX runtime_consents_lookup_idx ON runtime_consents(workspace_id, project_id, actor, runtime);
+
+CREATE TRIGGER runtime_consents_single_use_immutable
+BEFORE UPDATE ON runtime_consents
+WHEN OLD.consumed_at IS NOT NULL OR OLD.revoked_at IS NOT NULL
+BEGIN
+    SELECT RAISE(ABORT, 'runtime consent is single-use and immutable after consumption or revocation');
+END;
+```

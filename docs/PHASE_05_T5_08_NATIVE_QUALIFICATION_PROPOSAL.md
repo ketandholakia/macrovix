@@ -1,6 +1,11 @@
 # Phase 5 — T5-08 Native CorelDRAW Qualification Plan (PROPOSED, INACTIVE)
 
-Status: **NQ-01 & NQ-02 COMPLETE; NQ-03 COMPLETE WITH NEGATIVE OUTCOME & DEFERRED; NQ-03b FAIL / BLOCKED IN HEADLESS `CoCreateInstance` (`CoCreateInstance` `0x00000000` in `2441.18 ms`, `PID 32920`, `HWND=0x73C0924`; `READINESS_ATTEMPT=1 STATUS=OK` in `5044.32 ms`; `INITIAL_GMS_COUNT=0`; `GMSProjects.Load(scratchPath, false, false)` threw `0x80010105 RPC_E_SERVERFAULT`; no retry, `4/4` COM released, `IMessageFilter` restored, scratch & recovery marker preserved, original GMS SHA-256s unchanged); NQ-04 offline COMPLETE; NQ-07–NQ-08 PROPOSED — NO VBA EXECUTION OR GMS MODIFICATION AUTHORIZED.**
+Status: **NQ-01 & NQ-02 COMPLETE; NQ-03 COMPLETE WITH NEGATIVE OUTCOME & DEFERRED; NQ-03b UNKNOWN / BLOCKED (`CoCreateInstance` `0x00000000` in `2441.18 ms`, `PID 32920`, `HWND=0x73C0924`; `READINESS_ATTEMPT=1 STATUS=OK` in `5044.32 ms`; `INITIAL_GMS_COUNT=0`; `GMSProjects.Load` dispatched once -> `0x80010105 RPC_E_SERVERFAULT`, `lifecycle = "unknown"`, `rpcOutcome = "UNKNOWN"`, `recoveryRequired = true`, scratch & recovery marker preserved at `C:\Users\Ketan\AppData\Local\Temp\macrovix-nq03b-0fb1a4cc78f14a4ba3f1921c3faa17c9`); NQ-04 offline COMPLETE; NQ-03b, NQ-07 & NQ-08 BLOCKED (mandatory release gates per [ADR-042](adr/ADR-042.md)).**
+
+> [!IMPORTANT]
+> **NQ-03b Evidence-Based Recovery Resolution Proposal (NOT YET RESOLVED):**
+> - `CorelDRW.exe` `PID 32920` has terminated (`COREL_COUNT=0`), `MacroVixPhase00Lab.gms` (`4389C8EB...`) and `GlobalMacros.gms` (`04BA5056...`) are unchanged, and `AppData\Roaming\...\Draw\GMS` contains only `elvin_Bleeds.ini` and `MacroVixPhase00Lab.gms`.
+> - However, process termination and unchanged original file hashes do **not** prove that all COM/registry/temp side effects were rolled back. The `UNKNOWN` outcome, retained scratch `.gms`, and `nq03b-recovery-marker.json` (`stage: "before_load"`) remain preserved until explicit operator recovery reconciliation.
 
 ### NQ-03 Preflight & Scratch Loading Proposal
 - **Process Inventory Reconciliation**: Two `CorelDRW.exe` processes (`26544` and `28588`, both `MainWindowHandle=0`) are running in Session 1 and `GetActiveObject` returned `0x800401E3` (`MK_E_UNAVAILABLE`). Previous activation went `1 -> 2` because `26544` was not registered as the active local COM server when `CoCreateInstance` was called. Operator action required: close both stale processes (confirming 0 user documents) and start one interactive CorelDRAW `23.5.0.506` instance with 0 open documents.
