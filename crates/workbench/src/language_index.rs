@@ -112,11 +112,11 @@ impl IndexedSymbol {
     }
 }
 
-struct ModuleEntry {
-    module_name: String,
-    kind: ModuleKind,
-    option_private_module: bool,
-    parsed: Module,
+pub(crate) struct ModuleEntry {
+    pub(crate) module_name: String,
+    pub(crate) kind: ModuleKind,
+    pub(crate) option_private_module: bool,
+    pub(crate) parsed: Module,
     /// Identifier use sites for bounded reference queries, keyed by folded
     /// name: (line, column) per occurrence in declaration order.
     occurrences: HashMap<String, Vec<(u32, u32)>>,
@@ -145,7 +145,7 @@ impl Clone for ModuleEntry {
 pub struct IndexSnapshot {
     pub workspace_key: String,
     pub generation: u64,
-    entries: BTreeMap<String, ModuleEntry>,
+    pub(crate) entries: BTreeMap<String, ModuleEntry>,
 }
 
 /// The workspace symbol index: one instance per workspace/project key.
@@ -675,7 +675,11 @@ fn workspace_symbols_from_entries(
 }
 
 /// Project-internal visibility for cross-module lookup.
-fn project_visible(visibility: Visibility, kind: SymbolKind, module_kind: ModuleKind) -> bool {
+pub(crate) fn project_visible(
+    visibility: Visibility,
+    kind: SymbolKind,
+    module_kind: ModuleKind,
+) -> bool {
     match visibility {
         Visibility::Public | Visibility::Global | Visibility::Friend => true,
         Visibility::Private => false,

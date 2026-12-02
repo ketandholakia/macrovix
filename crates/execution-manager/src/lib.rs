@@ -5,6 +5,7 @@ pub mod external_worker;
 pub mod limits;
 pub mod mock_dap;
 pub mod mock_runtime;
+pub mod native_capability;
 pub mod state;
 pub mod workflow_dispatch;
 

@@ -1051,6 +1051,7 @@ impl From<std::io::Error> for ProjectError {
     }
 }
 
+pub mod callable_discovery;
 pub mod forms;
 #[cfg(windows)]
 mod fs_security;

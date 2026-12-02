@@ -60,3 +60,14 @@ Application runtimes and debugger adapters are kept strictly distinct:
 - **`debugpy`**: `debugpy-1.8.22-cp313-cp313-win_amd64.whl` (`https://pypi.org/project/debugpy/1.8.22/#files`, SHA-256 `f49b1d6cecf326b63c06d7f517e4a6642777f758c58cb799e7bc5a6dd74721c2`, MIT License, `--require-hashes` into isolated venv).
 - **`netcoredbg`**: `3.1.3-1062` (`https://github.com/Samsung/netcoredbg/releases/tag/3.1.3-1062`, `netcoredbg-win64.zip` SHA-256 `c67ae052e0bcb9ce37000f261e2d397a0d5b6615cafe30c868239a78598dfb37`, MIT License; requires `.NET 10.0.15` CoreCLR compatibility check before enablement).
 - **Node `--inspect` Evaluation**: Remains **disabled**; a random WebSocket path/loopback listener alone is NOT a complete authentication or isolation boundary against same-user local processes.
+
+## 7. Remaining T5-05 Implementation Plan (Post-Synthetic-Worker Qualification)
+
+With `.NET 10.0.15` (`MacroVix.SyntheticWorker.dll`) and `Node v26.13.1` (`synthetic-node-worker.mjs`) protocol, `STARTUPINFOEXW` Job Object containment, descendant termination, and `VerifiedProcessTermination` / `RecoveryWitnessToken` recovery qualified, remaining `T5-05` work stays gated behind operator approval:
+
+1. **Python runtime (`Python 3.13.17` x64, not installed)**: Add pinned per-user executable path + Authenticode/SHA-256 verification and isolated `-I -s -E` launch profile under `STARTUPINFOEXW` Job Object containment.
+2. **External debugger adapters (not installed)**: Integrate `debugpy==1.8.22` (`--require-hashes` isolated venv, loopback `127.0.0.1:0`) and evaluate `netcoredbg 3.1.3-1062` against `.NET 10.0.15` CoreCLR; keep Node `--inspect` disabled.
+3. **Execution-specific authorization**: Activate `execute_runtime` capability/grant separately from `execute_mock` and `execute_native`, enforcing `Trusted` workspace + live grant re-verification at dispatch.
+4. **Artifact-bound execution consent**: Bind operator approval to `(workspace_id, actor, runtime, artifact_or_source_sha256, arguments_summary, context_id)` and fail closed (`NOT_DISPATCHED`) if the file digest changes before dispatch.
+5. **Durable external execution recovery**: Persist dispatch intent in `execution_runs` (`0007_execution_runtime.sql`) and require `VerifiedProcessTermination` -> `RecoveryWitnessToken` reconciliation before clearing `UNKNOWN` blocks.
+6. **Trusted-script limitations**: Explicitly surface in consent UI that Windows Job Objects provide lifecycle containment, **not** OS security sandboxing against same-user filesystem or network access.

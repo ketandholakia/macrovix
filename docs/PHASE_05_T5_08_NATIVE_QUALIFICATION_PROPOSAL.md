@@ -18,6 +18,36 @@ Status: **NQ-01 & NQ-02 COMPLETE (incl. `ArtworkTargetValidator` unit tests); NQ
 
 Baseline preserved: **CorelDRAW 2021.5 x64, build `23.5.0.506` (Extended)**. The Phase 0 laboratory GMS and source fixture are preserved untouched. Historical fixture-only `RunMacro` evidence from Phase 0 does **not** authorize general production macro execution. Production native capabilities remain `installationDiscovery`, `readOnlyAttach`, `applicationMetadata`, and `documentEnumeration`.
 
+## Reconciled VBE vs. `GMSManager` Dependency Sequence (`NQ-03`–`NQ-08`)
+
+Per [ADR-041](adr/ADR-041.md), `NQ-03` established a negative capability outcome in headless `CoCreateInstance` (`GMSManager.Projects.Count = 0`, `Application.VBE -> 0x80010105 RPC_E_SERVERFAULT`), while Phase 0 established that known-source `GMSManager.RunMacro` can succeed independently of VBE enumeration. Accordingly, stages are split into **VBE-optional (`GMSManager`/source-first)** and **VBE-required (capability-gated)**:
+
+1. **Verified scratch GMS loading (`NQ-03b` / `GMSManager` path)**: Copy `MacroVixPhase00Lab.gms` to isolated scratch dir, verify `GMSManager.Projects.Load(scratchPath)` / `Unload()`, and confirm original lab GMS & `GlobalMacros.gms` SHA-256 unchanged. *(Does not require `Application.VBE`; does not prove VBE identity.)*
+2. **Project identity (`NQ-03` interactive VBE gate)**: Optional capability-gated `Application.VBE.VBProjects` `FileName`/`Protection` proof against `GMSManager.Projects`. Disabled by default unless interactive operator qualification passes.
+3. **Source provenance & callable identity (`NQ-04` offline — QUALIFIED)**: Static discovery via `WorkspaceIndex` + `macrovix-vba-language` (`crates/workbench/src/callable_discovery.rs`) over verified workspace-owned `.bas`/`.cls`/`.frm` files. Discovered callables carry `DiscoveredSourceOnly` status and `authorizes_native_execution = false`.
+4. **GMS round-trip limitations (`NQ-05` — VBE-required)**: Export/import `.bas`/`.cls`/`.frm`/`.frx` via `VBComponents` on disposable scratch `.gms`; remains gated behind `NQ-03` interactive VBE proof.
+5. **Controlled GMS management (`NQ-06` — `GMSManager` create/load/unload)**: Bounded to scratch `.gms` paths; `GlobalMacros.gms` writes prohibited.
+6. **Known-source macro execution (`NQ-07` — `GMSManager.RunMacro`)**: Source-verified callable + live `execute_native` grant + explicit consent + valid `ArtworkTarget` on disposable 1-page `.cdr`; `UNKNOWN` halts without auto-retry.
+7. **Native batch execution (`NQ-08` — sequential `GMSManager.RunMacro`)**: Bounded `<= 256` disposable `.cdr` items, per-item `ArtworkTarget` + grant re-check, collision policy, halt on `UNKNOWN`.
+
+## Proposed Interactive Operator VBE Qualification Procedure (PROPOSED — NOT EXECUTED)
+
+Background shells (such as Antigravity's non-interactive runner) spawn headless `CoCreateInstance` servers that may not initialize the desktop VBA host (`GMSManager.Projects.Count = 0`, `Application.VBE -> 0x80010105`), whereas an interactive desktop PowerShell 7 session can attach to a user-initialized CorelDRAW window.
+
+1. **Manual preparation (no security/registry/component changes):**
+   - Confirm zero stale `CorelDRW.exe` processes (`Get-Process CorelDRW -ErrorAction SilentlyContinue`).
+   - Launch CorelDRAW 2021.5 x64 (`23.5.0.506`) interactively from the Windows desktop with `0` open documents; dismiss any startup splash/dialogs; do **not** alter CorelDRAW Trust Center macro security settings or the Windows registry.
+2. **Proposed interactive diagnostic commands (operator PowerShell 7 STA session, read-only, single attempt):**
+   ```powershell
+   pwsh -NoProfile -STA -Command {
+     $p = Get-Process CorelDRW -ErrorAction Stop
+     [pscustomobject]@{ Id=$p.Id; MainWindowHandle=$p.MainWindowHandle; StartTime=$p.StartTime }
+     # Single read-only probe against running interactive instance (only after explicit approval)
+   }
+   ```
+   - Verify `MainWindowHandle -ne 0`, check `GMSManager.Projects.Count`, and perform at most **1** read-only `Application.VBE` check without retrying `RPC_E_SERVERFAULT`.
+   - Stop for explicit operator approval before running any live native probe.
+
 ## Staged Native Qualification Sequence (Independently Approvable)
 
 ### Stage 1 (`NQ-01`): Read-only environment and installation preflight
