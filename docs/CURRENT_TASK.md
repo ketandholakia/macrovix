@@ -1,6 +1,6 @@
 # Current task - Phase 5 offline/mock milestone complete (Gates T5-05 / T5-08 / T5-09)
 
-**Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)). Phase 5 IN PROGRESS (Stage A `33 -> 39` ACL, `0007_execution_runtime.sql`, `RecoveryWitnessToken`, `ArtworkTargetValidator` `11/11`, and `NQ-01`–`NQ-02` complete; `NQ-03` paused at 2-process / ROT `MK_E_UNAVAILABLE` gate). Active production ACL is 39 (`main` window only).**
+**Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)). Phase 5 IN PROGRESS (Stage A `33 -> 39` ACL, `0007_execution_runtime.sql`, `RecoveryWitnessToken`, `ArtworkTargetValidator` `11/11`, and `NQ-01`–`NQ-02` complete; `NQ-03` controlled `CoCreateInstance` observed `GMS_PROJECTS_COUNT=0` and `app.VBE -> 0x80010105 RPC_E_SERVERFAULT` on `PID 25976` (`0` docs), stopped at `NQ-03`/`NQ-04` gate). Active production ACL is 39 (`main` window only).**
 
 **Next:** Review and approve [PHASE_05_T5_05_EXTERNAL_RUNTIME_PROPOSAL.md](PHASE_05_T5_05_EXTERNAL_RUNTIME_PROPOSAL.md), [PHASE_05_T5_08_NATIVE_QUALIFICATION_PROPOSAL.md](PHASE_05_T5_08_NATIVE_QUALIFICATION_PROPOSAL.md), and [PHASE_05_T5_09_PERMISSION_PROPOSAL.md](PHASE_05_T5_09_PERMISSION_PROPOSAL.md) (incl. `0007_execution_runtime.sql` and `33 -> 40` ACL).
 

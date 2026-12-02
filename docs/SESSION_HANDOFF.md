@@ -1,6 +1,6 @@
 # Session handoff
 
-**Current status:** Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)); **Phase 5 IN PROGRESS (Stage A `33 -> 39` ACL + `0007_execution_runtime.sql` + `RecoveryWitnessToken` + `ArtworkTargetValidator` + `NQ-01`–`NQ-02` complete; `NQ-03` paused at 2-process / ROT `MK_E_UNAVAILABLE` gate; stopped at `NQ-03` / `T5-05` / `T5-09` Stage B)**. Active production ACL is **39** (`main` window only).
+**Current status:** Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)); **Phase 5 IN PROGRESS (Stage A `33 -> 39` ACL + `0007_execution_runtime.sql` + `RecoveryWitnessToken` + `ArtworkTargetValidator` + `NQ-01`–`NQ-02` complete; `NQ-03` controlled `CoCreateInstance` observed `GMS_PROJECTS_COUNT=0` and `app.VBE -> 0x80010105 RPC_E_SERVERFAULT` on `PID 25976` (`0` docs); stopped at `NQ-03` / `NQ-04` / `T5-05` / `T5-09` Stage B)**. Active production ACL is **39** (`main` window only).
 
 ## Agent transition record (2026-12-02)
 

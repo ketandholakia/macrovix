@@ -1,6 +1,6 @@
 # Phase 5 — T5-08 Native CorelDRAW Qualification Plan (PROPOSED, INACTIVE)
 
-Status: **NQ-01 & NQ-02 COMPLETE (incl. `ArtworkTargetValidator` unit tests); NQ-03 STOPPED AT ROT ATTACHMENT (`CorelDRW` PID `3084`, `MainWindowHandle=0`, `ROT_HRESULT=0x800401E3` `MK_E_UNAVAILABLE`, zero `CoCreateInstance`); NQ-03 through NQ-08 PROPOSED — NO VBA EXECUTION OR GMS MODIFICATION AUTHORIZED.**
+Status: **NQ-01 & NQ-02 COMPLETE (incl. `ArtworkTargetValidator` unit tests); NQ-03 INCOMPLETE / UNSUPPORTED VIA HEADLESS `CoCreateInstance` (`PRE_COREL_COUNT=0`, `COCREATE_HR=0x00000000` in `1725.96 ms`, `PID 25976`, `HWND=0x4A1288`, `INITIAL_DOCS=0`, `GMS_PROJECTS_COUNT=0`, `app.VBE` threw `0x80010105 RPC_E_SERVERFAULT`; stopped without retry; `5/5` COM released, `IMessageFilter` restored, lab GMS & `GlobalMacros.gms` SHA-256 unchanged); NQ-03 through NQ-08 PROPOSED — NO VBA EXECUTION OR GMS MODIFICATION AUTHORIZED.**
 
 ### NQ-03 Preflight & Scratch Loading Proposal
 - **Process Inventory Reconciliation**: Two `CorelDRW.exe` processes (`26544` and `28588`, both `MainWindowHandle=0`) are running in Session 1 and `GetActiveObject` returned `0x800401E3` (`MK_E_UNAVAILABLE`). Previous activation went `1 -> 2` because `26544` was not registered as the active local COM server when `CoCreateInstance` was called. Operator action required: close both stale processes (confirming 0 user documents) and start one interactive CorelDRAW `23.5.0.506` instance with 0 open documents.
