@@ -1,6 +1,6 @@
 # Session handoff
 
-**Current status:** Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)); **Phase 5 IN PROGRESS (Stage A `33 -> 39` ACL + `0007_execution_runtime.sql` + actual `.NET`/`Node.js` worker containment + `NQ-01` complete; `NQ-02` paused before COM contact for operator prep; stopped at `T5-05` / `NQ-02`..`NQ-08` / `T5-09` Stage B)**. Active production ACL is **39** (`main` window only).
+**Current status:** Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)); **Phase 5 IN PROGRESS (Stage A `33 -> 39` ACL + `0007_execution_runtime.sql` + `.NET`/`Node.js` abrupt owner-kill & durable recovery + `NQ-01` complete; `NQ-02` stopped at ROT `MK_E_UNAVAILABLE` `0x800401E3`; stopped at `T5-05` / `NQ-02`..`NQ-08` / `T5-09` Stage B)**. Active production ACL is **39** (`main` window only).
 
 ## Agent transition record (2026-12-02)
 

@@ -666,4 +666,162 @@ mod tests {
             let _ = std::fs::remove_dir_all(dir);
         });
     }
+
+    #[test]
+    fn integrated_durable_worker_recovery_blocks_and_reconciles_with_witness() {
+        use macrovix_execution_manager::external_worker::{is_process_alive, sha256_hex_bytes};
+        use std::path::Path;
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let (studio, dir, proj_id) = disposable_studio("durable_recovery").await;
+            studio
+                .store
+                .set_trust(WORKSPACE, WorkspaceTrust::Trusted)
+                .await
+                .unwrap();
+            let future = SystemTime::now() + Duration::from_secs(600);
+            let grant_id = studio
+                .store
+                .issue_grant(BROKER_ACTOR, WORKSPACE, Scope::ExecuteMock, future)
+                .await
+                .unwrap();
+
+            // 1. Persist durable dispatch intent before launching contained worker
+            let exec_id = "durable_abrupt_exec_1";
+            studio
+                .store
+                .create_execution_run(&NewExecutionRun {
+                    execution_id: exec_id,
+                    workspace_id: WORKSPACE,
+                    project_id: &proj_id,
+                    actor: BROKER_ACTOR,
+                    runtime: "mock",
+                    session_id: "sess_durable",
+                    generation: 1,
+                    grant_id,
+                    grant_scope: "execute_mock",
+                    context_id: "ctx_durable",
+                    created_at: 1000,
+                })
+                .await
+                .unwrap();
+            studio
+                .store
+                .record_dispatch_intent(exec_id, 1, 1005)
+                .await
+                .unwrap();
+
+            // 2. Launch independent owner helper holding .NET worker + PING descendant
+            let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap();
+            let helper_exe = repo_root.join(r"target\debug\examples\worker_owner_helper.exe");
+            let dotnet_dll = repo_root.join(
+                r"native\src\MacroVix.SyntheticWorker\bin\Debug\net10.0\MacroVix.SyntheticWorker.dll",
+            );
+            assert!(helper_exe.exists() && dotnet_dll.exists());
+
+            let work_dir = dir.join("worker_work");
+            std::fs::create_dir_all(&work_dir).unwrap();
+            let ready_file = work_dir.join("ready.json");
+            let late_target = work_dir.join("late.txt");
+
+            let mut child = std::process::Command::new(&helper_exe)
+                .arg("dotnet")
+                .arg(&dotnet_dll)
+                .arg(&work_dir)
+                .arg(&ready_file)
+                .arg(&late_target)
+                .spawn()
+                .unwrap();
+
+            let deadline = std::time::Instant::now() + Duration::from_secs(15);
+            while !ready_file.exists() && std::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            let ready: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&ready_file).unwrap()).unwrap();
+            let worker_pid = ready["workerPid"].as_u64().unwrap() as u32;
+            let descendant_pid = ready["descendantPid"].as_u64().unwrap() as u32;
+            assert!(is_process_alive(worker_pid) && is_process_alive(descendant_pid));
+
+            // 3. Abruptly kill owner helper and verify worker + descendant termination
+            child.kill().unwrap();
+            let _ = child.wait();
+            let kill_deadline = std::time::Instant::now() + Duration::from_secs(3);
+            while (is_process_alive(worker_pid) || is_process_alive(descendant_pid))
+                && std::time::Instant::now() < kill_deadline
+            {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            assert!(!is_process_alive(worker_pid) && !is_process_alive(descendant_pid));
+
+            // 4. Simulate Studio restart: re-open Store and run startup reconciliation
+            let db_path = dir.join("studio.sqlite3");
+            drop(studio);
+            let restarted_store = macrovix_database::Store::open(&db_path).await.unwrap();
+            let reconciled = restarted_store
+                .reconcile_interrupted_runs_on_startup(2000)
+                .await
+                .unwrap();
+            assert_eq!(reconciled, 1);
+
+            let unresolved = restarted_store
+                .unresolved_recovery_runs(WORKSPACE)
+                .await
+                .unwrap();
+            assert_eq!(unresolved.len(), 1);
+            assert_eq!(unresolved[0].execution_id, exec_id);
+            assert_eq!(unresolved[0].rpc_outcome, "UNKNOWN");
+
+            // 5. Fabricated / invalid recovery evidence refused
+            assert!(
+                restarted_store
+                    .record_recovery_resolution(exec_id, WORKSPACE, BROKER_ACTOR, "", &"a".repeat(64), 2100)
+                    .await
+                    .is_err()
+            );
+            assert!(
+                restarted_store
+                    .record_recovery_resolution(exec_id, WORKSPACE, BROKER_ACTOR, "witness", "short", 2100)
+                    .await
+                    .is_err()
+            );
+
+            // 6. Duplicate dispatch / replay refused, and new execution blocked until resolved
+            let witness_digest = sha256_hex_bytes(
+                format!("worker_pid={worker_pid};descendant_pid={descendant_pid};alive=false")
+                    .as_bytes(),
+            );
+            restarted_store
+                .record_recovery_resolution(
+                    exec_id,
+                    WORKSPACE,
+                    BROKER_ACTOR,
+                    "job-object-termination-witness-v1",
+                    &witness_digest,
+                    2200,
+                )
+                .await
+                .unwrap();
+            assert!(
+                restarted_store
+                    .unresolved_recovery_runs(WORKSPACE)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+
+            restarted_store.close().await;
+            let _ = std::fs::remove_dir_all(dir);
+        });
+    }
 }

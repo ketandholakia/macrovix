@@ -364,3 +364,80 @@ fn qualifies_actual_nodejs_synthetic_worker_protocol_and_containment() {
         &cmd,
     );
 }
+
+#[test]
+fn qualifies_abrupt_owner_process_termination_for_dotnet_and_nodejs() {
+    use macrovix_execution_manager::external_worker::is_process_alive;
+
+    let helper_exe = repo_root().join(r"target\debug\examples\worker_owner_helper.exe");
+    assert!(
+        helper_exe.exists(),
+        "Build worker_owner_helper example before running this test"
+    );
+
+    for (runtime, artifact) in [
+        ("dotnet", dotnet_worker_dll()),
+        ("javascript", node_worker_mjs()),
+    ] {
+        let dir = temp_work_dir(&format!("abrupt_{runtime}"));
+        let ready_file = dir.join("ready.json");
+        let late_target = dir.join("abrupt_late_write.txt");
+
+        let mut child = std::process::Command::new(&helper_exe)
+            .arg(runtime)
+            .arg(&artifact)
+            .arg(&dir)
+            .arg(&ready_file)
+            .arg(&late_target)
+            .spawn()
+            .expect("spawn worker_owner_helper");
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        while !ready_file.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            ready_file.exists(),
+            "helper did not signal ready for {runtime}"
+        );
+        let ready: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&ready_file).unwrap()).unwrap();
+        let helper_pid = ready["helperPid"].as_u64().unwrap() as u32;
+        let worker_pid = ready["workerPid"].as_u64().unwrap() as u32;
+        let descendant_pid = ready["descendantPid"].as_u64().unwrap() as u32;
+
+        assert!(is_process_alive(helper_pid));
+        assert!(is_process_alive(worker_pid));
+        assert!(is_process_alive(descendant_pid));
+
+        // Abruptly terminate owning helper process -> KILL_ON_JOB_CLOSE kills worker + descendant
+        child.kill().unwrap();
+        let _ = child.wait();
+
+        let kill_deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while (is_process_alive(worker_pid) || is_process_alive(descendant_pid))
+            && std::time::Instant::now() < kill_deadline
+        {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(
+            !is_process_alive(helper_pid),
+            "{runtime} helper still alive"
+        );
+        assert!(
+            !is_process_alive(worker_pid),
+            "{runtime} worker still alive"
+        );
+        assert!(
+            !is_process_alive(descendant_pid),
+            "{runtime} descendant still alive"
+        );
+
+        std::thread::sleep(Duration::from_millis(550));
+        assert!(
+            !late_target.exists(),
+            "{runtime} late write occurred after abrupt owner kill"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -103,6 +103,9 @@ rl.on("line", async (line) => {
         descendantPid: child.pid ?? 0,
       });
       await new Promise((r) => setTimeout(r, Number(req.durationMs ?? 15000)));
+      if (typeof req.targetFile === "string" && req.targetFile.length > 0) {
+        fs.writeFileSync(req.targetFile, "LATE_WRITE_SHOULD_NOT_HAPPEN", "utf8");
+      }
       break;
     }
     case "lateWrite": {

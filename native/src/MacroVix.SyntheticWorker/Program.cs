@@ -148,6 +148,11 @@ while (Console.In.ReadLine() is { } line)
             });
             var ms = node?["durationMs"]?.GetValue<int>() ?? 15_000;
             Thread.Sleep(ms);
+            var target = node?["targetFile"]?.GetValue<string>() ?? string.Empty;
+            if (!string.IsNullOrEmpty(target))
+            {
+                File.WriteAllText(target, "LATE_WRITE_SHOULD_NOT_HAPPEN");
+            }
             break;
         }
         case "lateWrite":

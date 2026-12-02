@@ -41,6 +41,8 @@ const CREATE_UNICODE_ENVIRONMENT: u32 = 0x0000_0400;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const STARTF_USESTDHANDLES: u32 = 0x0000_0100;
 const HANDLE_FLAG_INHERIT: u32 = 0x0000_0001;
+const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+const STILL_ACTIVE: u32 = 259;
 const WAIT_OBJECT_0: u32 = 0;
 
 #[repr(C)]
@@ -191,6 +193,7 @@ unsafe extern "system" {
         process_info: *mut ProcessInformation,
     ) -> Bool;
     fn WaitForSingleObject(handle: Handle, milliseconds: u32) -> u32;
+    fn OpenProcess(access: u32, inherit_handle: Bool, pid: u32) -> Handle;
     fn GetExitCodeProcess(process: Handle, exit_code: *mut u32) -> Bool;
     fn GetProcessTimes(
         process: Handle,
@@ -628,4 +631,19 @@ impl ContainedWorker {
         let n = err.read(&mut buf).unwrap_or(0);
         String::from_utf8_lossy(&buf[..n]).into_owned()
     }
+}
+
+/// Independent OS process liveness check (`OpenProcess` + `GetExitCodeProcess == STILL_ACTIVE`).
+pub fn is_process_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) };
+    if handle.is_null() {
+        return false;
+    }
+    let _guard = OwnedHandle(handle);
+    let mut exit_code: u32 = 0;
+    let ok = unsafe { GetExitCodeProcess(handle, &raw mut exit_code) };
+    ok != FALSE && exit_code == STILL_ACTIVE
 }
