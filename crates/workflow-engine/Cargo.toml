@@ -1,0 +1,10 @@
+[package]
+name = "macrovix-workflow-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+macrovix-protocol = { path = "../protocol" }
+serde.workspace = true
+serde_json.workspace = true

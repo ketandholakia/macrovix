@@ -52,7 +52,9 @@ export type ActivityView =
   | "recovery"
   | "symbols"
   | "api"
-  | "git";
+  | "git"
+  | "forms"
+  | "workflows";
 
 export type OutputEntry = {
   kind: "info" | "error" | "warn";

@@ -1,10 +1,14 @@
-# Current task - Phase 4 planning (Phase 3 CLOSED)
+# Current task - Phase 4 visual tools (T4-10 permission gate)
 
-**Phase 0 COMPLETE. Phase 1 COMPLETE. Phase 2 COMPLETE ([ADR-036](adr/ADR-036.md)). Phase 3 COMPLETE ([ADR-039](adr/ADR-039.md), closed 2026-12-02). Phase 4 PLANNING (implementation not started).**
+**Phase 0–3 COMPLETE. Phase 4 IN PROGRESS (`T4-01`..`T4-09` complete; stopped at the `T4-10` production permission review gate).**
 
-Phase 3 closed with operator acceptance of checkpoints `72d758c` (authorized local Git mutations) and `66b4861` (exit recommendation and closure evidence): T3-01..T3-14 delivered bounded VBA lexer/parser/AST, versioned diagnostics/completion/hover/signature/workspace symbols, bounded project-keyed workspace index, local-only static CorelDRAW `23.5.0.506` API metadata (728 types / 5,212 members), report-only rename impact, contained Git status/diff, and explicit authorized local Git stage/commit under the exact **29-entry** `main`-window-only ACL ([ADR-038](adr/ADR-038.md)).
+Delivered in `T4-01`..`T4-09`:
+- Reconciled `contracts/form.schema.json`, `contracts/workflow.schema.json`, and `contracts/visual.schema.json` (`schemaVersion: 1`), `tools/codegen/visual.mjs`, and TS/Rust/C# contract fixtures.
+- `crates/workbench/src/forms.rs`: bounded Form IR validator (1 MiB, 256 controls, depth ≤ 8) and static `WorkspaceIndex` event-handler resolution.
+- `crates/workflow-engine`: pure-Rust Workflow IR validator, bounded interpreter (loop ≤ 1,000, steps ≤ 10,000, cancellation, no retry on failure, `script` disabled offline), and typed action recording normalization.
+- `apps/studio/src/form-designer/` & `apps/studio/src/workflow-designer/`: React Form Designer (toolbox, canvas, resize, align, Property Inspector, hierarchy/tab order, undo/redo, allowlisted React Preview) and Workflow Designer (graph editor, mock simulator, typed recorder), wired into the Activity Bar and `ProjectService` document save.
 
-**Active work:** Phase 4 planning only — [PHASE_04_PLAN.md](PHASE_04_PLAN.md), [PHASE_04_CHECKLIST.md](PHASE_04_CHECKLIST.md), and [PHASE_04_EVIDENCE.md](PHASE_04_EVIDENCE.md). **STOP at the Phase 4 implementation-plan approval gate.** Do not begin Phase 4 application implementation, add dependencies, create migrations, or expand the 29-entry ACL without explicit operator approval.
+**Active gate:** Review [PHASE_04_T4_10_PERMISSION_PROPOSAL.md](PHASE_04_T4_10_PERMISSION_PROPOSAL.md) before activating `form_validate`, `form_resolve_events`, `workflow_validate`, `workflow_simulate` (ACL remains **29**).
 
 T3-07 delivered and verified: five approved read-only language commands (exact allowlist 18 → 23, main window, zero filesystem scope), Rust-side authorization, buffer-version and sequence-gated diagnostics, Monaco markers/completion/hover/signature/workspace symbols over the existing model registry, 54/54 real-window checks, `verify.ps1` exit 0, Phase 0 regression 141/141.
 

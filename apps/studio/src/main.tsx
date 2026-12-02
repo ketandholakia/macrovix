@@ -13,7 +13,9 @@ import { ModelRegistry, VBA_LANGUAGE_CONFIG, VBA_MONARCH_LANGUAGE } from "./edit
 import { LanguageProviders } from "./language-providers";
 import type { RenameImpactResult } from "../../../packages/protocol/src/language.generated";
 import { ApiBrowserPanel } from "./api-browser-panel";
+import { FormDesignerPanel } from "./form-designer/FormDesignerPanel";
 import { GitInspectionPanel } from "./git-panel";
+import { WorkflowDesignerPanel } from "./workflow-designer/WorkflowDesignerPanel";
 import type { MetadataState } from "./api-browser";
 import { RECORDED_NATIVE_BASELINE, nativeStatus } from "./native-status";
 import * as monaco from "monaco-editor";
@@ -1332,6 +1334,8 @@ function Workbench() {
         <button aria-label="Search" title="Search" aria-current={view === "search" ? "page" : undefined} onClick={() => setView("search")}>🔍</button>
         <button aria-label="Symbols" title="Workspace symbols" aria-current={view === "symbols" ? "page" : undefined} onClick={() => setView("symbols")}>ƒ</button>
         <button aria-label="API Browser" title="API Browser and static inspector" aria-current={view === "api" ? "page" : undefined} onClick={() => setView("api")}>API</button>
+        <button aria-label="Forms" title="Visual Form Designer" aria-current={view === "forms" ? "page" : undefined} onClick={() => setView("forms")}>Form</button>
+        <button aria-label="Workflows" title="Visual Workflow Designer" aria-current={view === "workflows" ? "page" : undefined} onClick={() => setView("workflows")}>Flow</button>
         <button aria-label="Git" title="Read-only Git inspection" aria-current={view === "git" ? "page" : undefined} onClick={() => setView("git")}>Git</button>
         <button aria-label="Recovery" title="Recovery" aria-current={view === "recovery" ? "page" : undefined} onClick={() => setView("recovery")}>⚑</button>
         <button aria-label="Settings" title="Settings" aria-current={view === "settings" ? "page" : undefined} onClick={() => setView("settings")}>⚙</button>
@@ -1470,6 +1474,22 @@ function Workbench() {
           </div>
         )}
         {view === "api" && <ApiBrowserPanel state={metadataState} />}
+        {view === "forms" && (
+          <FormDesignerPanel
+            onSaveJson={async (relativePath, content) => {
+              await adapter.saveDocument(relativePath, new TextEncoder().encode(content));
+              addOutputEntry("info", `Saved form IR to ${relativePath}.`);
+            }}
+          />
+        )}
+        {view === "workflows" && (
+          <WorkflowDesignerPanel
+            onSaveJson={async (relativePath, content) => {
+              await adapter.saveDocument(relativePath, new TextEncoder().encode(content));
+              addOutputEntry("info", `Saved workflow IR to ${relativePath}.`);
+            }}
+          />
+        )}
         {view === "git" && (
           <GitInspectionPanel
             adapter={adapter instanceof ProductionWorkbenchAdapter ? adapter : undefined}

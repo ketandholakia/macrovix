@@ -1,6 +1,6 @@
 # Session handoff
 
-**Current status:** Phase 0 COMPLETE ([ADR-031](adr/ADR-031.md)); Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)); Phase 2 COMPLETE ([ADR-036](adr/ADR-036.md)); **Phase 3 COMPLETE** ([ADR-039](adr/ADR-039.md), closed 2026-12-02); **Phase 4 PLANNING** (implementation not started).
+**Current status:** Phase 0 COMPLETE ([ADR-031](adr/ADR-031.md)); Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)); Phase 2 COMPLETE ([ADR-036](adr/ADR-036.md)); Phase 3 COMPLETE ([ADR-039](adr/ADR-039.md), closed 2026-12-02); **Phase 4 IN PROGRESS (`T4-01`..`T4-09` complete; stopped at `T4-10` ACL gate)**. Active production ACL remains **29**.
 
 ## Agent transition record (2026-12-02)
 
@@ -20,7 +20,7 @@ Phase 3 delivered: hand-written VBA lexer/parser with recovery and bounded resou
 
 Phase 2 delivered and verified: typed contracts + migrations 0001-0006, secure local-NTFS filesystem services ([ADR-035](adr/ADR-035.md)), workspace trust + WorkbenchWrite authorization, full opaque revision tokens, Monaco 0.58.0 with split editors/shared models/view-state persistence, encoding-aware editing (windows-1252 verified byte-exact; unrepresentable refusal), conflict diff + manual resolution, recovery autosave/restore/compare/discard, controlled replacement with preview-revision validation, command registry/palette/menus, recorded native status. CSP: approved attribute-scoped allowance ([ADR-037](adr/ADR-037.md)); stylesheet-element limitation tracked MVX-0056. Verification: 38/38 real-window acceptance, full pipeline exit 0, clean-checkout PASS (`49de4b3` code commit; docs-only commits after).
 
-**Next:** Operator review and approval of [PHASE_04_PLAN.md](PHASE_04_PLAN.md) before any Phase 4 implementation begins. Do not expand the 29-entry ACL, install dependencies, or create migrations until approved.
+**Next:** Operator review and approval of [PHASE_04_T4_10_PERMISSION_PROPOSAL.md](PHASE_04_T4_10_PERMISSION_PROPOSAL.md) (`29 -> 33` main-window ACL) before starting `T4-10`, `T4-11`, and `T4-12`. Do not expand the 29-entry ACL, install dependencies, or create migrations until approved.
 
 **Historical Phase 0 context:** [Original plan](PHASE_00_PLAN.md), [current task](CURRENT_TASK.md), and [evidence](PHASE_00_EVIDENCE.md).
 

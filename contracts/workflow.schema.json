@@ -1,68 +1,43 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://macrovix.local/contracts/workflow.schema.json",
+  "title": "MacroVix Workflow IR v1",
+  "description": "Declarative, versioned Workflow IR for visual graph editing and bounded offline/mock simulation. Unknown fields are rejected.",
   "type": "object",
   "properties": {
     "schemaVersion": {
+      "type": "integer",
       "const": 1
     },
     "id": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "variables": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "$ref": "#/$defs/variable"
+      }
     },
     "nodes": {
       "type": "array",
+      "maxItems": 256,
       "items": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "minLength": 1
-          },
-          "type": {
-            "type": "string",
-            "minLength": 1
-          },
-          "config": {
-            "type": "object"
-          }
-        },
-        "required": [
-          "id",
-          "type",
-          "config"
-        ],
-        "additionalProperties": false
+        "$ref": "#/$defs/node"
       }
     },
     "edges": {
       "type": "array",
+      "maxItems": 512,
       "items": {
-        "type": "object",
-        "properties": {
-          "from": {
-            "type": "string",
-            "minLength": 1
-          },
-          "fromPort": {
-            "type": "string",
-            "minLength": 1
-          },
-          "to": {
-            "type": "string",
-            "minLength": 1
-          },
-          "toPort": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "required": [
-          "from",
-          "fromPort",
-          "to",
-          "toPort"
-        ],
-        "additionalProperties": false
+        "$ref": "#/$defs/edge"
       }
     }
   },
@@ -72,5 +47,128 @@
     "nodes",
     "edges"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "$defs": {
+    "variable": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "string",
+            "number",
+            "boolean",
+            "documentRef",
+            "selectionRef",
+            "shapeRef"
+          ]
+        },
+        "defaultValue": {
+          "type": ["string", "number", "boolean", "null"]
+        }
+      },
+      "required": ["name", "type"],
+      "additionalProperties": false
+    },
+    "position": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "minimum": -32768,
+          "maximum": 32768
+        },
+        "y": {
+          "type": "number",
+          "minimum": -32768,
+          "maximum": 32768
+        }
+      },
+      "required": ["x", "y"],
+      "additionalProperties": false
+    },
+    "node": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "trigger",
+            "document",
+            "selection",
+            "shape",
+            "export",
+            "condition",
+            "loop",
+            "subworkflow",
+            "script"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "position": {
+          "$ref": "#/$defs/position"
+        },
+        "config": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "config"
+      ],
+      "additionalProperties": false
+    },
+    "edge": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "from": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "fromPort": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "to": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "toPort": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "from",
+        "fromPort",
+        "to",
+        "toPort"
+      ],
+      "additionalProperties": false
+    }
+  }
 }

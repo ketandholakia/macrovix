@@ -77,4 +77,21 @@ if (!WorkbenchTypes.IsKnown("RelativePath") || WorkbenchTypes.IsKnown("UnknownTy
     WorkbenchProtocol.Major != 1 || WorkbenchProtocol.Minor != 0)
     throw new InvalidOperationException("Unexpected workbench type registry state.");
 
-Console.WriteLine("PASS C# shared protocol, bridge-method and workbench fixtures.");
+using var visualFixtures = JsonDocument.Parse(File.ReadAllText(Path.Combine(baseDirectory, "visual.json")));
+foreach (var group in new[] { "types", "objects", "unknown" })
+{
+    foreach (JsonElement fixture in visualFixtures.RootElement.GetProperty(group).EnumerateArray())
+    {
+        var type = fixture.GetProperty("type").GetString()
+            ?? throw new InvalidOperationException("Fixture type is not a string.");
+        var accepted = VisualTypes.Check(type, fixture.GetProperty("value").Clone());
+        if (accepted != fixture.GetProperty("accept").GetBoolean())
+            throw new InvalidOperationException($"Unexpected C# visual result: {fixture}");
+    }
+}
+
+if (!VisualTypes.IsKnown("FormValidateRequest") || VisualTypes.IsKnown("UnknownVisualType") ||
+    VisualProtocol.Major != 1 || VisualProtocol.Minor != 0)
+    throw new InvalidOperationException("Unexpected visual type registry state.");
+
+Console.WriteLine("PASS C# shared protocol, bridge-method, workbench and visual fixtures.");

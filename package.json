@@ -9,7 +9,8 @@
     "generate:bridge": "node tools/codegen/bridge.mjs",
     "generate:workbench": "node tools/codegen/workbench.mjs",
     "generate:language": "node tools/codegen/language.mjs",
-    "lint": "node tools/codegen/protocol.mjs --check && node tools/codegen/bridge.mjs --check && node tools/codegen/workbench.mjs --check && node tools/codegen/language.mjs --check",
+    "generate:visual": "node tools/codegen/visual.mjs",
+    "lint": "node tools/codegen/protocol.mjs --check && node tools/codegen/bridge.mjs --check && node tools/codegen/workbench.mjs --check && node tools/codegen/language.mjs --check && node tools/codegen/visual.mjs --check",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test"
   }

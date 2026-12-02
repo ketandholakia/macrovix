@@ -1,6 +1,7 @@
 mod bridge_generated;
 mod language_generated;
 mod version_generated;
+mod visual_generated;
 mod workbench_generated;
 
 pub use bridge_generated::*;
@@ -12,6 +13,11 @@ pub use workbench_generated::*;
 /// language-specific bounds, so they are namespaced instead of glob-exported.
 pub mod language {
     pub use crate::language_generated::*;
+}
+
+/// Namespace for Phase 4 visual forms and workflows contracts.
+pub mod visual {
+    pub use crate::visual_generated::*;
 }
 
 pub fn negotiate(local: ProtocolVersion, peer: ProtocolVersion) -> Option<ProtocolVersion> {
@@ -112,6 +118,22 @@ mod tests {
         // authoritative workbench service's responsibility.
         assert!(check_workbench_value("RelativePath", &json!("../escape")).is_ok());
         assert!(check_workbench_value("RelativePath", &json!("C:/absolute")).is_ok());
+    }
+
+    #[test]
+    fn visual_fixtures_match_rust_contracts() {
+        let fixtures: Value =
+            serde_json::from_str(include_str!("../../../tests/contract/fixtures/visual.json"))
+                .unwrap();
+        for group in ["types", "objects", "unknown"] {
+            for fixture in fixtures[group].as_array().unwrap() {
+                let type_ = fixture["type"].as_str().unwrap();
+                let accepted = visual::check_visual_value(type_, &fixture["value"]).is_ok();
+                assert_eq!(accepted, fixture["accept"].as_bool().unwrap(), "{fixture}");
+            }
+        }
+        assert!(visual::is_known_visual_type("FormValidateRequest"));
+        assert!(!visual::is_known_visual_type("UnknownVisualType"));
     }
 
     #[test]

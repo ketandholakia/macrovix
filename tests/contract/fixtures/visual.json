@@ -1,0 +1,187 @@
+{
+  "forms": {
+    "valid": [
+      {
+        "schemaVersion": 1,
+        "id": "frm_main",
+        "name": "MainDialog",
+        "title": "Export Settings",
+        "width": 480,
+        "height": 320,
+        "controls": [
+          {
+            "id": "ctrl_lbl_title",
+            "type": "label",
+            "name": "lblTitle",
+            "tabIndex": 0,
+            "bounds": { "x": 16, "y": 16, "width": 200, "height": 24 },
+            "properties": { "text": "Select format:" },
+            "events": {}
+          },
+          {
+            "id": "ctrl_btn_run",
+            "type": "button",
+            "name": "btnRun",
+            "bounds": { "x": 16, "y": 260, "width": 120, "height": 32 },
+            "properties": { "text": "Run" },
+            "events": { "onClick": "vba:MainModule.RunExport" }
+          }
+        ]
+      }
+    ],
+    "invalid": [
+      {
+        "schemaVersion": 2,
+        "id": "frm_v2",
+        "name": "FutureDialog",
+        "title": "Unsupported",
+        "width": 400,
+        "height": 300,
+        "controls": []
+      },
+      {
+        "schemaVersion": 1,
+        "id": "frm_bad_bounds",
+        "name": "BadBounds",
+        "title": "Bad",
+        "width": 0,
+        "height": 300,
+        "controls": []
+      },
+      {
+        "schemaVersion": 1,
+        "id": "frm_unknown_ctrl",
+        "name": "BadCtrl",
+        "title": "Bad",
+        "width": 400,
+        "height": 300,
+        "controls": [
+          {
+            "id": "c1",
+            "type": "rawHtmlScript",
+            "name": "x",
+            "bounds": { "x": 0, "y": 0, "width": 50, "height": 20 },
+            "properties": {},
+            "events": {}
+          }
+        ]
+      },
+      {
+        "schemaVersion": 1,
+        "id": "frm_extra_prop",
+        "name": "ExtraProp",
+        "title": "Bad",
+        "width": 400,
+        "height": 300,
+        "controls": [],
+        "unexpectedField": true
+      }
+    ]
+  },
+  "workflows": {
+    "valid": [
+      {
+        "schemaVersion": 1,
+        "id": "wf_export",
+        "name": "Batch Export",
+        "variables": [
+          { "name": "format", "type": "string", "defaultValue": "PDF" }
+        ],
+        "nodes": [
+          {
+            "id": "n_start",
+            "type": "trigger",
+            "label": "Manual Start",
+            "position": { "x": 40, "y": 80 },
+            "config": { "triggerKind": "manual" }
+          },
+          {
+            "id": "n_doc",
+            "type": "document",
+            "label": "Active Document",
+            "position": { "x": 260, "y": 80 },
+            "config": { "action": "inspectActive" }
+          }
+        ],
+        "edges": [
+          {
+            "id": "e_1",
+            "from": "n_start",
+            "fromPort": "out",
+            "to": "n_doc",
+            "toPort": "in"
+          }
+        ]
+      }
+    ],
+    "invalid": [
+      {
+        "schemaVersion": 2,
+        "id": "wf_v2",
+        "nodes": [],
+        "edges": []
+      },
+      {
+        "schemaVersion": 1,
+        "id": "wf_bad_node",
+        "nodes": [
+          { "id": "n1", "type": "arbitraryShell", "config": {} }
+        ],
+        "edges": []
+      },
+      {
+        "schemaVersion": 1,
+        "id": "wf_extra_field",
+        "nodes": [],
+        "edges": [],
+        "unknownRoot": 123
+      }
+    ]
+  },
+  "types": [
+    { "type": "ControlKind", "value": "button", "accept": true },
+    { "type": "ControlKind", "value": "htmlEval", "accept": false },
+    { "type": "WorkflowNodeKind", "value": "loop", "accept": true },
+    { "type": "WorkflowNodeKind", "value": "evalJs", "accept": false },
+    { "type": "SimulationStatus", "value": "stepLimitReached", "accept": true },
+    { "type": "RecordingProvenance", "value": "mock", "accept": true },
+    { "type": "RecordingProvenance", "value": "guessed", "accept": false }
+  ],
+  "objects": [
+    {
+      "type": "FormValidateRequest",
+      "value": { "projectId": "proj_1", "relativePath": "forms/main.form.json", "content": "{}" },
+      "accept": true
+    },
+    {
+      "type": "FormValidateRequest",
+      "value": { "projectId": "", "relativePath": "forms/main.form.json", "content": "{}" },
+      "accept": false
+    },
+    {
+      "type": "WorkflowSimulateRequest",
+      "value": { "projectId": "proj_1", "relativePath": "workflows/a.workflow.json", "content": "{}", "maxSteps": 10000 },
+      "accept": true
+    },
+    {
+      "type": "WorkflowSimulateRequest",
+      "value": { "projectId": "proj_1", "relativePath": "workflows/a.workflow.json", "content": "{}", "maxSteps": 10001 },
+      "accept": false
+    },
+    {
+      "type": "RecordedAction",
+      "value": {
+        "id": "act_1",
+        "actionType": "shape.createRectangle",
+        "targetKind": "shape",
+        "summary": "Create 10x10 rectangle",
+        "provenance": "mock",
+        "status": "supported"
+      },
+      "accept": true
+    }
+  ],
+  "unknown": [
+    { "type": "UnknownVisualType", "value": {}, "accept": false }
+  ]
+}

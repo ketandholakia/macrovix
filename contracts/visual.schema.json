@@ -1,0 +1,303 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://macrovix.local/contracts/visual.schema.json",
+  "title": "MacroVix visual forms and workflows contracts",
+  "description": "Typed request/result contracts for Phase 4 visual form validation, static event resolution, workflow validation, bounded offline simulation, and typed action recording.",
+  "x-protocol": { "major": 1, "minor": 0 },
+  "$defs": {
+    "ProjectId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "RelativePath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 260
+    },
+    "Identifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "DisplayLabel": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "EventHandlerRef": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "VisualSeverity": {
+      "type": "string",
+      "enum": ["error", "warning", "info"]
+    },
+    "ControlKind": {
+      "type": "string",
+      "enum": [
+        "label",
+        "textInput",
+        "multilineInput",
+        "button",
+        "checkbox",
+        "radioButton",
+        "comboBox",
+        "listBox",
+        "numericInput",
+        "groupBox",
+        "panel",
+        "slider",
+        "progressIndicator",
+        "tabs",
+        "image"
+      ]
+    },
+    "WorkflowNodeKind": {
+      "type": "string",
+      "enum": [
+        "trigger",
+        "document",
+        "selection",
+        "shape",
+        "export",
+        "condition",
+        "loop",
+        "subworkflow",
+        "script"
+      ]
+    },
+    "WorkflowPortType": {
+      "type": "string",
+      "enum": [
+        "flow",
+        "documentRef",
+        "selectionRef",
+        "shapeRef",
+        "boolean",
+        "number",
+        "string",
+        "any"
+      ]
+    },
+    "WorkflowVariableType": {
+      "type": "string",
+      "enum": [
+        "string",
+        "number",
+        "boolean",
+        "documentRef",
+        "selectionRef",
+        "shapeRef"
+      ]
+    },
+    "ValidationDiagnostic": {
+      "type": "object",
+      "properties": {
+        "code": { "$ref": "#/$defs/Identifier" },
+        "severity": { "$ref": "#/$defs/VisualSeverity" },
+        "targetId": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 512 }
+      },
+      "required": ["code", "severity", "targetId", "message"],
+      "additionalProperties": false
+    },
+    "FormValidateRequest": {
+      "type": "object",
+      "properties": {
+        "projectId": { "$ref": "#/$defs/ProjectId" },
+        "relativePath": { "$ref": "#/$defs/RelativePath" },
+        "content": { "type": "string", "minLength": 1, "maxLength": 1048576 }
+      },
+      "required": ["projectId", "relativePath", "content"],
+      "additionalProperties": false
+    },
+    "FormValidateResult": {
+      "type": "object",
+      "properties": {
+        "valid": { "type": "boolean" },
+        "schemaVersion": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "controlCount": { "type": "integer", "minimum": 0, "maximum": 256 },
+        "maxDepth": { "type": "integer", "minimum": 0, "maximum": 64 },
+        "diagnostics": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ValidationDiagnostic" }
+        }
+      },
+      "required": ["valid", "schemaVersion", "controlCount", "maxDepth", "diagnostics"],
+      "additionalProperties": false
+    },
+    "EventResolutionStatus": {
+      "type": "string",
+      "enum": ["resolved", "missing", "ambiguous", "unsupported"]
+    },
+    "EventBindingResolution": {
+      "type": "object",
+      "properties": {
+        "controlId": { "$ref": "#/$defs/Identifier" },
+        "eventName": { "$ref": "#/$defs/Identifier" },
+        "handlerRef": { "$ref": "#/$defs/EventHandlerRef" },
+        "status": { "$ref": "#/$defs/EventResolutionStatus" },
+        "candidateCount": { "type": "integer", "minimum": 0, "maximum": 256 },
+        "detail": { "type": "string", "minLength": 1, "maxLength": 256 }
+      },
+      "required": ["controlId", "eventName", "handlerRef", "status", "candidateCount", "detail"],
+      "additionalProperties": false
+    },
+    "FormResolveEventsRequest": {
+      "type": "object",
+      "properties": {
+        "projectId": { "$ref": "#/$defs/ProjectId" },
+        "relativePath": { "$ref": "#/$defs/RelativePath" },
+        "content": { "type": "string", "minLength": 1, "maxLength": 1048576 },
+        "indexGeneration": { "type": "integer", "minimum": 0, "maximum": 4294967295 }
+      },
+      "required": ["projectId", "relativePath", "content", "indexGeneration"],
+      "additionalProperties": false
+    },
+    "FormResolveEventsResult": {
+      "type": "object",
+      "properties": {
+        "indexGeneration": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "bindings": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/EventBindingResolution" }
+        }
+      },
+      "required": ["indexGeneration", "bindings"],
+      "additionalProperties": false
+    },
+    "WorkflowValidateRequest": {
+      "type": "object",
+      "properties": {
+        "projectId": { "$ref": "#/$defs/ProjectId" },
+        "relativePath": { "$ref": "#/$defs/RelativePath" },
+        "content": { "type": "string", "minLength": 1, "maxLength": 1048576 }
+      },
+      "required": ["projectId", "relativePath", "content"],
+      "additionalProperties": false
+    },
+    "WorkflowValidateResult": {
+      "type": "object",
+      "properties": {
+        "valid": { "type": "boolean" },
+        "schemaVersion": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "nodeCount": { "type": "integer", "minimum": 0, "maximum": 256 },
+        "edgeCount": { "type": "integer", "minimum": 0, "maximum": 512 },
+        "diagnostics": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ValidationDiagnostic" }
+        }
+      },
+      "required": ["valid", "schemaVersion", "nodeCount", "edgeCount", "diagnostics"],
+      "additionalProperties": false
+    },
+    "SimulationStatus": {
+      "type": "string",
+      "enum": ["completed", "failed", "cancelled", "stepLimitReached", "unsupported"]
+    },
+    "SimulationMode": {
+      "type": "string",
+      "enum": ["mock-simulation"]
+    },
+    "SimulationNodeOutcome": {
+      "type": "string",
+      "enum": ["ok", "skipped", "failed", "unsupported"]
+    },
+    "SimulationNodeTrace": {
+      "type": "object",
+      "properties": {
+        "step": { "type": "integer", "minimum": 1, "maximum": 10000 },
+        "nodeId": { "$ref": "#/$defs/Identifier" },
+        "nodeType": { "$ref": "#/$defs/WorkflowNodeKind" },
+        "outcome": { "$ref": "#/$defs/SimulationNodeOutcome" },
+        "inputSummary": { "type": "string", "minLength": 0, "maxLength": 256 },
+        "outputSummary": { "type": "string", "minLength": 0, "maxLength": 256 }
+      },
+      "required": ["step", "nodeId", "nodeType", "outcome", "inputSummary", "outputSummary"],
+      "additionalProperties": false
+    },
+    "WorkflowSimulateRequest": {
+      "type": "object",
+      "properties": {
+        "projectId": { "$ref": "#/$defs/ProjectId" },
+        "relativePath": { "$ref": "#/$defs/RelativePath" },
+        "content": { "type": "string", "minLength": 1, "maxLength": 1048576 },
+        "maxSteps": { "type": "integer", "minimum": 1, "maximum": 10000 }
+      },
+      "required": ["projectId", "relativePath", "content", "maxSteps"],
+      "additionalProperties": false
+    },
+    "WorkflowSimulateResult": {
+      "type": "object",
+      "properties": {
+        "mode": { "$ref": "#/$defs/SimulationMode" },
+        "status": { "$ref": "#/$defs/SimulationStatus" },
+        "stepsExecuted": { "type": "integer", "minimum": 0, "maximum": 10000 },
+        "truncated": { "type": "boolean" },
+        "traces": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SimulationNodeTrace" }
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ValidationDiagnostic" }
+        }
+      },
+      "required": ["mode", "status", "stepsExecuted", "truncated", "traces", "diagnostics"],
+      "additionalProperties": false
+    },
+    "RecordingProvenance": {
+      "type": "string",
+      "enum": ["mock", "native"]
+    },
+    "RecordedActionStatus": {
+      "type": "string",
+      "enum": ["supported", "unsupported"]
+    },
+    "RecordedAction": {
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/Identifier" },
+        "actionType": { "$ref": "#/$defs/Identifier" },
+        "targetKind": { "$ref": "#/$defs/Identifier" },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "provenance": { "$ref": "#/$defs/RecordingProvenance" },
+        "status": { "$ref": "#/$defs/RecordedActionStatus" }
+      },
+      "required": ["id", "actionType", "targetKind", "summary", "provenance", "status"],
+      "additionalProperties": false
+    }
+  },
+  "x-types": [
+    "ProjectId",
+    "RelativePath",
+    "Identifier",
+    "DisplayLabel",
+    "EventHandlerRef",
+    "VisualSeverity",
+    "ControlKind",
+    "WorkflowNodeKind",
+    "WorkflowPortType",
+    "WorkflowVariableType",
+    "ValidationDiagnostic",
+    "FormValidateRequest",
+    "FormValidateResult",
+    "EventResolutionStatus",
+    "EventBindingResolution",
+    "FormResolveEventsRequest",
+    "FormResolveEventsResult",
+    "WorkflowValidateRequest",
+    "WorkflowValidateResult",
+    "SimulationStatus",
+    "SimulationMode",
+    "SimulationNodeOutcome",
+    "SimulationNodeTrace",
+    "WorkflowSimulateRequest",
+    "WorkflowSimulateResult",
+    "RecordingProvenance",
+    "RecordedActionStatus",
+    "RecordedAction"
+  ]
+}

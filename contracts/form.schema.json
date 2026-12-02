@@ -1,32 +1,50 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://macrovix.local/contracts/form.schema.json",
+  "title": "MacroVix Form IR v1",
+  "description": "Declarative, versioned Form IR for standalone WebView design and preview. Unknown fields are rejected; display text is data, never executable HTML/JS.",
   "type": "object",
   "properties": {
     "schemaVersion": {
+      "type": "integer",
       "const": 1
     },
     "id": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "maxLength": 64
     },
     "name": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "maxLength": 64
     },
     "title": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "maxLength": 128
     },
     "width": {
       "type": "number",
-      "exclusiveMinimum": 0
+      "exclusiveMinimum": 0,
+      "maximum": 16384
     },
     "height": {
       "type": "number",
-      "exclusiveMinimum": 0
+      "exclusiveMinimum": 0,
+      "maximum": 16384
+    },
+    "events": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      }
     },
     "controls": {
       "type": "array",
+      "maxItems": 256,
       "items": {
         "$ref": "#/$defs/control"
       }
@@ -48,32 +66,61 @@
       "properties": {
         "id": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 64
         },
         "type": {
           "type": "string",
-          "minLength": 1
+          "enum": [
+            "label",
+            "textInput",
+            "multilineInput",
+            "button",
+            "checkbox",
+            "radioButton",
+            "comboBox",
+            "listBox",
+            "numericInput",
+            "groupBox",
+            "panel",
+            "slider",
+            "progressIndicator",
+            "tabs",
+            "image"
+          ]
         },
         "name": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "tabIndex": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
         },
         "bounds": {
           "type": "object",
           "properties": {
             "x": {
-              "type": "number"
+              "type": "number",
+              "minimum": -16384,
+              "maximum": 16384
             },
             "y": {
-              "type": "number"
+              "type": "number",
+              "minimum": -16384,
+              "maximum": 16384
             },
             "width": {
               "type": "number",
-              "exclusiveMinimum": 0
+              "exclusiveMinimum": 0,
+              "maximum": 16384
             },
             "height": {
               "type": "number",
-              "exclusiveMinimum": 0
+              "exclusiveMinimum": 0,
+              "maximum": 16384
             }
           },
           "required": [
@@ -91,11 +138,13 @@
           "type": "object",
           "additionalProperties": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 256
           }
         },
         "children": {
           "type": "array",
+          "maxItems": 256,
           "items": {
             "$ref": "#/$defs/control"
           }
