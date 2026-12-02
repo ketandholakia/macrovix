@@ -71,3 +71,9 @@ With `.NET 10.0.15` (`MacroVix.SyntheticWorker.dll`) and `Node v26.13.1` (`synth
 4. **Artifact-bound execution consent**: Bind operator approval to `(workspace_id, actor, runtime, artifact_or_source_sha256, arguments_summary, context_id)` and fail closed (`NOT_DISPATCHED`) if the file digest changes before dispatch.
 5. **Durable external execution recovery**: Persist dispatch intent in `execution_runs` (`0007_execution_runtime.sql`) and require `VerifiedProcessTermination` -> `RecoveryWitnessToken` reconciliation before clearing `UNKNOWN` blocks.
 6. **Trusted-script limitations**: Explicitly surface in consent UI that Windows Job Objects provide lifecycle containment, **not** OS security sandboxing against same-user filesystem or network access.
+
+## 8. Next Independently Approvable External Runtime Milestone
+
+Preserving the accepted `.NET 10.0.15` and `Node v26.13.1` synthetic worker qualification, the next independently approvable milestone is **offline `execute_runtime` authorization and artifact-bound consent wiring for `.NET` and `Node.js` synthetic workers only**:
+- Wire `execute_runtime` grant + `Trusted` workspace + `(workspace_id, actor, runtime, artifact_or_source_sha256, arguments_summary, context_id)` digest re-verification into `ExecutionManager` / `crates/database` (`execution_runs`) without adding new migrations.
+- Keep Python (`Python 3.13.17`), `debugpy`, and `netcoredbg` uninstalled, keep Node `--inspect` disabled, and keep arbitrary user-script execution disabled.

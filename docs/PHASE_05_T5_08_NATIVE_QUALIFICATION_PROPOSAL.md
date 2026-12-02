@@ -1,6 +1,6 @@
 # Phase 5 — T5-08 Native CorelDRAW Qualification Plan (PROPOSED, INACTIVE)
 
-Status: **NQ-01 & NQ-02 COMPLETE (incl. `ArtworkTargetValidator` unit tests); NQ-03 INCOMPLETE / UNSUPPORTED VIA HEADLESS `CoCreateInstance` (`PRE_COREL_COUNT=0`, `COCREATE_HR=0x00000000` in `1725.96 ms`, `PID 25976`, `HWND=0x4A1288`, `INITIAL_DOCS=0`, `GMS_PROJECTS_COUNT=0`, `app.VBE` threw `0x80010105 RPC_E_SERVERFAULT`; stopped without retry; `5/5` COM released, `IMessageFilter` restored, lab GMS & `GlobalMacros.gms` SHA-256 unchanged); NQ-03 through NQ-08 PROPOSED — NO VBA EXECUTION OR GMS MODIFICATION AUTHORIZED.**
+Status: **NQ-01 & NQ-02 COMPLETE (incl. `ArtworkTargetValidator` unit tests); NQ-03 COMPLETE WITH NEGATIVE OUTCOME & DEFERRED (`CoCreateInstance` `Application.VBE -> 0x80010105 RPC_E_SERVERFAULT`; interactive PowerShell 7.7.0 `PID 6556` `ROT_ATTACH_STATUS=FAILED HRESULT=0x800401E3`); NQ-03b (`GMSManager` scratch `Load`/`Unload`) & NQ-04–NQ-08 PROPOSED — NO VBA EXECUTION OR GMS MODIFICATION AUTHORIZED.**
 
 ### NQ-03 Preflight & Scratch Loading Proposal
 - **Process Inventory Reconciliation**: Two `CorelDRW.exe` processes (`26544` and `28588`, both `MainWindowHandle=0`) are running in Session 1 and `GetActiveObject` returned `0x800401E3` (`MK_E_UNAVAILABLE`). Previous activation went `1 -> 2` because `26544` was not registered as the active local COM server when `CoCreateInstance` was called. Operator action required: close both stale processes (confirming 0 user documents) and start one interactive CorelDRAW `23.5.0.506` instance with 0 open documents.
@@ -50,9 +50,15 @@ Background shells (such as Antigravity's non-interactive runner) spawn headless 
 
 Per Phase 0 evidence ([PHASE_00_ADVANCED_CAPABILITIES.md](PHASE_00_ADVANCED_CAPABILITIES.md), [PHASE_00_EVIDENCE.md](PHASE_00_EVIDENCE.md)), `GMSManager` operations do not depend on `Application.VBE` and remain independently approvable without promoting the Phase 0 fixture-only `RunMacro` exception to unrestricted native execution:
 
-- **Exact supported `VGCoreAuto.tlb` signatures:**
-  - `GMSProjects.Load(string FileName, bool CopyFile, bool ForAllUsers) → GMSProject` (`CopyFile = false`, `ForAllUsers = false` for isolated scratch)
-  - `GMSProject.Unload() → void`
+- **Exact supported `VGCoreAuto.tlb` (`B88F272E...`) signatures:**
+  - `IVGGMSProjects.Load(VT_BSTR FileName, VT_BOOL CopyFile = false, VT_BOOL ForAllUsers = false) -> IVGGMSProject*` (`memid=1610743811`)
+  - `IVGGMSProject.Unload() -> void` (`memid=1610743812`)
+  - `IVGGMSProject.Name() -> VT_BSTR`, `FullFileName() -> VT_BSTR`, `Locked() -> VT_BOOL`, `PasswordProtected() -> VT_BOOL`
+- **Live harness (awaiting explicit `-AuthorizeActivation` approval):** [Invoke-GmsScratchQualification.ps1](../tools/compatibility-runner/Invoke-GmsScratchQualification.ps1)
+- **Offline policy & synthetic qualification:** `crates/execution-manager/src/gms_scratch.rs` (`gms_scratch_tests.rs` **4/4 PASS**; synthetic/mocked `GmsManagerPort` only — does not claim live `GMSManager` qualification).
+- **Mandatory Release Gates vs. Optional Deferred Capabilities:**
+  - *Mandatory gates:* `NQ-01` (qualified), `NQ-02` (qualified), `NQ-03b` independent `GMSManager` scratch `Load`/`Unload`, `NQ-07` known-source `RunMacro` (preserving Phase 0 fixture-only evidence without promoting it), `NQ-08` bounded native batch.
+  - *Optional deferred capabilities:* `NQ-03` external VBE identity proof (deferred per `ADR-041`), `NQ-04` native VBE merge (source-first `NQ-04` offline is qualified), `NQ-05` VBE-dependent GMS `VBComponents` round-trip, `NQ-06` automated GMS management.
 - **Scratch project ownership & path containment:** Copy `MacroVixPhase00Lab.gms` to an isolated MacroVix scratch path outside CorelDRAW's auto-load `GMSPath`/`UserGMSPath` directories; never target `GlobalMacros.gms`.
 - **Project-name collision prevention:** Enumerate `GMSManager.Projects` first; fail closed (`NOT_DISPATCHED`) if any loaded project already shares the scratch project's `Name` or `FullFileName`.
 - **Source & artifact provenance:** Record SHA-256 of the scratch `.gms` and verified workspace `.bas` source before `Load`; static discovery (`DiscoveredSourceOnly`) never authorizes execution.
