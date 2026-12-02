@@ -1,10 +1,10 @@
-# Current task - Phase 3 language tools (Phase 2 CLOSED)
+# Current task - Phase 4 planning (Phase 3 CLOSED)
 
-**Phase 0 COMPLETE. Phase 1 COMPLETE. Phase 2 COMPLETE ([ADR-036](adr/ADR-036.md), closed 2026-11-30). Phase 3 T3-01..T3-14 implementation and verification are complete; exit decision is pending. T3-12 production mutation commands are active under the exact 29-entry ACL.**
+**Phase 0 COMPLETE. Phase 1 COMPLETE. Phase 2 COMPLETE ([ADR-036](adr/ADR-036.md)). Phase 3 COMPLETE ([ADR-039](adr/ADR-039.md), closed 2026-12-02). Phase 4 PLANNING (implementation not started).**
 
-Phase 2 closed after the mandatory-feature round and final reconciliation: encoding-aware editing, recovery autosave/restore/compare/discard, conflict diff workflows, editor groups with shared models, controlled replacement with preview-revision semantics, the approved `style-src-attr 'unsafe-inline'` CSP allowance ([ADR-037](adr/ADR-037.md)), 38/38 real-window acceptance checks, full pipeline exit 0 (2026-11-30, twice), clean-checkout verification PASS.
+Phase 3 closed with operator acceptance of checkpoints `72d758c` (authorized local Git mutations) and `66b4861` (exit recommendation and closure evidence): T3-01..T3-14 delivered bounded VBA lexer/parser/AST, versioned diagnostics/completion/hover/signature/workspace symbols, bounded project-keyed workspace index, local-only static CorelDRAW `23.5.0.506` API metadata (728 types / 5,212 members), report-only rename impact, contained Git status/diff, and explicit authorized local Git stage/commit under the exact **29-entry** `main`-window-only ACL ([ADR-038](adr/ADR-038.md)).
 
-**Recommendation:** GO for Phase 3 exit and Phase 4 planning, subject to operator acceptance. The final clean clone passed full verification and all real-window suites. See [PHASE_03_EXIT_REVIEW.md](PHASE_03_EXIT_REVIEW.md) and proposed [ADR-039](adr/ADR-039.md). Do not begin Phase 4 implementation before the exit decision.
+**Active work:** Phase 4 planning only — [PHASE_04_PLAN.md](PHASE_04_PLAN.md), [PHASE_04_CHECKLIST.md](PHASE_04_CHECKLIST.md), and [PHASE_04_EVIDENCE.md](PHASE_04_EVIDENCE.md). **STOP at the Phase 4 implementation-plan approval gate.** Do not begin Phase 4 application implementation, add dependencies, create migrations, or expand the 29-entry ACL without explicit operator approval.
 
 T3-07 delivered and verified: five approved read-only language commands (exact allowlist 18 → 23, main window, zero filesystem scope), Rust-side authorization, buffer-version and sequence-gated diagnostics, Monaco markers/completion/hover/signature/workspace symbols over the existing model registry, 54/54 real-window checks, `verify.ps1` exit 0, Phase 0 regression 141/141.
 

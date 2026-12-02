@@ -1,6 +1,6 @@
 # MacroVix — Backlog
 
-Status: Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)); Phase 2 IN PROGRESS. Native capabilities require qualification.
+Status: Phase 0–3 COMPLETE ([ADR-031](adr/ADR-031.md), [ADR-034](adr/ADR-034.md), [ADR-036](adr/ADR-036.md), [ADR-039](adr/ADR-039.md)); Phase 4 PLANNING. Native capabilities require qualification.
 
 | ID | Phase | Task | Status |
 |---|---|---|---|
@@ -12,15 +12,15 @@ Status: Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)); Phase 2 IN PROGRESS. Nativ
 | MVX-0006 | 1 | settings and trust | Trust enforced at the Rust boundary before dispatch; scoped grants persist; diagnostics persisted and rotated. |
 | MVX-0007 | 2 | Workbench | **Complete** (Phase 2 closure): shell, explorer, tabs, search, session/layout persistence, editor groups with splits, command palette, menus/context menus, 38/38 real-window checks. MVX-0012 tracks the stylesheet-element CSP limitation. |
 | MVX-0008 | 2 | project files | **Complete** (Phase 2 closure): persistence, encoding-aware editing with refusal semantics, recovery autosave/restore/compare/discard, conflict diff workflows, controlled replacement, FRM/FRX integrity guards. |
-| MVX-0009 | 2 | Monaco | In progress: local worker bundle, model registry, VBA language, real-window evidence captured. Remaining: CSP `style-src` hash allowance decision (Monaco injects four inline-style blocks; see [permission diff](PHASE_02_PERMISSION_DIFF.md)), editor groups. |
-| MVX-0010 | 2 | API browser | Planned (later-phase scope per plan) |
-| MVX-0011 | 2 | native macro and C# run | Planned (execution requires qualification beyond Phase 2) |
-| MVX-0012 | 3 | VBA parser/LSP | Planned |
-| MVX-0013 | 3 | metadata | Planned |
-| MVX-0014 | 3 | inspector | Planned |
-| MVX-0015 | 3 | Git and tests | Planned |
-| MVX-0016 | 4 | Form IR/runtime | Planned |
-| MVX-0017 | 4 | graph editor/interpreter | Planned |
+| MVX-0009 | 2 | Monaco | **Complete** (Phase 2 closure, [ADR-037](adr/ADR-037.md)): local worker bundle, model registry, VBA language, editor groups, real-window evidence; stylesheet-element limitation tracked in MVX-0056. |
+| MVX-0010 | 2 | API browser | **Complete (static local-only scope, T3-09)**: static metadata browser/inspector over local-only `23.5.0.506` dataset (728 types / 5,212 members); live COM inspection remains deferred. |
+| MVX-0011 | 2 | native macro and C# run | Planned (execution requires qualification beyond Phase 3; deferred to Phase 5) |
+| MVX-0012 | 3 | VBA parser/LSP | **Complete** (T3-01..T3-07, T3-10): lexer, recovery parser, resolution, bounded workspace index, diagnostics/completion/hover/signature/symbols, report-only rename impact. |
+| MVX-0013 | 3 | metadata | **Complete** (T3-08..T3-09): version-selected, provenance-tagged local-only metadata store and read-only extractor. |
+| MVX-0014 | 3 | inspector | **Complete (static metadata scope, T3-09)**: static descriptor inspector; live COM object inspection remains out of scope until native qualification. |
+| MVX-0015 | 3 | Git and tests | **Complete** (T3-11..T3-14): contained read-only Git status/diff, authorized local stage/commit (ACL 29, [ADR-038](adr/ADR-038.md)), 71 workbench / 6 Git inspection / 19 Git mutation checks, fresh-clone `verify.ps1`. |
+| MVX-0016 | 4 | Form IR/runtime | Planning ([PHASE_04_PLAN.md](PHASE_04_PLAN.md)) |
+| MVX-0017 | 4 | graph editor/interpreter | Planning ([PHASE_04_PLAN.md](PHASE_04_PLAN.md)) |
 | MVX-0018 | 5 | Python/VB.NET/JS | Planned |
 | MVX-0019 | 5 | DAP | Planned |
 | MVX-0020 | 5 | batch | Planned |

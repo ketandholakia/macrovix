@@ -1,12 +1,26 @@
 # Session handoff
 
-**Current status:** Phase 0 COMPLETE; Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)); **Phase 2 COMPLETE** ([ADR-036](adr/ADR-036.md)); **Phase 3 IN PROGRESS**. T3-01..T3-13 are complete. T3-12 local stage/commit is approved and active under exactly 29 main-window permissions ([ADR-038](adr/ADR-038.md)). T3-14 is the active gate: finalize the closure evidence, commit the reviewed change, and run verification from a fresh clone before making the Phase 3 exit recommendation.
+**Current status:** Phase 0 COMPLETE ([ADR-031](adr/ADR-031.md)); Phase 1 COMPLETE ([ADR-034](adr/ADR-034.md)); Phase 2 COMPLETE ([ADR-036](adr/ADR-036.md)); **Phase 3 COMPLETE** ([ADR-039](adr/ADR-039.md), closed 2026-12-02); **Phase 4 PLANNING** (implementation not started).
+
+## Agent transition record (2026-12-02)
+
+- **Transition:** Primary AI development agent transitioned from OpenCode (ChatGPT) to **Google Antigravity**.
+- **Handover baseline:** Repository `D:\ketan\github\macrovix` on `main` at `66b48617db7b95315db92869d39f32e947fe99cb` (synchronized with `origin/main` `https://github.com/ketandholakia/macrovix.git`), with preceding code checkpoint `72d758cef2f519061fbd9ee0cc674596dcebcf71`.
+- **Context reviewed:** `AGENTS.md`, `README.md`, `REPOSITORY_STRUCTURE.md`, `ROADMAP.md`, `BACKLOG.md`, `PROGRESS.md`, `CURRENT_TASK.md`, `PRD.md`, `SRS.md`, `SECURITY_MODEL.md`, `DATABASE_SCHEMA.md`, `PROJECT_FORMAT.md`, `UI_UX_SPEC.md`, `TEST_STRATEGY.md`, `FORM_DESIGNER.md`, `WORKFLOW_ENGINE.md`, `prompts/phase-04.md`, `contracts/form.schema.json`, `contracts/workflow.schema.json`, `docs/adr/ADR-035`..`ADR-039`, `PHASE_02_EXIT_REVIEW.md`, `PHASE_03_PLAN.md`, `PHASE_03_CHECKLIST.md`, `PHASE_03_EVIDENCE.md`, `PHASE_03_EXIT_REVIEW.md`, `apps/studio/src-tauri/capabilities/main.json`, `apps/studio/src-tauri/tauri.conf.json`, `migrations/`, `scripts/doctor.ps1`, and crate/app layouts.
+- **Handover environment check:** `pwsh -NoProfile -File scripts/doctor.ps1` passed (exit 0) on 2026-12-02 (Node v26.13.1, pnpm 12.23.0, .NET 10.0.404, rustc/cargo 1.100.1, Build Tools 17.14.37906.3, SDK 10.0.26100.0, WebView2 158.0.4370.45).
+- **Preserved architectural & security decisions:**
+  - Tauri 2 + React 19 + TypeScript + Rust + SQLite + Monaco 0.58.0 + out-of-process .NET 10 COM bridge with dedicated STA dispatcher.
+  - Exact **29-entry** `main`-window-only production permission allowlist (`apps/studio/src-tauri/capabilities/main.json`), Rust-side trust + live actor/workspace-scoped grant evaluation ([ADR-038](adr/ADR-038.md)), and [ADR-035](adr/ADR-035.md) handle-based filesystem containment.
+  - Minimal CSP with only `style-src-attr 'unsafe-inline'` ([ADR-037](adr/ADR-037.md)); no `unsafe-eval`, no remote origins.
+  - CorelDRAW `2021.5 x64` (`23.5.0.506` Extended) laboratory baseline; static metadata (728 types / 5,212 members) stays local-only and never authorizes native COM calls.
+  - Accepted limitations preserved: no power-loss durability guarantee on Git index/journal; Git pinned to `2.56.1.windows.1` on local NTFS; Monaco `style-src-elem` non-blocking limitation (`MVX-0056`); editor group drag-resize deferred (`MVX-0055`); CI self-hosted runner deferred (`MVX-0057`); live qualified native status deferred (`MVX-0058`).
+- **Current approval boundaries:** Phase 3 closure and Phase 4 planning documentation ONLY. Phase 4 implementation, new dependencies, database migrations, new production permissions/ACL expansion, CSP changes, CorelDRAW activation, VBA execution, and GMS modifications all require separate explicit operator approval.
 
 Phase 3 delivered: hand-written VBA lexer/parser with recovery and bounded resources, language façade, scope-aware resolution, bounded project-keyed workspace index, local static metadata/browser, rename impact analysis, and contained Git status/diff/stage/local commit. The power-loss durability limitation remains documented and accepted; no CorelDRAW activation occurred during this continuation.
 
 Phase 2 delivered and verified: typed contracts + migrations 0001-0006, secure local-NTFS filesystem services ([ADR-035](adr/ADR-035.md)), workspace trust + WorkbenchWrite authorization, full opaque revision tokens, Monaco 0.58.0 with split editors/shared models/view-state persistence, encoding-aware editing (windows-1252 verified byte-exact; unrepresentable refusal), conflict diff + manual resolution, recovery autosave/restore/compare/discard, controlled replacement with preview-revision validation, command registry/palette/menus, recorded native status. CSP: approved attribute-scoped allowance ([ADR-037](adr/ADR-037.md)); stylesheet-element limitation tracked MVX-0056. Verification: 38/38 real-window acceptance, full pipeline exit 0, clean-checkout PASS (`49de4b3` code commit; docs-only commits after).
 
-**Next:** Complete the T3-14 fresh-clone verification and exit review. Record actual clone path/commit SHA, command results, clean working-tree status, and final recommendation. Do not begin Phase 4 before the Phase 3 exit decision. No CorelDRAW activation, VBA execution, GMS modification, or metadata extraction is in scope.
+**Next:** Operator review and approval of [PHASE_04_PLAN.md](PHASE_04_PLAN.md) before any Phase 4 implementation begins. Do not expand the 29-entry ACL, install dependencies, or create migrations until approved.
 
 **Historical Phase 0 context:** [Original plan](PHASE_00_PLAN.md), [current task](CURRENT_TASK.md), and [evidence](PHASE_00_EVIDENCE.md).
 

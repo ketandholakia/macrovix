@@ -1,7 +1,16 @@
 # Phase 3 — Exit review
 
-Status: **GO RECOMMENDED** for Phase 3 exit and Phase 4 planning, subject to
-operator acceptance. Phase 4 implementation has not started.
+Status: **FINAL — Phase 3 COMPLETE** (accepted 2026-12-02, [ADR-039](adr/ADR-039.md));
+**GO FOR PHASE 4 PLANNING.** Phase 4 implementation has not started.
+
+Accepted checkpoints:
+- `72d758cef2f519061fbd9ee0cc674596dcebcf71` (`72d758c`) — Authorized local Git mutations.
+- `66b48617db7b95315db92869d39f32e947fe99cb` (`66b4861`) — Phase 3 exit recommendation and closure evidence.
+
+Handover reconciliation (2026-12-02, Google Antigravity):
+- Verified clean repository on `main` at `66b48617db7b95315db92869d39f32e947fe99cb`, synchronized with `origin/main` (`https://github.com/ketandholakia/macrovix.git`).
+- Verified exact 29-entry `main`-window-only permission allowlist in `apps/studio/src-tauri/capabilities/main.json`.
+- Independently executed `pwsh -NoProfile -File scripts/doctor.ps1` (exit 0: Node v26.13.1, pnpm 12.23.0, .NET 10.0.404, rustc/cargo 1.100.1, Build Tools 17.14.37906.3, SDK 10.0.26100.0, WebView2 158.0.4370.45). All test counts below are preserved historical acceptance evidence from checkpoints `72d758c` and `66b4861`.
 
 ## Scope delivered
 

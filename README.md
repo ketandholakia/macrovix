@@ -2,7 +2,7 @@
 
 Official repository: <https://github.com/ketandholakia/macrovix.git> (`origin`, branch `main`).
 
-Phase 1 foundation is in progress. Start with [AGENTS.md](AGENTS.md), the [architecture](docs/ARCHITECTURE.md), and the [roadmap](docs/ROADMAP.md). Native evidence is scoped to the [Phase 0 baseline](docs/adr/ADR-031.md).
+Phases 0–3 are COMPLETE ([ADR-031](docs/adr/ADR-031.md), [ADR-034](docs/adr/ADR-034.md), [ADR-036](docs/adr/ADR-036.md), [ADR-039](docs/adr/ADR-039.md)). Phase 4 (Visual forms and workflows) is in **PLANNING**. Start with [AGENTS.md](AGENTS.md), the [architecture](docs/ARCHITECTURE.md), and the [roadmap](docs/ROADMAP.md). Native evidence is scoped to the [Phase 0 baseline](docs/adr/ADR-031.md).
 
 Phase 0: [progress](docs/PROGRESS.md), [approved plan and conditions](docs/PHASE_00_PLAN.md), [checklist](docs/PHASE_00_CHECKLIST.md), and [evidence](docs/PHASE_00_EVIDENCE.md).
 

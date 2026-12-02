@@ -24,19 +24,20 @@ Scope delivered: Workbench, project files, Monaco, encoding-aware source editing
 Exit gate: End-to-end authorized run — **satisfied**: 38/38 real-window acceptance checks, full pipeline exit 0, clean-checkout verification PASS.
 
 ## Phase 3 — Language tools
-Status: **READY FOR EXIT DECISION.** T3-01..T3-14 implementation and verification are complete; [Phase 3 exit review](PHASE_03_EXIT_REVIEW.md) recommends GO for Phase 4 planning. Phase 4 implementation has not started.
+Status: **COMPLETE** (closed 2026-12-02; see [ADR-039](adr/ADR-039.md) and the [exit review](PHASE_03_EXIT_REVIEW.md)).
 Scope: VBA parser/LSP, metadata, inspector, Git and tests.
 
-Exit gate: Version-aware diagnostics and completion.
+Exit gate: Version-aware diagnostics and completion — **satisfied**: 71 real-window workbench checks, 6/6 Git inspection, 19/19 Git mutation, 6/6 local metadata qualification, full `verify.ps1` and fresh-clone verification PASS.
 
-Dependency: Phase 2 exit gate — **satisfied**; implementation in progress.
+Dependency: Phase 2 exit gate — **satisfied**.
 
 ## Phase 4 — Visual tools
+Status: **PLANNING** (authorized 2026-12-02; implementation not started). See [PHASE_04_PLAN.md](PHASE_04_PLAN.md).
 Scope: Form IR/runtime, graph editor/interpreter.
 
 Exit gate: Validated visual automation.
 
-Dependency: Phase 3 exit gate.
+Dependency: Phase 3 exit gate — **satisfied**.
 
 ## Phase 5 — Professional runtimes
 Scope: Python/VB.NET/JS, DAP, batch, verified GMS.

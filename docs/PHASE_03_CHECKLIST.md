@@ -1,6 +1,6 @@
 # Phase 3 — Language tools checklist
 
-**Status: READY FOR PHASE 3 EXIT DECISION.** T3-01..T3-14 are complete. T3-09's
+**Status: COMPLETE (closed 2026-12-02, [ADR-039](adr/ADR-039.md)).** T3-01..T3-14 are complete and formally accepted. T3-09's
 single authorized production extraction, strict local loader, production-data
 real-window checks and full verification passed. T3-12's production mutation
 slice is accepted; T3-14 fresh-clone verification passed. The production ACL
