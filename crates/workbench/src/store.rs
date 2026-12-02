@@ -127,6 +127,31 @@ impl WorkbenchStore {
         ))
     }
 
+    /// Resolve only a project registered to the requested workspace. Mutation
+    /// authorization uses this rather than trusting a caller-supplied project id.
+    pub async fn project_in_workspace(
+        &self,
+        project_id: &str,
+        workspace_id: &str,
+    ) -> Result<Option<ProjectRegistration>, StoreError> {
+        let row = sqlx::query_as::<_, (String, String, String, String)>(
+            "SELECT id, name, manifest_path, created_utc
+             FROM projects WHERE id = ? AND workspace_id = ?",
+        )
+        .bind(project_id)
+        .bind(workspace_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(
+            |(project_id, name, manifest_path, created_utc)| ProjectRegistration {
+                project_id,
+                name,
+                manifest_path,
+                created_utc,
+            },
+        ))
+    }
+
     /// Explicit project removal — a destructive operation that cascades to
     /// sessions, layout, history and recovery rows. Registering a project and
     /// closing it never reach this path.

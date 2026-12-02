@@ -54,6 +54,9 @@ pub struct GitWorkspaceSnapshot {
 pub struct GitDiff {
     pub staged: String,
     pub unstaged: String,
+    pub recovery_required: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mutation_snapshot: Option<mutation::GitMutationSnapshot>,
 }
 
 pub mod mutation;
@@ -418,6 +421,8 @@ fn read_workspace_diff(
     Ok(GitDiff {
         staged: String::from_utf8_lossy(&staged).into_owned(),
         unstaged: String::from_utf8_lossy(&unstaged).into_owned(),
+        mutation_snapshot: None,
+        recovery_required: false,
     })
 }
 

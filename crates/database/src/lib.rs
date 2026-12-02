@@ -14,6 +14,7 @@ use std::{
 static MIGRATOR: Migrator = sqlx::migrate!("../../migrations");
 pub type StoreError = Box<dyn Error + Send + Sync>;
 
+#[derive(Clone)]
 pub struct Store {
     pool: SqlitePool,
 }
@@ -178,6 +179,28 @@ impl Store {
             .execute(&self.pool)
             .await?;
         Ok(())
+    }
+
+    /// Revoke live grants for one exact actor/workspace/scope tuple. This is
+    /// used by local qualification tooling and is not exposed to the WebView.
+    pub async fn revoke_grants(
+        &self,
+        actor: &str,
+        workspace_id: &str,
+        scope: Scope,
+    ) -> Result<u64, StoreError> {
+        let now = Self::unix_ms(SystemTime::now())?;
+        let result = sqlx::query(
+            "UPDATE authorization_grants SET revoked_at = ?
+             WHERE actor = ? AND workspace_id = ? AND scope = ? AND revoked_at IS NULL",
+        )
+        .bind(now)
+        .bind(actor)
+        .bind(workspace_id)
+        .bind(scope.as_str())
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected())
     }
 
     /// The live grant for an actor/workspace/scope, if any. Expired and revoked

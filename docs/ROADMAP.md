@@ -24,7 +24,7 @@ Scope delivered: Workbench, project files, Monaco, encoding-aware source editing
 Exit gate: End-to-end authorized run — **satisfied**: 38/38 real-window acceptance checks, full pipeline exit 0, clean-checkout verification PASS.
 
 ## Phase 3 — Language tools
-Status: **IN PROGRESS.** T3-01..T3-07 complete and verified; T3-08 planning/service-layer work active. See the [implementation plan](PHASE_03_PLAN.md), [checklist](PHASE_03_CHECKLIST.md) and [evidence](PHASE_03_EVIDENCE.md).
+Status: **IN PROGRESS.** T3-01..T3-13 complete and verified; T3-14 fresh-clone closure gate pending. See the [implementation plan](PHASE_03_PLAN.md), [checklist](PHASE_03_CHECKLIST.md) and [evidence](PHASE_03_EVIDENCE.md).
 Scope: VBA parser/LSP, metadata, inspector, Git and tests.
 
 Exit gate: Version-aware diagnostics and completion.

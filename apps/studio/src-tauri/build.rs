@@ -28,6 +28,8 @@ fn main() {
             "metadata_query",
             "git_status",
             "git_diff",
+            "git_stage",
+            "git_commit",
         ]),
     ))
     .expect("Studio Tauri build configuration");

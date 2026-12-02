@@ -82,6 +82,37 @@ export interface GitFileStatus {
 export interface GitDiff {
   staged: string;
   unstaged: string;
+  recoveryRequired: boolean;
+  mutationSnapshot?: GitMutationSnapshot;
+}
+
+export interface GitFilePrecondition {
+  relativePath: string;
+  sha256: string;
+}
+
+export interface GitMutationSnapshot {
+  stateToken: string;
+  head: string | null;
+  branch: string | null;
+  indexSha256: string | null;
+  repositoryIdentity: string;
+  selectedFiles: GitFilePrecondition[];
+  stagedPaths: string[];
+  stagedDiff: string;
+  authorIdentity: string | null;
+}
+
+export interface GitStageResult {
+  outcomes: { relativePath: string; staged: boolean }[];
+  snapshot: GitMutationSnapshot;
+}
+
+export interface GitCommitResult {
+  commit: string;
+  branch: string;
+  committedPaths: string[];
+  message: string;
 }
 
 export class ProductionWorkbenchAdapter {
@@ -108,9 +139,36 @@ export class ProductionWorkbenchAdapter {
     });
   }
 
-  async gitDiff(): Promise<GitDiff> {
+  async gitDiff(selectedPaths: string[] = []): Promise<GitDiff> {
     return invoke<GitDiff>("git_diff", {
-      args: { projectId: this.requireProjectId() },
+      args: { projectId: this.requireProjectId(), selectedPaths },
+    });
+  }
+
+  async gitStage(snapshot: GitMutationSnapshot, confirmed: boolean): Promise<GitStageResult> {
+    return invoke<GitStageResult>("git_stage", {
+      args: {
+        projectId: this.requireProjectId(),
+        expectedStateToken: snapshot.stateToken,
+        selectedFiles: snapshot.selectedFiles,
+        confirmed,
+      },
+    });
+  }
+
+  async gitCommit(
+    snapshot: GitMutationSnapshot,
+    message: string,
+    confirmed: boolean,
+  ): Promise<GitCommitResult> {
+    return invoke<GitCommitResult>("git_commit", {
+      args: {
+        projectId: this.requireProjectId(),
+        expectedStateToken: snapshot.stateToken,
+        expectedAuthor: snapshot.authorIdentity,
+        message,
+        confirmed,
+      },
     });
   }
 

@@ -4,7 +4,7 @@
 //! acceptance harness performs against a disposable `MACROVIX_DATA_DIR` state
 //! directory; it never targets a production database automatically.
 //!
-//! Usage: cargo run -p macrovix-workbench --example issue_local_grant -- <db-path> [hours]
+//! Usage: cargo run -p macrovix-workbench --example issue_local_grant -- <db-path> [hours|revoke|expired]
 
 use macrovix_database::Store;
 use macrovix_platform_core::WorkspaceTrust;
@@ -19,10 +19,7 @@ fn main() {
     let database_path = arguments
         .next()
         .expect("usage: issue_local_grant <db-path> [hours]");
-    let hours: u64 = arguments
-        .next()
-        .map(|value| value.parse().expect("hours"))
-        .unwrap_or(8);
+    let action = arguments.next().unwrap_or_else(|| "8".to_string());
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -42,20 +39,30 @@ fn main() {
                 .await
                 .expect("register the workspace");
         }
+        if action == "revoke" {
+            let count = store
+                .revoke_grants(BROKER_ACTOR, WORKSPACE, Scope::WorkbenchWrite)
+                .await
+                .expect("revoke workbench_write grants");
+            println!("revoked {count} workbench_write grant(s) for the local acceptance database");
+            store.close().await;
+            return;
+        }
         store
             .set_trust(WORKSPACE, WorkspaceTrust::Trusted)
             .await
             .expect("elevate workspace trust");
+        let expires_at = if action == "expired" {
+            SystemTime::UNIX_EPOCH + Duration::from_secs(1)
+        } else {
+            let hours = action.parse::<u64>().expect("hours, revoke, or expired");
+            SystemTime::now() + Duration::from_secs(hours * 3600)
+        };
         let id = store
-            .issue_grant(
-                BROKER_ACTOR,
-                WORKSPACE,
-                Scope::WorkbenchWrite,
-                SystemTime::now() + Duration::from_secs(hours * 3600),
-            )
+            .issue_grant(BROKER_ACTOR, WORKSPACE, Scope::WorkbenchWrite, expires_at)
             .await
             .expect("issue the workbench_write grant");
-        println!("grant {id} issued to {BROKER_ACTOR}/{WORKSPACE} for {hours}h");
+        println!("grant {id} issued to {BROKER_ACTOR}/{WORKSPACE} action={action}");
         store.close().await;
     });
 }

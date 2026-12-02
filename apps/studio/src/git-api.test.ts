@@ -26,7 +26,7 @@ describe("read-only Git adapter", () => {
     await expect(adapter.gitDiff()).resolves.toEqual(diff);
     expect(invoke.mock.calls.slice(1)).toEqual([
       ["git_status", { args: { projectId: "project-a" } }],
-      ["git_diff", { args: { projectId: "project-a" } }],
+      ["git_diff", { args: { projectId: "project-a", selectedPaths: [] } }],
     ]);
   });
 });

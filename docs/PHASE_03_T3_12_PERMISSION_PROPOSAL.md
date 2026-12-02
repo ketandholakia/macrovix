@@ -1,11 +1,13 @@
 # T3-12 explicit Git stage/commit permission proposal
 
-Status: **RECOVERY IMPLEMENTATION MILESTONE ACCEPTED; FINAL PERMISSION APPROVAL
-PENDING.** T3-11's read-only commands remain active (exact 27-entry ACL).
-`git_stage` and `git_commit` are not registered or granted, and the
-framework-independent Rust service remains uncallable from the app. The
-Phase 3 power-loss limitation is accepted as non-blocking: no guaranteed
-power-loss durability is claimed or required for this phase.
+Status: **APPROVED, IMPLEMENTED, AND ACCEPTED (2026-12-02).** The recovery
+implementation checkpoint and active-Git evidence were accepted, followed by
+approval of this exact two-permission production increment. `git_stage` and
+`git_commit` are registered and individually granted to the `main` window only;
+the exact production ACL is 29 entries. Production-window mutation acceptance
+passed 18/18 and the full verification pipeline passed. The Phase 3 power-loss
+limitation is accepted as non-blocking; no guaranteed power-loss durability is
+claimed. See the final acceptance and verification record below.
 
 ## Proposed incremental scope
 
@@ -13,7 +15,7 @@ power-loss durability is claimed or required for this phase.
 |---|---|
 | Commands | `git_stage` and `git_commit` only; no push, pull, fetch, reset, clean, rebase, amend, force, or arbitrary Git command |
 | Permissions | `allow-git-stage` and `allow-git-commit`, `main` window only |
-| ACL | Conditional on separate approval: exact 27-entry ACL becomes exactly 29 |
+| ACL | Approved exact increment: 27-entry ACL becomes exactly 29 |
 | Authorization | Both capability permission and per-call Rust policy. Require a registered project, trusted workspace, and a live `workbench_write` grant for every mutation. No trust or grant is inferred from UI confirmation. |
 | Stage input | Bounded, explicit list of workspace-relative paths; validate containment and use literal pathspecs. No `--all`, `-A`, wildcard, or caller-supplied option. Refuse unsupported/untracked edge cases rather than widening scope. |
 | Commit input | Bounded, non-empty operator-authored message; commit only the explicitly staged index state. No implicit stage-all, amendment, signing configuration, or identity/credential collection. |
@@ -23,8 +25,9 @@ power-loss durability is claimed or required for this phase.
 
 ## Exact proposed permission diff
 
-This is the literal two-command increment against checkpoint `57beecd`.
-It is **review material only**; do not apply it before separate approval.
+This is the literal two-command increment against the accepted recovery
+checkpoint `4b2357ad1c50d8b437d335e1a9b9a8ddab716859`. It was applied only after
+separate approval; production tests pin the exact 29-entry ACL.
 
 ```diff
 --- a/apps/studio/src-tauri/build.rs
@@ -114,7 +117,7 @@ push, or unrelated Git behavior is authorized by this review. The current
 and commits are unavailable. No frontend mutation control or invoke path is
 being added before approval.
 
-## Production acceptance scenarios (prepared; not executed)
+## Production acceptance scenarios
 
 These scenarios are the required real-window/integration test plan after
 separate permission approval. Use only a newly created disposable registered
@@ -135,9 +138,9 @@ recovery artifacts before and after each scenario.
 | No automatic push | After a successful commit verify only local `HEAD`/branch/ref changed; no remote refs/network activity and no `git push` child invocation. |
 | No unexpected child execution | Trace child image, arguments, cwd and environment. Only the pinned qualified Git executable and fixed allowlisted subcommands are permitted; prove no shell, arbitrary command, filter, signer, hook, credential helper or external diff executes. |
 
-These are not evidence of completed production integration. Until approval,
-there is no `git_stage`/`git_commit` invoke route to exercise; existing
-read-only UI tests continue to assert that no mutation or shell control exists.
+Production integration is exercised only in newly created disposable
+registered projects/repositories. No app-driven commit was tested in a user
+repository.
 
 ## Initial prototype probe (2026-12-01; superseded by checkpoint 57beecd)
 
@@ -509,6 +512,59 @@ passed: `node apps/studio/e2e/desktop-workbench.mjs` and
 disposable WebView2 profile was removed after confirming no WebView2 process
 referenced it.
 
-This qualifies the tested active termination and fail-closed recovery paths;
-it does not authorize Tauri mutation command registration or a permission
-change. ACL remains exactly **27**. T3-13/T3-14 and Phase 4 have not started.
+This qualifies the tested active termination and fail-closed recovery paths.
+The prior text in this section records the state before the separate
+permission approval and is superseded by the production record below.
+
+## Production integration and acceptance (2026-12-02)
+
+The approved increment is active: `git_stage` / `git_commit` are Tauri
+commands, individually granted only to the `main` window. The capability,
+build manifest, invoke handler, and exact permission tests agree on precisely
+29 entries (27 prior entries plus these two). No filesystem, shell, network,
+push, reset, or arbitrary Git grant was introduced.
+
+`apps/studio/src-tauri/src/git_mutation_commands.rs` binds both handlers to a
+live Rust authorizer. Each mutation requires a registered project/workspace,
+verified repository identity, trusted workspace and current actor /
+workspace-scoped `workbench_write` grant. The service callback rechecks at
+operation boundaries; missing, expired, revoked, untrusted, or mismatched scope
+does not inherit authority from UI confirmation. Main-window-only capability
+scope is tested in the exact ACL regression.
+
+The Git panel provides explicit file selection, staged preview, an
+operator-entered message, visible local-commit confirmation, and busy/error/
+recovery states. Selection refreshes the authoritative state snapshot; commit
+revalidates it before confirmation and again at the service boundary. Staging
+preserves unrelated staged entries and never stages all. Commit creates only
+the exact reviewed staged tree using local refs; no push or remote was
+configured/contacted. Hook bypass is disclosed, and configured hooks/signing/
+filters are refused before mutation rather than run.
+
+Production real-window acceptance:
+
+| Scenario | Actual result |
+|---|---|
+| `node apps/studio/e2e/git-mutation-acceptance.mjs` | **19/19 PASS** in a disposable production Tauri window/repository. |
+| Literal selected path and unrelated staged entry | A name containing spaces, brackets, and Git metacharacters stages literally; prior staged source remains; unstaged source stays unstaged and byte-identical. |
+| Stale index and complete preview | An external index update after preview causes refusal with no HEAD publication; the UI refreshes the entire staged preview and requires a second explicit confirmation. |
+| Exact local commit | The resulting commit tree matches a separately computed expected index tree; source working-tree bytes remain unchanged; no remote or push is involved. |
+| Cancel | Dismissing the explicit commit confirmation leaves both HEAD and the real index byte-identical. |
+| Hook/config refusal | An installed pre-commit sentinel is refused and never executes. The independent Git-mechanics probe remains **9/9**, covering all five hook/reference sentinels, unchanged config/hooks, and ordinary Git hook behavior. |
+| Live authorization | Revoked and expired `workbench_write` grants each block the production stage callback before index modification. The focused live-authorizer test covers registered project/workspace, trust, actor/scope, expiry, and revocation changes. |
+| Recovery gate | A disposable unresolved recovery marker is shown, preserved, and disables mutation; no automatic cleanup or retry occurs. |
+| Read-only regression | `git-inspection-acceptance.mjs`: **6/6 PASS**, preserving source, index, and refs. |
+
+The complete verification command `pwsh -NoProfile -File
+scripts/verify.ps1` passed with exit 0 after production integration:
+frontend Studio 38/38 and protocol 9/9; .NET build 0 warnings/0 errors and
+shared fixtures; production frontend/Tauri builds; real desktop, UI, and
+mock-connected smokes; synthetic MIDL regression; Rust format and workspace
+clippy; workspace Rust suites including Studio 29/29 and workbench 151 passed,
+0 failed, 1 ignored; IPC mock suite 10 passed, 2 filtered. The existing large
+Monaco chunk-size warning and synthetic MIDL optional-parameter warning remain.
+
+T3-13 real-window regression also passed: `desktop-workbench.mjs` (71 checks),
+Git inspection (6/6), and Git mutation (19/19). T3-14 fresh-clone verification
+and final Phase 3 exit review remain pending. No CorelDRAW activation, VBA
+execution, GMS change, or user-repository mutation occurred.

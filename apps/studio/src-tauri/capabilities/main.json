@@ -1,6 +1,6 @@
 {
   "identifier": "main",
-  "description": "Local workbench, settings, read-only Git inspection and simulated bridge only.",
+  "description": "Local workbench, settings, authorized local Git inspection and mutation, and simulated bridge only.",
   "windows": ["main"],
   "permissions": [
     "allow-load-settings",
@@ -29,6 +29,8 @@
     "allow-language-rename-impact",
     "allow-metadata-query",
     "allow-git-status",
-    "allow-git-diff"
+    "allow-git-diff",
+    "allow-git-stage",
+    "allow-git-commit"
   ]
 }

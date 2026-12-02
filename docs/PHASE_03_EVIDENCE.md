@@ -212,3 +212,16 @@ power-interruption test is claimed or required. The active ACL remains exactly
 would make 29 only after separate approval. The detailed technical package and
 prepared, not-yet-executed production acceptance matrix are in
 [PHASE_03_T3_12_PERMISSION_PROPOSAL.md](PHASE_03_T3_12_PERMISSION_PROPOSAL.md).
+
+**2026-12-02 (T3-12 production integration and T3-13 acceptance):**
+
+| Evidence | Actual result |
+|---|---|
+| Permission approval and exact ACL | Approved the exact `git_stage` / `git_commit` command pair and `allow-git-stage` / `allow-git-commit` grants. The capability is `main`-window-only; the exact ACL regression is **29 entries**, matching command registration, invoke handlers and individually granted permissions. No other privilege, dependency or migration was added. |
+| Production handlers and authorization | `apps/studio/src-tauri/src/git_mutation_commands.rs` wires both typed mutation requests to the existing service. The live authorizer rechecks registered workspace/project and repository identity, workspace trust, and the current `studio-broker` / workspace / `workbench_write` grant. The focused live-authorizer test passes; it exercises revocation and expiry as live state, not cached approval. |
+| Production Git window | `node apps/studio/e2e/git-mutation-acceptance.mjs` **19/19 PASS** using only a new disposable registered project/repository and production Tauri window. Literal unusual-path stage preserved unrelated staged entries and worktree bytes; complete preview separated staged/unstaged content; cancel preserved HEAD/index; stale index was refused without publishing HEAD and refreshed before re-confirmation; confirmed commit tree exactly matched the independently computed previewed tree; no remote/push occurred. |
+| Authorization, policy, recovery | The same real-window run proved revoked and expired grants block stage without index changes, configured hook refusal does not execute its sentinel, and unresolved recovery is visible/preserved with mutation disabled. Existing Rust mutation tests cover missing authorization, untrusted/mismatched scope, invalid/pathspec selection, process interruptions and recovery. Non-main mutation is denied by the main-only capability and exact ACL tests. |
+| Read-only Git regression | `node apps/studio/e2e/git-inspection-acceptance.mjs` **6/6 PASS**; source bytes, index and refs remained unchanged. |
+| T3-13 real-window regressions | `node apps/studio/e2e/desktop-workbench.mjs` passed the extended **71-check** Phase 0–2/workbench suite. Git inspection **6/6** and mutation **19/19** also passed. No native application activation or execution occurred. |
+| Full verification | `pwsh -NoProfile -File scripts/verify.ps1` **exit 0** after all production code and tests. Studio frontend **38/38**, protocol **9/9**, .NET build 0 warnings/0 errors and shared fixtures, production Vite/Tauri builds, desktop/UI/mock-connected smokes, synthetic MIDL tests, Rust format/clippy, and full workspace tests all passed. Rust Studio **29/29**, workbench **151 passed / 0 failed / 1 ignored**; IPC mock **10 passed / 2 filtered**. Existing Monaco chunk-size and synthetic MIDL optional-parameter warnings remain. |
+| T3-14 | Fresh-clone verification and final Phase 3 exit recommendation remain pending; no commit/push or Phase 4 work is claimed in this evidence entry. |

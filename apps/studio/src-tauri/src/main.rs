@@ -13,6 +13,7 @@ use tauri::{Manager, State, Url, WebviewWindowBuilder};
 use tokio::sync::Mutex;
 
 mod git_commands;
+mod git_mutation_commands;
 mod language_commands;
 mod metadata_commands;
 mod workbench_commands;
@@ -348,6 +349,8 @@ fn main() {
             metadata_commands::metadata_query,
             git_commands::git_status,
             git_commands::git_diff,
+            git_mutation_commands::git_stage,
+            git_mutation_commands::git_commit,
         ])
         .run(tauri::generate_context!())
         .expect("Studio desktop runtime");
@@ -409,7 +412,7 @@ mod security_tests {
     /// operator-approved command set. The Phase 2 workbench commands were
     /// activated after operator approval of the matching diff, and the T3-07
     /// language commands were added after their reviewed diffs —
-    /// 27 explicit permissions in total: main window only, no wildcards, no
+    /// 29 explicit permissions in total: main window only, no wildcards, no
     /// shell, filesystem-plugin, HTTP, dialog or process permissions.
     #[test]
     fn capability_grants_exactly_the_approved_allowlist() {
@@ -432,7 +435,9 @@ mod security_tests {
             [
                 "allow-connect-mock",
                 "allow-disconnect-mock",
+                "allow-git-commit",
                 "allow-git-diff",
+                "allow-git-stage",
                 "allow-git-status",
                 "allow-language-analyze",
                 "allow-language-completion",
@@ -511,6 +516,8 @@ mod security_tests {
             "metadata_query",
             "git_status",
             "git_diff",
+            "git_stage",
+            "git_commit",
         ] {
             let identifier = command.replace('_', "-");
             assert!(
@@ -598,6 +605,8 @@ mod security_tests {
             "metadata_query",
             "git_status",
             "git_diff",
+            "git_stage",
+            "git_commit",
         ] {
             assert!(
                 build.contains(&format!(r#""{command}""#)),
@@ -650,7 +659,7 @@ mod security_tests {
     }
 
     #[test]
-    fn git_permission_diff_is_exactly_two_main_window_read_only_commands() {
+    fn git_permission_diff_is_exactly_four_commands_with_only_two_mutations() {
         let capabilities: Value =
             serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
         assert_eq!(capabilities["windows"], json!(["main"]));
@@ -662,16 +671,27 @@ mod security_tests {
             .filter(|permission| permission.starts_with("allow-git-"))
             .collect();
         git_grants.sort_unstable();
-        assert_eq!(git_grants, ["allow-git-diff", "allow-git-status"]);
+        assert_eq!(
+            git_grants,
+            [
+                "allow-git-commit",
+                "allow-git-diff",
+                "allow-git-stage",
+                "allow-git-status"
+            ]
+        );
         let build = include_str!("../build.rs");
         let main = include_str!("main.rs");
         for command in ["git_status", "git_diff"] {
             assert!(build.contains(&format!(r#""{command}""#)));
             assert!(main.contains(&format!("git_commands::{command}")));
         }
+        for command in ["git_stage", "git_commit"] {
+            assert!(build.contains(&format!(r#""{command}""#)));
+            assert!(main.contains(&format!("git_mutation_commands::{command}")));
+        }
         assert!(!build.contains(r#""git_file_history""#));
-        assert!(!build.contains(r#""git_stage""#));
-        assert!(!build.contains(r#""git_commit""#));
+        assert_eq!(capabilities["permissions"].as_array().unwrap().len(), 29);
     }
 
     /// The registry admission gate as wired into `connect_mock`: a mock report stays

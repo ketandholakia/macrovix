@@ -1,10 +1,9 @@
 # Phase 3 — Language tools implementation plan
 
-Status: **IN PROGRESS** (T3-01..T3-11 accepted; T3-09 production extraction,
-strict-loader, real-window and full verification gates passed. T3-11's two
-read-only Git commands are activated; T3-12 remains a separate unapproved
-mutation design/testing slice. T3-14 clean-checkout verification is pending). Production
-metadata remains local-only.
+Status: **IN PROGRESS** (T3-01..T3-13 accepted; T3-12 production integration
+and permission activation passed, with exactly 29 permissions. T3-14 closure
+evidence and fresh-clone verification remain pending). Production metadata
+remains local-only.
 Authoritative scope: [the Phase 3 prompt](../prompts/phase-03.md)
 (VBA parser/LSP, metadata, inspector, Git, tests; acceptance = version-aware
 diagnostics and completion) reconciled against [PROJECT_FORMAT](PROJECT_FORMAT.md),
@@ -192,7 +191,7 @@ incremental permission diff.
 | T3-10 | Rename analysis (report-only) | T3-06 |
 | T3-11 | Git status/diff (read-only) + change indicators | T3-01 |
 | T3-12 | Git staging/commit (authorized) + incremental permission diff | T3-11 |
-| T3-13 | Real-window acceptance extension + regression preservation | T3-04..T3-11 |
+| T3-13 | Real-window acceptance extension + regression preservation | T3-04..T3-12 |
 | T3-14 | Closure evidence, docs, ADR updates, clean-checkout verification | T3-13 |
 
 ## Dependencies (proposed — approval required, none installed during planning)

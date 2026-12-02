@@ -149,7 +149,7 @@ try {
     fileText.includes("src/main.bas") && fileText.includes("macrovix.json") &&
       fileText.includes("macrovix.lock.json") && !fileText.includes(projectRoot),
   );
-  const staged = await page.getByLabel("Staged Git diff", { exact: true }).textContent();
+  const staged = await page.getByLabel("Complete staged-content preview", { exact: true }).textContent();
   const unstaged = await page.getByLabel("Unstaged Git diff", { exact: true }).textContent();
   check("staged diff is separated and accurate", staged.includes("StagedChange") && !staged.includes("UnstagedChange"));
   check(
@@ -158,8 +158,9 @@ try {
       !unstaged.includes("Sub Baseline()"),
   );
   check(
-    "Git inspection UI exposes no stage, commit, push or shell actions",
-    (await page.getByRole("button").allTextContents()).every((text) => !/\b(stage|commit|push|shell)\b/i.test(text)),
+    "Git UI offers no automatic mutation, push or shell action",
+    await page.getByRole("button", { name: /Stage selected files/ }).isDisabled() &&
+      (await page.getByRole("button").allTextContents()).every((text) => !/\b(push|shell)\b/i.test(text)),
   );
   check(
     "inspection preserved source bytes, Git index and repository refs",

@@ -1,9 +1,10 @@
 # Phase 3 — Language tools checklist
 
-**Status: IN PROGRESS.** T3-01..T3-11 are complete. T3-09's single authorized
+**Status: IN PROGRESS.** T3-01..T3-13 are complete. T3-09's single authorized
 production extraction, strict local loader, production-data real-window checks
-and full verification passed. T3-14 clean-checkout evidence remains pending.
-T3-11 has exactly two activated read-only Git permissions. Acceptance criteria and evidence in
+and full verification passed. T3-12's production mutation slice is accepted;
+T3-14 fresh-clone verification remains pending. The production ACL is exactly
+29 entries. Acceptance criteria and evidence in
 [PHASE_03_PLAN.md](PHASE_03_PLAN.md); actual results in
 [PHASE_03_EVIDENCE.md](PHASE_03_EVIDENCE.md).
 
@@ -18,8 +19,8 @@ T3-11 has exactly two activated read-only Git permissions. Acceptance criteria a
 - [x] T3-09 API browser + object inspector (static metadata; no live COM claims). The single newly authorized extraction passed identity preflight and completed once; the 728-type/5,212-member result passed strict Rust loading, six production-data local-window checks and full verification. T3-08's 4,106 member keys are all preserved; added entries are property accessors. T3-09 is complete within local-only static metadata scope; no further production reads/extractions are authorized. Metadata stays local-only. See [evidence](PHASE_03_EVIDENCE.md).
 - [x] T3-10 Rename analysis (report-only). Pure Rust service, strict generated request/result contracts, the individually approved `language_rename_impact` / `allow-language-rename-impact` main-window permission, Rust-authorized handler, frontend adapter and report-only UI are implemented. Exact production ACL is 25 permissions. Full verification and extended real-window acceptance passed, including a positive indexed cross-module call-site report and absence of any mutation action. No rename mutation exists. See [the approved scope](PHASE_03_T3_10_PERMISSION_PROPOSAL.md) and [evidence](PHASE_03_EVIDENCE.md).
 - [x] T3-11 Git status/diff/change indicators (read-only, contained). Exact absolute executable/version pin, sanitized child environment, fail-closed repository/filter policy, two typed authorized commands, and read-only UI are integrated. Exactly `git_status` and `git_diff` were added (ACL 25 → 27); see [proposal](PHASE_03_T3_11_PERMISSION_PROPOSAL.md) and evidence. No Git mutation permission is active.
-- [ ] T3-12 Git staging/commit (authorized, no push/reset) + incremental permission diff. Conditional approval is recorded, but production handlers and mutation permissions remain inactive pending actual active-Git subprocess containment, phase-specific interruption, and recovery-quiescence qualification. The ACL remains exactly 27; see [proposal and Windows containment evidence](PHASE_03_T3_12_PERMISSION_PROPOSAL.md#windows-subprocess-containment-recovery-2026-12-02).
-- [x] T3-13 Real-window acceptance extension + Phase 0–2 regression preservation. The extended production-window suite passes **71/71**, T3-11 Git-window acceptance passes **6/6**, and the full verification pipeline passes with the exact 27-command ACL. No Git mutation is available.
+- [x] T3-12 Git staging/commit (authorized, no push/reset) + incremental permission diff. Exactly `git_stage` / `git_commit` and `allow-git-stage` / `allow-git-commit` are registered and main-window-only; exact ACL is 29. Production real-window mutation acceptance passes **19/19**; Rust workspace mutation and containment/recovery tests pass. See [proposal and evidence](PHASE_03_T3_12_PERMISSION_PROPOSAL.md).
+- [x] T3-13 Real-window acceptance extension + Phase 0–2 regression preservation. `desktop-workbench.mjs` passes **71 checks**, Git inspection passes **6/6**, Git mutation acceptance passes **19/19**, and `scripts/verify.ps1` exits 0 with the exact 29-entry ACL.
 - [ ] T3-14 Closure evidence, docs, ADR updates, clean-checkout verification.
 
 ## Planning deliverables

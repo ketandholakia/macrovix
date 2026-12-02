@@ -12,6 +12,8 @@ const MAX_PROJECT_ID: usize = 64;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct GitProjectArgs {
     project_id: String,
+    #[serde(default)]
+    selected_paths: Vec<String>,
 }
 
 fn validate_args(args: &GitProjectArgs) -> Result<(), &'static str> {
@@ -71,9 +73,20 @@ pub(crate) async fn git_diff(
     studio: State<'_, Studio>,
     args: GitProjectArgs,
 ) -> Result<GitDiff, &'static str> {
+    let selected_paths = args.selected_paths.clone();
     let root = authorized_root(&window, &studio, args).await?;
     tauri::async_runtime::spawn_blocking(move || {
-        macrovix_workbench::git::inspect_diff(&root).map_err(public_error)
+        let mut diff = macrovix_workbench::git::inspect_diff(&root).map_err(public_error)?;
+        diff.recovery_required =
+            macrovix_workbench::git::mutation::mutation_recovery_required(&root)
+                .map_err(|error| error.as_str())?;
+        if !diff.recovery_required {
+            diff.mutation_snapshot = Some(
+                macrovix_workbench::git::mutation::mutation_preview(&root, &selected_paths)
+                    .map_err(|error| error.as_str())?,
+            );
+        }
+        Ok(diff)
     })
     .await
     .map_err(|_| "Git inspection could not be completed.")?

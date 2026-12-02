@@ -57,6 +57,8 @@ pub enum GitMutationError {
     UnsupportedInstallation,
     Busy,
     NotStaged,
+    StaleAuthor,
+    StaleCommitPreview,
     Failed,
     TimedOut,
     OutputLimit,
@@ -84,6 +86,12 @@ impl GitMutationError {
             Self::UnsupportedInstallation => "The installed Git executable is not qualified.",
             Self::Busy => "Git is busy or has an existing lock; no mutation was performed.",
             Self::NotStaged => "There are no staged changes to commit.",
+            Self::StaleAuthor => {
+                "The Git author identity changed; refresh the preview before committing."
+            }
+            Self::StaleCommitPreview => {
+                "The staged commit preview is stale; refresh the preview before committing."
+            }
             Self::Failed => "Git could not complete the requested local operation.",
             Self::TimedOut => {
                 "Git mutation exceeded the operation time limit; inspect repository state before retrying."
@@ -345,6 +353,18 @@ pub fn mutation_preview(
         staged_diff: diff.staged,
         author_identity,
     })
+}
+
+/// Report the durable, fail-closed mutation gate without clearing or reconciling
+/// any repository state.
+pub fn mutation_recovery_required(root: &Path) -> Result<bool, GitMutationError> {
+    let executable = trusted_git_executable().map_err(map_inspection)?;
+    let context = mutation_context(root, &executable)?;
+    match refuse_index_recovery_artifacts(&context) {
+        Ok(()) => Ok(false),
+        Err(GitMutationError::RecoveryRequired) => Ok(true),
+        Err(error) => Err(error),
+    }
 }
 
 /// Stage only the selected literal regular files. Git receives a private index
@@ -686,16 +706,14 @@ pub fn commit_staged<A: GitMutationAuthorizer>(
     reject_mutation_policy(&context, &executable)?;
     refuse_index_recovery_artifacts(&context)?;
     let before = mutation_preview(&context.root, &[])?;
-    if before.state_token != expected_state_token
-        || before.staged_paths.is_empty()
-        || before.branch.is_none()
-        || before.author_identity.as_deref() != Some(expected_author)
-    {
-        return Err(if before.staged_paths.is_empty() {
-            GitMutationError::NotStaged
-        } else {
-            GitMutationError::StaleState
-        });
+    if before.state_token != expected_state_token {
+        return Err(GitMutationError::StaleCommitPreview);
+    }
+    if before.staged_paths.is_empty() || before.branch.is_none() {
+        return Err(GitMutationError::NotStaged);
+    }
+    if before.author_identity.as_deref() != Some(expected_author) {
+        return Err(GitMutationError::StaleAuthor);
     }
     let branch = before
         .branch
@@ -3311,7 +3329,9 @@ mod tests {
                 assert!(
                     matches!(
                         retry,
-                        Err(GitMutationError::StaleState | GitMutationError::NotStaged)
+                        Err(GitMutationError::StaleCommitPreview
+                            | GitMutationError::StaleState
+                            | GitMutationError::NotStaged)
                     ),
                     "retry classification: {retry:?}"
                 );
@@ -3468,6 +3488,13 @@ mod tests {
         assert!(staged.contains(unusual));
         assert!(!staged.contains("not-selected.txt"));
         assert!(git(&root, &["status", "--porcelain"]).contains("?? not-selected.txt"));
+        assert_eq!(mutation_recovery_required(&root), Ok(false));
+        assert!(
+            mutation_preview(&root, &[])
+                .unwrap()
+                .staged_paths
+                .contains(&unusual.to_string())
+        );
         cleanup(root);
     }
 
@@ -3789,6 +3816,38 @@ mod tests {
     }
 
     #[test]
+    fn staged_result_snapshot_authorizes_exact_following_local_commit() {
+        let root = root();
+        fs::write(root.join("selected.txt"), "selected by MacroVix\n").unwrap();
+        let preview = mutation_preview(&root, &["selected.txt".into()]).unwrap();
+        let staged = stage_selected(
+            &root,
+            &scope(),
+            &preview.state_token,
+            &preview.selected_files,
+            true,
+            &Allow,
+        )
+        .unwrap();
+        let committed = commit_staged(
+            &root,
+            &scope(),
+            &staged.snapshot.state_token,
+            staged.snapshot.author_identity.as_deref().unwrap(),
+            "stage then commit",
+            true,
+            &Allow,
+        )
+        .unwrap();
+        assert_eq!(git(&root, &["rev-parse", "HEAD"]), committed.commit);
+        assert_eq!(
+            git(&root, &["show", "HEAD:selected.txt"]),
+            "selected by MacroVix"
+        );
+        cleanup(root);
+    }
+
+    #[test]
     fn rejects_empty_staging_confirmation_and_stale_head_or_index() {
         let root = root();
         let empty = mutation_preview(&root, &[]).unwrap();
@@ -3831,7 +3890,7 @@ mod tests {
                 true,
                 &Allow
             ),
-            Err(GitMutationError::StaleState)
+            Err(GitMutationError::StaleCommitPreview)
         );
         cleanup(root);
     }
