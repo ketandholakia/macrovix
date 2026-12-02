@@ -1,6 +1,6 @@
 # Phase 5 — T5-08 Native CorelDRAW Qualification Plan (PROPOSED, INACTIVE)
 
-Status: **NQ-01 & NQ-02 COMPLETE (incl. `ArtworkTargetValidator` unit tests); NQ-03 PAUSED AT PROCESS-INVENTORY / ROT GATE (`CorelDRW` PIDs `26544` & `28588`, `ROT_HRESULT=0x800401E3`, zero `CoCreateInstance`); NQ-03 through NQ-08 PROPOSED — NO VBA EXECUTION OR GMS MODIFICATION AUTHORIZED.**
+Status: **NQ-01 & NQ-02 COMPLETE (incl. `ArtworkTargetValidator` unit tests); NQ-03 STOPPED AT ROT ATTACHMENT (`CorelDRW` PID `3084`, `MainWindowHandle=0`, `ROT_HRESULT=0x800401E3` `MK_E_UNAVAILABLE`, zero `CoCreateInstance`); NQ-03 through NQ-08 PROPOSED — NO VBA EXECUTION OR GMS MODIFICATION AUTHORIZED.**
 
 ### NQ-03 Preflight & Scratch Loading Proposal
 - **Process Inventory Reconciliation**: Two `CorelDRW.exe` processes (`26544` and `28588`, both `MainWindowHandle=0`) are running in Session 1 and `GetActiveObject` returned `0x800401E3` (`MK_E_UNAVAILABLE`). Previous activation went `1 -> 2` because `26544` was not registered as the active local COM server when `CoCreateInstance` was called. Operator action required: close both stale processes (confirming 0 user documents) and start one interactive CorelDRAW `23.5.0.506` instance with 0 open documents.

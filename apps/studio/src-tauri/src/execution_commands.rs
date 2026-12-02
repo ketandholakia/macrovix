@@ -827,9 +827,7 @@ mod tests {
 
     #[test]
     fn integrated_nodejs_durable_worker_recovery_and_fabricated_evidence_rejection() {
-        use macrovix_execution_manager::external_worker::{
-            RetainedProcessHandle, sha256_hex_bytes,
-        };
+        use macrovix_execution_manager::external_worker::RetainedProcessHandle;
         use std::path::Path;
 
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -919,10 +917,10 @@ mod tests {
             // 3. Abruptly kill owner helper and wait on retained handles
             child.kill().unwrap();
             let _ = child.wait();
-            worker_handle
+            let worker_exit = worker_handle
                 .wait_signalled(std::time::Duration::from_secs(3))
                 .expect("Node.js worker handle signalled");
-            descendant_handle
+            let desc_exit = descendant_handle
                 .wait_signalled(std::time::Duration::from_secs(3))
                 .expect("Node.js descendant handle signalled");
 
@@ -966,50 +964,34 @@ mod tests {
                     .is_err()
             );
 
-            // 5. Unverified / fabricated witness (quiescence_proven = false or bad digest) MUST be rejected
-            let bound_digest = sha256_hex_bytes(
-                format!(
-                    "exec={exec_id};runtime=javascript;worker_pid={worker_pid};worker_ctime={worker_ctime};descendant_pid={descendant_pid};descendant_ctime={desc_ctime}"
-                )
-                .as_bytes(),
-            );
+            // 5. Unverified witness (STILL_ACTIVE=259 or zero PID) MUST be rejected
             assert!(
-                macrovix_database::execution::RecoveryWitnessToken::from_backend_witness(
-                    exec_id,
-                    "job-object-retained-handle-witness-v1",
+                macrovix_database::execution::VerifiedProcessTermination::from_signalled_exits(
                     worker_pid,
                     worker_ctime,
+                    259, // STILL_ACTIVE
                     descendant_pid,
                     desc_ctime,
-                    false,
-                    &bound_digest,
-                )
-                .is_err()
-            );
-            assert!(
-                macrovix_database::execution::RecoveryWitnessToken::from_backend_witness(
-                    exec_id,
-                    "job-object-retained-handle-witness-v1",
-                    worker_pid,
-                    worker_ctime,
-                    descendant_pid,
-                    desc_ctime,
-                    true,
-                    "not-a-valid-digest",
+                    desc_exit,
                 )
                 .is_err()
             );
 
             // 6. Trusted backend-minted RecoveryWitnessToken clears unresolved gate while preserving UNKNOWN row
+            let term =
+                macrovix_database::execution::VerifiedProcessTermination::from_signalled_exits(
+                    worker_pid,
+                    worker_ctime,
+                    worker_exit,
+                    descendant_pid,
+                    desc_ctime,
+                    desc_exit,
+                )
+                .unwrap();
             let token = macrovix_database::execution::RecoveryWitnessToken::from_backend_witness(
                 exec_id,
                 "job-object-retained-handle-witness-v1",
-                worker_pid,
-                worker_ctime,
-                descendant_pid,
-                desc_ctime,
-                true,
-                &bound_digest,
+                &term,
             )
             .unwrap();
             restarted
