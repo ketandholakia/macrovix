@@ -1,10 +1,10 @@
 # Current task - Phase 3 language tools (Phase 2 CLOSED)
 
-**Phase 0 COMPLETE. Phase 1 COMPLETE. Phase 2 COMPLETE ([ADR-036](adr/ADR-036.md), closed 2026-11-30). Phase 3 IN PROGRESS — T3-01..T3-13 are complete. T3-12 production mutation commands are active under the exact 29-entry ACL; T3-14 fresh-clone verification and closure remain.**
+**Phase 0 COMPLETE. Phase 1 COMPLETE. Phase 2 COMPLETE ([ADR-036](adr/ADR-036.md), closed 2026-11-30). Phase 3 T3-01..T3-14 implementation and verification are complete; exit decision is pending. T3-12 production mutation commands are active under the exact 29-entry ACL.**
 
 Phase 2 closed after the mandatory-feature round and final reconciliation: encoding-aware editing, recovery autosave/restore/compare/discard, conflict diff workflows, editor groups with shared models, controlled replacement with preview-revision semantics, the approved `style-src-attr 'unsafe-inline'` CSP allowance ([ADR-037](adr/ADR-037.md)), 38/38 real-window acceptance checks, full pipeline exit 0 (2026-11-30, twice), clean-checkout verification PASS.
 
-**Active:** T3-14 closure. T3-12's production-window mutation acceptance passes 18/18; the read-only Git inspection acceptance passes 6/6; the extended workbench acceptance passes 71 checks; and `scripts/verify.ps1` exits 0. Next: update final evidence/ADR, make the authorized reviewed checkpoint, verify from a fresh clone, and report actual clean-checkout results before Phase 3 exit recommendation. Do not begin Phase 4.
+**Recommendation:** GO for Phase 3 exit and Phase 4 planning, subject to operator acceptance. The final clean clone passed full verification and all real-window suites. See [PHASE_03_EXIT_REVIEW.md](PHASE_03_EXIT_REVIEW.md) and proposed [ADR-039](adr/ADR-039.md). Do not begin Phase 4 implementation before the exit decision.
 
 T3-07 delivered and verified: five approved read-only language commands (exact allowlist 18 → 23, main window, zero filesystem scope), Rust-side authorization, buffer-version and sequence-gated diagnostics, Monaco markers/completion/hover/signature/workspace symbols over the existing model registry, 54/54 real-window checks, `verify.ps1` exit 0, Phase 0 regression 141/141.
 

@@ -1,9 +1,9 @@
 # Phase 3 — Language tools implementation plan
 
-Status: **IN PROGRESS** (T3-01..T3-13 accepted; T3-12 production integration
-and permission activation passed, with exactly 29 permissions. T3-14 closure
-evidence and fresh-clone verification remain pending). Production metadata
-remains local-only.
+Status: **READY FOR PHASE 3 EXIT DECISION.** T3-01..T3-14 implementation,
+acceptance, and fresh-clone gates are complete; the exact production ACL is 29.
+See the [exit review](PHASE_03_EXIT_REVIEW.md) and [ADR-039](adr/ADR-039.md)
+for the recommendation. Production metadata remains local-only.
 Authoritative scope: [the Phase 3 prompt](../prompts/phase-03.md)
 (VBA parser/LSP, metadata, inspector, Git, tests; acceptance = version-aware
 diagnostics and completion) reconciled against [PROJECT_FORMAT](PROJECT_FORMAT.md),

@@ -1,10 +1,10 @@
 # Phase 3 — Language tools checklist
 
-**Status: IN PROGRESS.** T3-01..T3-13 are complete. T3-09's single authorized
-production extraction, strict local loader, production-data real-window checks
-and full verification passed. T3-12's production mutation slice is accepted;
-T3-14 fresh-clone verification remains pending. The production ACL is exactly
-29 entries. Acceptance criteria and evidence in
+**Status: READY FOR PHASE 3 EXIT DECISION.** T3-01..T3-14 are complete. T3-09's
+single authorized production extraction, strict local loader, production-data
+real-window checks and full verification passed. T3-12's production mutation
+slice is accepted; T3-14 fresh-clone verification passed. The production ACL
+is exactly 29 entries. Acceptance criteria and evidence in
 [PHASE_03_PLAN.md](PHASE_03_PLAN.md); actual results in
 [PHASE_03_EVIDENCE.md](PHASE_03_EVIDENCE.md).
 
@@ -21,7 +21,7 @@ T3-14 fresh-clone verification remains pending. The production ACL is exactly
 - [x] T3-11 Git status/diff/change indicators (read-only, contained). Exact absolute executable/version pin, sanitized child environment, fail-closed repository/filter policy, two typed authorized commands, and read-only UI are integrated. Exactly `git_status` and `git_diff` were added (ACL 25 → 27); see [proposal](PHASE_03_T3_11_PERMISSION_PROPOSAL.md) and evidence. No Git mutation permission is active.
 - [x] T3-12 Git staging/commit (authorized, no push/reset) + incremental permission diff. Exactly `git_stage` / `git_commit` and `allow-git-stage` / `allow-git-commit` are registered and main-window-only; exact ACL is 29. Production real-window mutation acceptance passes **19/19**; Rust workspace mutation and containment/recovery tests pass. See [proposal and evidence](PHASE_03_T3_12_PERMISSION_PROPOSAL.md).
 - [x] T3-13 Real-window acceptance extension + Phase 0–2 regression preservation. `desktop-workbench.mjs` passes **71 checks**, Git inspection passes **6/6**, Git mutation acceptance passes **19/19**, and `scripts/verify.ps1` exits 0 with the exact 29-entry ACL.
-- [ ] T3-14 Closure evidence, docs, ADR updates, clean-checkout verification.
+- [x] T3-14 Closure evidence, docs, ADR updates, clean-checkout verification. Fresh clone at `72d758cef2f519061fbd9ee0cc674596dcebcf71` passed `scripts/verify.ps1` and production-window acceptance; final evidence is in [PHASE_03_EXIT_REVIEW.md](PHASE_03_EXIT_REVIEW.md).
 
 ## Planning deliverables
 

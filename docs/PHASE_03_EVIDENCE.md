@@ -224,4 +224,15 @@ prepared, not-yet-executed production acceptance matrix are in
 | Read-only Git regression | `node apps/studio/e2e/git-inspection-acceptance.mjs` **6/6 PASS**; source bytes, index and refs remained unchanged. |
 | T3-13 real-window regressions | `node apps/studio/e2e/desktop-workbench.mjs` passed the extended **71-check** Phase 0–2/workbench suite. Git inspection **6/6** and mutation **19/19** also passed. No native application activation or execution occurred. |
 | Full verification | `pwsh -NoProfile -File scripts/verify.ps1` **exit 0** after all production code and tests. Studio frontend **38/38**, protocol **9/9**, .NET build 0 warnings/0 errors and shared fixtures, production Vite/Tauri builds, desktop/UI/mock-connected smokes, synthetic MIDL tests, Rust format/clippy, and full workspace tests all passed. Rust Studio **29/29**, workbench **151 passed / 0 failed / 1 ignored**; IPC mock **10 passed / 2 filtered**. Existing Monaco chunk-size and synthetic MIDL optional-parameter warnings remain. |
-| T3-14 | Fresh-clone verification and final Phase 3 exit recommendation remain pending; no commit/push or Phase 4 work is claimed in this evidence entry. |
+| T3-14 | Fresh-clone verification and final Phase 3 exit recommendation remain pending; no Phase 4 work is claimed in this evidence entry. |
+
+**2026-12-02 (T3-14 clean-checkout verification):**
+
+| Evidence | Actual result |
+|---|---|
+| Reviewed implementation checkpoint | Commit `72d758cef2f519061fbd9ee0cc674596dcebcf71` (`feat(T3-12): add authorized local Git mutations`) was created on `main`; the source checkout was clean at review. |
+| Fresh clone | Cloned from the local repository into a new temporary directory with `--no-hardlinks`; clone HEAD was exactly `72d758cef2f519061fbd9ee0cc674596dcebcf71` and initial `git status --porcelain` was empty. No existing build output was copied. |
+| Full verification | `pwsh -NoProfile -File scripts/verify.ps1` completed successfully in the fresh clone: frozen install/supply-chain, codegen, typecheck/tests, frontend/Tauri production builds, contract fixtures, .NET locked build and fixtures, desktop/UI/mock-connected smokes, synthetic MIDL regression, Rust fmt/clippy/workspace tests, and IPC mock tests. Counts matched the source run: Studio frontend **38/38**, protocol **9/9**, Studio Rust **29/29**, workbench **151 passed / 0 failed / 1 ignored**, IPC mock **10 passed / 2 filtered**, all other configured suites passed. |
+| Fresh-clone real-window acceptance | After building the debug Studio executable in the clone: Git mutation **19/19**, Git inspection **6/6**, and extended `desktop-workbench.mjs` passed. The runner printed all 71 workbench acceptance assertions as PASS and completed its recovery/restart workflow. |
+| Final checkout state | `git status --porcelain` was empty after verification and all real-window runs; generated artifacts stayed ignored. |
+| Exit recommendation | Recommend **GO for Phase 3 exit / Phase 4 planning**, subject to operator acceptance. No Phase 4 implementation is started by this recommendation. See [PHASE_03_EXIT_REVIEW.md](PHASE_03_EXIT_REVIEW.md) and [ADR-039](adr/ADR-039.md). |
