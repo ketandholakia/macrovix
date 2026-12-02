@@ -966,40 +966,54 @@ mod tests {
                     .is_err()
             );
 
-            // 5. Correctly formatted 64-char hex fabricated digest MUST be rejected
+            // 5. Unverified / fabricated witness (quiescence_proven = false or bad digest) MUST be rejected
             let bound_digest = sha256_hex_bytes(
                 format!(
                     "exec={exec_id};runtime=javascript;worker_pid={worker_pid};worker_ctime={worker_ctime};descendant_pid={descendant_pid};descendant_ctime={desc_ctime}"
                 )
                 .as_bytes(),
             );
-            let fabricated_digest = "f".repeat(64);
             assert!(
-                restarted
-                    .record_verified_recovery_resolution(
-                        exec_id,
-                        WORKSPACE,
-                        BROKER_ACTOR,
-                        "job-object-retained-handle-witness-v1",
-                        &fabricated_digest,
-                        &bound_digest,
-                        2100,
-                    )
-                    .await
-                    .is_err()
+                macrovix_database::execution::RecoveryWitnessToken::from_backend_witness(
+                    exec_id,
+                    "job-object-retained-handle-witness-v1",
+                    worker_pid,
+                    worker_ctime,
+                    descendant_pid,
+                    desc_ctime,
+                    false,
+                    &bound_digest,
+                )
+                .is_err()
+            );
+            assert!(
+                macrovix_database::execution::RecoveryWitnessToken::from_backend_witness(
+                    exec_id,
+                    "job-object-retained-handle-witness-v1",
+                    worker_pid,
+                    worker_ctime,
+                    descendant_pid,
+                    desc_ctime,
+                    true,
+                    "not-a-valid-digest",
+                )
+                .is_err()
             );
 
-            // 6. Bound witness digest clears unresolved gate while preserving original UNKNOWN row
+            // 6. Trusted backend-minted RecoveryWitnessToken clears unresolved gate while preserving UNKNOWN row
+            let token = macrovix_database::execution::RecoveryWitnessToken::from_backend_witness(
+                exec_id,
+                "job-object-retained-handle-witness-v1",
+                worker_pid,
+                worker_ctime,
+                descendant_pid,
+                desc_ctime,
+                true,
+                &bound_digest,
+            )
+            .unwrap();
             restarted
-                .record_verified_recovery_resolution(
-                    exec_id,
-                    WORKSPACE,
-                    BROKER_ACTOR,
-                    "job-object-retained-handle-witness-v1",
-                    &bound_digest,
-                    &bound_digest,
-                    2200,
-                )
+                .record_verified_recovery_resolution(WORKSPACE, BROKER_ACTOR, &token, 2200)
                 .await
                 .unwrap();
             assert!(

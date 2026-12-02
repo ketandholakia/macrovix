@@ -1,3 +1,4 @@
+pub mod artwork_target;
 pub mod batch;
 pub mod containment_proto;
 pub mod external_worker;

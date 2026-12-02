@@ -1,6 +1,13 @@
 # Phase 5 — T5-08 Native CorelDRAW Qualification Plan (PROPOSED, INACTIVE)
 
-Status: **NQ-01 & NQ-02 COMPLETE; NQ-03 through NQ-08 PROPOSED — NO FURTHER CORELDRAW ACTIVATION, VBA EXECUTION, OR GMS MODIFICATION AUTHORIZED.**
+Status: **NQ-01 & NQ-02 COMPLETE (incl. `ArtworkTargetValidator` unit tests); NQ-03 PAUSED AT PROCESS-INVENTORY / ROT GATE (`CorelDRW` PIDs `26544` & `28588`, `ROT_HRESULT=0x800401E3`, zero `CoCreateInstance`); NQ-03 through NQ-08 PROPOSED — NO VBA EXECUTION OR GMS MODIFICATION AUTHORIZED.**
+
+### NQ-03 Preflight & Scratch Loading Proposal
+- **Process Inventory Reconciliation**: Two `CorelDRW.exe` processes (`26544` and `28588`, both `MainWindowHandle=0`) are running in Session 1 and `GetActiveObject` returned `0x800401E3` (`MK_E_UNAVAILABLE`). Previous activation went `1 -> 2` because `26544` was not registered as the active local COM server when `CoCreateInstance` was called. Operator action required: close both stale processes (confirming 0 user documents) and start one interactive CorelDRAW `23.5.0.506` instance with 0 open documents.
+- **Verified Offline GMS Digests**:
+  - `MacroVixPhase00Lab.gms`: `4389C8EB35B87A2CABFEC41FD155EBB340F3502CD17032BD219FF81B5A10A14B` (untouched).
+  - `C:\Program Files\Corel\CorelDRAW Graphics Suite 2021\Draw\GlobalMacros.gms`: `04BA5056D62B567FAA8FE60DE0672188F836EDFD6E99E20232E1811E6B1D6FDD` (untouched).
+- **Proposed Scratch GMS Load/Unload (`NQ-03`)**: Copy `MacroVixPhase00Lab.gms` to an isolated scratch path outside CorelDRAW auto-load dirs, verify no `GMSManager.Projects` name collision, call `GMSManager.Projects.Load(scratchPath)` -> compare `VBProject.FileName` & `Protection` against `GMSManager` path/digest -> `Unload()` -> verify original lab GMS & `GlobalMacros.gms` SHA-256s unchanged.
 
 ### NQ-02 Controlled Activation & Ownership Qualification Evidence
 - **Activation**: `CoCreateInstance(CLSCTX_LOCAL_SERVER)` for `{6A5C0002-73E0-4955-850D-3E7D59090A50}` returned **`S_OK` (`0x00000000`)** in `2658.37 ms`; verified `Version 23.5.0.506`, `HWND=0x16B15CE`, `OWNER_PID=28588`, `INITIAL_DOCS=0`.

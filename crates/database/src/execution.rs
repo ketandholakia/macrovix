@@ -82,6 +82,45 @@ pub fn now_unix_ms() -> i64 {
         .map_or(1, |d| d.as_millis().max(1) as i64)
 }
 
+/// Backend-minted recovery witness token. Private fields ensure a caller-supplied
+/// string or recomputed digest cannot independently clear an unresolved `UNKNOWN` run.
+#[derive(Debug, Clone)]
+pub struct RecoveryWitnessToken {
+    execution_id: String,
+    evidence_kind: String,
+    evidence_digest: String,
+}
+
+impl RecoveryWitnessToken {
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_backend_witness(
+        execution_id: &str,
+        evidence_kind: &str,
+        worker_pid: u32,
+        worker_ctime: u64,
+        descendant_pid: u32,
+        descendant_ctime: u64,
+        quiescence_proven: bool,
+        witness_digest: &str,
+    ) -> Result<Self, StoreError> {
+        if !quiescence_proven || worker_pid == 0 || worker_ctime == 0 {
+            return Err("Termination quiescence and process identity not established.".into());
+        }
+        if evidence_kind.trim().is_empty()
+            || witness_digest.len() != 64
+            || !witness_digest.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err("Invalid backend witness metadata.".into());
+        }
+        let _ = (descendant_pid, descendant_ctime);
+        Ok(Self {
+            execution_id: execution_id.to_string(),
+            evidence_kind: evidence_kind.to_string(),
+            evidence_digest: witness_digest.to_string(),
+        })
+    }
+}
+
 impl Store {
     pub async fn active_grant_with_id(
         &self,
@@ -359,29 +398,19 @@ impl Store {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub async fn record_verified_recovery_resolution(
         &self,
-        execution_id: &str,
         workspace_id: &str,
         actor: &str,
-        evidence_kind: &str,
-        provided_digest: &str,
-        expected_bound_digest: &str,
+        token: &RecoveryWitnessToken,
         resolved_at: i64,
     ) -> Result<(), StoreError> {
-        if provided_digest.len() != 64
-            || !provided_digest.bytes().all(|b| b.is_ascii_hexdigit())
-            || !provided_digest.eq_ignore_ascii_case(expected_bound_digest)
-        {
-            return Err("Recovery evidence digest failed bound witness verification.".into());
-        }
         self.record_recovery_resolution(
-            execution_id,
+            &token.execution_id,
             workspace_id,
             actor,
-            evidence_kind,
-            provided_digest,
+            &token.evidence_kind,
+            &token.evidence_digest,
             resolved_at,
         )
         .await
