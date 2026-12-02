@@ -42,8 +42,10 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const STARTF_USESTDHANDLES: u32 = 0x0000_0100;
 const HANDLE_FLAG_INHERIT: u32 = 0x0000_0001;
 const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+const SYNCHRONIZE: u32 = 0x0010_0000;
 const STILL_ACTIVE: u32 = 259;
 const WAIT_OBJECT_0: u32 = 0;
+const ERROR_ACCESS_DENIED: u32 = 5;
 
 #[repr(C)]
 struct SecurityAttributes {
@@ -194,6 +196,7 @@ unsafe extern "system" {
     ) -> Bool;
     fn WaitForSingleObject(handle: Handle, milliseconds: u32) -> u32;
     fn OpenProcess(access: u32, inherit_handle: Bool, pid: u32) -> Handle;
+    fn GetLastError() -> u32;
     fn GetExitCodeProcess(process: Handle, exit_code: *mut u32) -> Bool;
     fn GetProcessTimes(
         process: Handle,
@@ -646,4 +649,78 @@ pub fn is_process_alive(pid: u32) -> bool {
     let mut exit_code: u32 = 0;
     let ok = unsafe { GetExitCodeProcess(handle, &raw mut exit_code) };
     ok != FALSE && exit_code == STILL_ACTIVE
+}
+
+/// Retained kernel process handle (`SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION`)
+/// opened before owner termination so quiescence is proven by waiting on the
+/// signalled handle + creation-time identity, never by PID absence alone.
+pub struct RetainedProcessHandle {
+    handle: OwnedHandle,
+    pub pid: u32,
+    pub creation_time_100ns: u64,
+}
+
+impl RetainedProcessHandle {
+    pub fn retain(pid: u32) -> Result<Self, String> {
+        if pid == 0 {
+            return Err("Invalid PID 0 cannot be retained.".into());
+        }
+        let raw =
+            unsafe { OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) };
+        if raw.is_null() {
+            let err = unsafe { GetLastError() };
+            return if err == ERROR_ACCESS_DENIED {
+                Err(format!(
+                    "OpenProcess({pid}) failed with ERROR_ACCESS_DENIED (5); termination unverified."
+                ))
+            } else {
+                Err(format!(
+                    "OpenProcess({pid}) failed with Win32 error {err}; termination unverified."
+                ))
+            };
+        }
+        let handle = OwnedHandle(raw);
+        let mut ft_create = FileTime::default();
+        let mut ft_exit = FileTime::default();
+        let mut ft_kernel = FileTime::default();
+        let mut ft_user = FileTime::default();
+        let got_times = unsafe {
+            GetProcessTimes(
+                handle.0,
+                &raw mut ft_create,
+                &raw mut ft_exit,
+                &raw mut ft_kernel,
+                &raw mut ft_user,
+            )
+        };
+        if got_times == FALSE {
+            return Err(format!("GetProcessTimes({pid}) failed."));
+        }
+        let creation_time_100ns = (u64::from(ft_create.high) << 32) | u64::from(ft_create.low);
+        Ok(Self {
+            handle,
+            pid,
+            creation_time_100ns,
+        })
+    }
+
+    pub fn wait_signalled(self, timeout: Duration) -> Result<u32, String> {
+        let wait_ms = timeout.as_millis().min(30_000) as u32;
+        let wait_res = unsafe { WaitForSingleObject(self.handle.0, wait_ms) };
+        if wait_res != WAIT_OBJECT_0 {
+            return Err(format!(
+                "Retained handle for PID {} not signalled (wait={wait_res}).",
+                self.pid
+            ));
+        }
+        let mut exit_code: u32 = 0;
+        let ok = unsafe { GetExitCodeProcess(self.handle.0, &raw mut exit_code) };
+        if ok == FALSE || exit_code == STILL_ACTIVE {
+            return Err(format!(
+                "PID {} still active or exit code unavailable after signal.",
+                self.pid
+            ));
+        }
+        Ok(exit_code)
+    }
 }

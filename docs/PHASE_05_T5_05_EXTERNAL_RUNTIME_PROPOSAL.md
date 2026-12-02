@@ -56,7 +56,7 @@ Application runtimes and debugger adapters are kept strictly distinct:
 
 ## 6. Python & External Debugger Dependency Proposals (NOT Installed)
 
-- **Python**: `Python 3.13` (security-only until Oct 2029, longer support window than `3.12` EOL Oct 2028) Windows x64 (`https://www.python.org/ftp/python/3.13.0/python-3.13.0-amd64.exe`, SHA-256 `78156AD0CF0EC4123BFB5333B40F078596EBF15F2D062A10144863680AFBDEFC`, or latest `3.13.x` patch SHA-256 verified from `python.org` at install time, PSF License). Per-user local install (`%LOCALAPPDATA%\Programs\Python\Python313`, **no admin elevation required**).
-- **`debugpy`**: `debugpy==1.8.22` (MIT, PyPI hash-locked via `--require-hashes` into an isolated venv).
-- **`netcoredbg`**: `3.1.3-1062` (MIT, `github.com/Samsung/netcoredbg/releases`, Windows x64, requires `.NET 10.0.15` CoreCLR compatibility verification before enablement).
+- **Python**: `Python 3.13.3` Windows x64 (`https://www.python.org/ftp/python/3.13.3/python-3.13.3-amd64.exe`, SHA-256 `698f2df46e1a3dd92f393458eea77bd94ef5ff21f0d5bf5cf676f3d28a9b4b6c`, PSF Authenticode + Sigstore, PSF License). Per-user local install (`%LOCALAPPDATA%\Programs\Python\Python313`, **no admin elevation required**); security maintenance until Oct 2029.
+- **`debugpy`**: `debugpy==1.8.22` (PyPI, MIT License, `cp313-cp313-win_amd64.whl` hash-locked via `--require-hashes` from `https://pypi.org/pypi/debugpy/1.8.22/json` into isolated venv).
+- **`netcoredbg`**: `3.1.3-1062` (`https://github.com/Samsung/netcoredbg/releases/tag/3.1.3-1062`, `netcoredbg-win64.zip` SHA-256 `c67ae052e0bcb9ce37000f261e2d397a0d5b6615cafe30c868239a78598dfb37`, MIT License; requires `.NET 10.0.15` CoreCLR compatibility check before enablement).
 - **Node `--inspect` Evaluation**: Remains **disabled**; a random WebSocket path/loopback listener alone is NOT a complete authentication or isolation boundary against same-user local processes.

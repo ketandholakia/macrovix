@@ -367,7 +367,10 @@ fn qualifies_actual_nodejs_synthetic_worker_protocol_and_containment() {
 
 #[test]
 fn qualifies_abrupt_owner_process_termination_for_dotnet_and_nodejs() {
-    use macrovix_execution_manager::external_worker::is_process_alive;
+    use macrovix_execution_manager::external_worker::{RetainedProcessHandle, is_process_alive};
+
+    // Invalid PID retention failure is distinguished from verified termination
+    assert!(RetainedProcessHandle::retain(0).is_err());
 
     let helper_exe = repo_root().join(r"target\debug\examples\worker_owner_helper.exe");
     assert!(
@@ -406,31 +409,27 @@ fn qualifies_abrupt_owner_process_termination_for_dotnet_and_nodejs() {
         let worker_pid = ready["workerPid"].as_u64().unwrap() as u32;
         let descendant_pid = ready["descendantPid"].as_u64().unwrap() as u32;
 
+        // Open and retain independent kernel handles BEFORE killing the owner helper
+        let worker_handle = RetainedProcessHandle::retain(worker_pid).unwrap();
+        let descendant_handle = RetainedProcessHandle::retain(descendant_pid).unwrap();
+        assert!(worker_handle.creation_time_100ns > 0);
+        assert!(descendant_handle.creation_time_100ns > 0);
         assert!(is_process_alive(helper_pid));
-        assert!(is_process_alive(worker_pid));
-        assert!(is_process_alive(descendant_pid));
 
         // Abruptly terminate owning helper process -> KILL_ON_JOB_CLOSE kills worker + descendant
         child.kill().unwrap();
         let _ = child.wait();
 
-        let kill_deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while (is_process_alive(worker_pid) || is_process_alive(descendant_pid))
-            && std::time::Instant::now() < kill_deadline
-        {
-            std::thread::sleep(Duration::from_millis(25));
-        }
+        // Wait on retained kernel handles for signalled termination (never PID absence alone)
+        worker_handle
+            .wait_signalled(Duration::from_secs(3))
+            .expect("worker handle signalled termination");
+        descendant_handle
+            .wait_signalled(Duration::from_secs(3))
+            .expect("descendant handle signalled termination");
         assert!(
             !is_process_alive(helper_pid),
             "{runtime} helper still alive"
-        );
-        assert!(
-            !is_process_alive(worker_pid),
-            "{runtime} worker still alive"
-        );
-        assert!(
-            !is_process_alive(descendant_pid),
-            "{runtime} descendant still alive"
         );
 
         std::thread::sleep(Duration::from_millis(550));

@@ -1,11 +1,13 @@
 # Phase 5 — T5-08 Native CorelDRAW Qualification Plan (PROPOSED, INACTIVE)
 
-Status: **NQ-01 COMPLETE (read-only preflight passed); NQ-02 STOPPED AT ROT ATTACHMENT (`MK_E_UNAVAILABLE` `0x800401E3`, zero `CorelDRW.exe` processes running); NQ-03 through NQ-08 PROPOSED — NO CORELDRAW ACTIVATION, VBA EXECUTION, OR GMS MODIFICATION AUTHORIZED.**
+Status: **NQ-01 & NQ-02 COMPLETE; NQ-03 through NQ-08 PROPOSED — NO FURTHER CORELDRAW ACTIVATION, VBA EXECUTION, OR GMS MODIFICATION AUTHORIZED.**
 
-### NQ-02 Preflight & ROT Attachment Result
-- **Observed Preflight**: `CorelDRW.exe` `23.5.0.506` (`SHA-256: 0A5EBD1327B1B15536AA0AA0E19758E1F2CDFADA7C670ECCB7A9FC85722C5EF7`); `Get-Process` found **zero** running `Corel*` processes.
-- **Controlled ROT Attachment Probe**: `OleAut32.GetActiveObject` against `CorelDRAW.Application.23` (`CLSID {6a5c0002-73e0-4955-850d-3e7d59090a50}`) returned **`ROT_HRESULT=0x800401E3` (`MK_E_UNAVAILABLE`)**. Per policy, `CoCreateInstance` was **not** invoked and the native workstream stopped.
-- **To Resume NQ-02**: Operator must either launch an interactive CorelDRAW `23.5.0.506` instance with no user documents open (for ROT attachment) or explicitly authorize one controlled `CoCreateInstance` activation.
+### NQ-02 Controlled Activation & Ownership Qualification Evidence
+- **Activation**: `CoCreateInstance(CLSCTX_LOCAL_SERVER)` for `{6A5C0002-73E0-4955-850D-3E7D59090A50}` returned **`S_OK` (`0x00000000`)** in `2658.37 ms`; verified `Version 23.5.0.506`, `HWND=0x16B15CE`, `OWNER_PID=28588`, `INITIAL_DOCS=0`.
+- **Ownership & Proxy Corroboration**: Created disposable 2-page unsaved document (`docs=1`, `pages=2`, `path=''`); verified `Layer 1` -> `Layer.Page.Index = 1` == `Pages[1].Index` with `sameIUnknown=False` (distinct COM proxies corroborated by logical ownership).
+- **Stale/Invalid Target Rejection (`NOT_DISPATCHED`)**: Master layer (`Guides`), cross-page target (`Layer 1` vs `Page 2`), page deletion (`pagesAfterDelete=1`), stale generation (`0 != 1`), and document closure (`docsAfterClose=0`) all rejected (`NOT_DISPATCHED`).
+- **Reorder Finding**: `Page 2.MoveTo(1)` auto-renames default `"Page 1"`/`"Page 2"` labels to match new ordinals; therefore reorder invalidation MUST track `Page.StaticID` / stable handle identity, not `Page.Name`.
+- **Cleanup**: Closed disposable document (`Dirty=false`), restored `docsAfterClose=0`, released `15/15` COM objects, restored `IMessageFilter` (`FILTER_RESTORED=True`), zero unrelated processes terminated.
 
 Baseline preserved: **CorelDRAW 2021.5 x64, build `23.5.0.506` (Extended)**. The Phase 0 laboratory GMS and source fixture are preserved untouched. Historical fixture-only `RunMacro` evidence from Phase 0 does **not** authorize general production macro execution. Production native capabilities remain `installationDiscovery`, `readOnlyAttach`, `applicationMetadata`, and `documentEnumeration`.
 

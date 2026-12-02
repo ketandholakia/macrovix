@@ -824,4 +824,199 @@ mod tests {
             let _ = std::fs::remove_dir_all(dir);
         });
     }
+
+    #[test]
+    fn integrated_nodejs_durable_worker_recovery_and_fabricated_evidence_rejection() {
+        use macrovix_execution_manager::external_worker::{
+            RetainedProcessHandle, sha256_hex_bytes,
+        };
+        use std::path::Path;
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let (studio, dir, proj_id) = disposable_studio("nodejs_durable_recovery").await;
+            studio
+                .store
+                .set_trust(WORKSPACE, WorkspaceTrust::Trusted)
+                .await
+                .unwrap();
+            let future = SystemTime::now() + std::time::Duration::from_secs(600);
+            let grant_id = studio
+                .store
+                .issue_grant(BROKER_ACTOR, WORKSPACE, Scope::ExecuteMock, future)
+                .await
+                .unwrap();
+
+            // 1. Persist durable dispatch intent before launching Node.js worker
+            let exec_id = "durable_nodejs_abrupt_1";
+            studio
+                .store
+                .create_execution_run(&NewExecutionRun {
+                    execution_id: exec_id,
+                    workspace_id: WORKSPACE,
+                    project_id: &proj_id,
+                    actor: BROKER_ACTOR,
+                    runtime: "mock",
+                    session_id: "sess_node",
+                    generation: 1,
+                    grant_id,
+                    grant_scope: "execute_mock",
+                    context_id: "ctx_node",
+                    created_at: 1000,
+                })
+                .await
+                .unwrap();
+            studio
+                .store
+                .record_dispatch_intent(exec_id, 1, 1005)
+                .await
+                .unwrap();
+
+            // 2. Launch independent owner helper holding Node.js worker + PING descendant
+            let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap();
+            let helper_exe = repo_root.join(r"target\debug\examples\worker_owner_helper.exe");
+            let node_mjs = repo_root.join(r"tools\workers\synthetic-node-worker.mjs");
+            assert!(helper_exe.exists() && node_mjs.exists());
+
+            let work_dir = dir.join("node_work");
+            std::fs::create_dir_all(&work_dir).unwrap();
+            let ready_file = work_dir.join("ready.json");
+            let late_target = work_dir.join("late_node.txt");
+
+            let mut child = std::process::Command::new(&helper_exe)
+                .arg("javascript")
+                .arg(&node_mjs)
+                .arg(&work_dir)
+                .arg(&ready_file)
+                .arg(&late_target)
+                .spawn()
+                .unwrap();
+
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+            while !ready_file.exists() && std::time::Instant::now() < deadline {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            let ready: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&ready_file).unwrap()).unwrap();
+            let worker_pid = ready["workerPid"].as_u64().unwrap() as u32;
+            let descendant_pid = ready["descendantPid"].as_u64().unwrap() as u32;
+
+            // Retain kernel handles before killing owner helper
+            let worker_handle = RetainedProcessHandle::retain(worker_pid).unwrap();
+            let descendant_handle = RetainedProcessHandle::retain(descendant_pid).unwrap();
+            let worker_ctime = worker_handle.creation_time_100ns;
+            let desc_ctime = descendant_handle.creation_time_100ns;
+
+            // 3. Abruptly kill owner helper and wait on retained handles
+            child.kill().unwrap();
+            let _ = child.wait();
+            worker_handle
+                .wait_signalled(std::time::Duration::from_secs(3))
+                .expect("Node.js worker handle signalled");
+            descendant_handle
+                .wait_signalled(std::time::Duration::from_secs(3))
+                .expect("Node.js descendant handle signalled");
+
+            // 4. Restart reconciliation preserves UNKNOWN & blocks replay
+            let db_path = dir.join("studio.sqlite3");
+            drop(studio);
+            let restarted = macrovix_database::Store::open(&db_path).await.unwrap();
+            assert_eq!(
+                restarted
+                    .reconcile_interrupted_runs_on_startup(2000)
+                    .await
+                    .unwrap(),
+                1
+            );
+            assert_eq!(
+                restarted
+                    .unresolved_recovery_runs(WORKSPACE)
+                    .await
+                    .unwrap()
+                    .len(),
+                1
+            );
+
+            // Duplicate execution_id refused
+            assert!(
+                restarted
+                    .create_execution_run(&NewExecutionRun {
+                        execution_id: exec_id,
+                        workspace_id: WORKSPACE,
+                        project_id: &proj_id,
+                        actor: BROKER_ACTOR,
+                        runtime: "mock",
+                        session_id: "sess_node",
+                        generation: 1,
+                        grant_id,
+                        grant_scope: "execute_mock",
+                        context_id: "ctx_node",
+                        created_at: 2010,
+                    })
+                    .await
+                    .is_err()
+            );
+
+            // 5. Correctly formatted 64-char hex fabricated digest MUST be rejected
+            let bound_digest = sha256_hex_bytes(
+                format!(
+                    "exec={exec_id};runtime=javascript;worker_pid={worker_pid};worker_ctime={worker_ctime};descendant_pid={descendant_pid};descendant_ctime={desc_ctime}"
+                )
+                .as_bytes(),
+            );
+            let fabricated_digest = "f".repeat(64);
+            assert!(
+                restarted
+                    .record_verified_recovery_resolution(
+                        exec_id,
+                        WORKSPACE,
+                        BROKER_ACTOR,
+                        "job-object-retained-handle-witness-v1",
+                        &fabricated_digest,
+                        &bound_digest,
+                        2100,
+                    )
+                    .await
+                    .is_err()
+            );
+
+            // 6. Bound witness digest clears unresolved gate while preserving original UNKNOWN row
+            restarted
+                .record_verified_recovery_resolution(
+                    exec_id,
+                    WORKSPACE,
+                    BROKER_ACTOR,
+                    "job-object-retained-handle-witness-v1",
+                    &bound_digest,
+                    &bound_digest,
+                    2200,
+                )
+                .await
+                .unwrap();
+            assert!(
+                restarted
+                    .unresolved_recovery_runs(WORKSPACE)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            let runs = restarted
+                .list_execution_runs(WORKSPACE, BROKER_ACTOR, 10)
+                .await
+                .unwrap();
+            assert_eq!(runs[0].rpc_outcome, "UNKNOWN");
+
+            restarted.close().await;
+            let _ = std::fs::remove_dir_all(dir);
+        });
+    }
 }

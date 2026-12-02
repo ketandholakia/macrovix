@@ -359,6 +359,34 @@ impl Store {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub async fn record_verified_recovery_resolution(
+        &self,
+        execution_id: &str,
+        workspace_id: &str,
+        actor: &str,
+        evidence_kind: &str,
+        provided_digest: &str,
+        expected_bound_digest: &str,
+        resolved_at: i64,
+    ) -> Result<(), StoreError> {
+        if provided_digest.len() != 64
+            || !provided_digest.bytes().all(|b| b.is_ascii_hexdigit())
+            || !provided_digest.eq_ignore_ascii_case(expected_bound_digest)
+        {
+            return Err("Recovery evidence digest failed bound witness verification.".into());
+        }
+        self.record_recovery_resolution(
+            execution_id,
+            workspace_id,
+            actor,
+            evidence_kind,
+            provided_digest,
+            resolved_at,
+        )
+        .await
+    }
+
     pub async fn list_execution_runs(
         &self,
         workspace_id: &str,
