@@ -2,13 +2,110 @@
 
 Status: **PROPOSED — NO CORELDRAW ACTIVATION, VBA EXECUTION, OR GMS MODIFICATION AUTHORIZED.**
 
-Baseline preserved: **CorelDRAW 2021.5 x64, build `23.5.0.506` (Extended)**. Production native capabilities remain `installationDiscovery`, `readOnlyAttach`, `applicationMetadata`, `documentEnumeration`. Static API metadata (`728` types / `5,212` members) never authorizes execution.
+Baseline preserved: **CorelDRAW 2021.5 x64, build `23.5.0.506` (Extended)**. The Phase 0 laboratory GMS and source fixture are preserved untouched. Historical fixture-only `RunMacro` evidence from Phase 0 does **not** authorize general production macro execution. Production native capabilities remain `installationDiscovery`, `readOnlyAttach`, `applicationMetadata`, and `documentEnumeration`.
 
-## Proposed qualification batches (each requires separate operator authorization)
+## Staged Native Qualification Sequence (Independently Approvable)
 
-| Gate | Target Capability | Disposable Fixture & Allowed Ops | Identity, Timeout & Recovery | Acceptance Criteria |
-|---|---|---|---|---|
-| **NQ-01** | `ArtworkTarget` hierarchy & `MVX-0043` multipage ownership | Disposable 2-page CDR; read-only page/layer/master enumeration | Verify PID/HWND/start-time + unique `Layer.Page` & master exclusion; no `SERVERCALL_RETRYLATER` mutation retry | Unique ownership proven across reorder/delete/closure; stale handle refused (`NOT_DISPATCHED`) |
-| **NQ-02** | `MVX-0035` VBE project identity & `MVX-0036` callable discovery | Isolated lab GMS; read-only VBIDE + GMS path/digest match | Exact VBIDE-to-GMS path proof required before component inspection; 5s timeout | Mismatch/protected/ambiguous cases fail closed; discovery grants zero execution rights |
-| **NQ-03** | `MVX-0037` GMS round-trip & `MVX-0038` scratch GMS management | Disposable copy of lab GMS; save/reopen/compare | Verify original GMS hash unchanged; no `GlobalMacros` writes; `UNKNOWN` stops sequence | Component kinds, encoding, `.frm`/`.frx` pairs match; lossy cases documented |
-| **NQ-04** | `MVX-0045` Production native execution authorization | Disposable 1-page CDR + source-verified lab callable | Live Rust `execute_native` grant + explicit operator consent + `ArtworkTarget`; no replay on `UNKNOWN` | Authorized run succeeds; revoked/expired/mismatched/stale target refused (`NOT_DISPATCHED`) |
+### Stage 1 (`NQ-01`): Read-only environment and installation preflight
+- **Exact CorelDRAW operations**: Registry/install census discovery and non-activating COM health check (`GetHealth`, `DiscoverInstallations`).
+- **Required product version & build**: CorelDRAW 2021.5 x64 `23.5.0.506` (Extended).
+- **Required user preparation**: None (no CorelDRAW window required).
+- **Exact disposable fixtures**: None.
+- **Expected process & document inventory**: `CorelDRW.exe` count `0` (or unchanged if already open); `Documents.Count = 0` or unchanged.
+- **Ownership & identity checks**: Exact executable path, file version `23.5.0.506`, and out-of-process `MacroVix.Bridge.exe` PID/proof verification.
+- **Expected side effects / Mutation limits**: Zero mutations; read-only discovery only.
+- **Timeout behavior**: 5,000 ms IPC timeout; fail closed.
+- **Cleanup & Recovery**: Dispose bridge process; no document/GMS cleanup needed.
+- **Stop conditions**: Version mismatch, unexpected running `CorelDRW.exe` spawn, or bridge crash.
+- **Acceptance criteria**: Deterministic census matches `23.5.0.506` with zero COM activation.
+
+### Stage 2 (`NQ-02`): `ArtworkTarget` hierarchy and ownership validation (`MVX-0043`)
+- **Exact CorelDRAW operations**: Attach read-only, enumerate `Documents`, `Pages`, `Layers`, `MasterPage`, and verify `ArtworkTarget` handle binding.
+- **Required product version & build**: `23.5.0.506` (Extended).
+- **Required user preparation**: Authorized read-only attach session; operator closes unrelated production `.cdr` files.
+- **Exact disposable fixtures**: Disposable 2-page `.cdr` created in scratch directory.
+- **Expected process & document inventory**: Single `CorelDRW.exe` PID; exactly 1 disposable `.cdr` open.
+- **Ownership & identity checks**: Verify PID, `MainWindowHandle`, process start time, `Document` identity, `Layer.Page` ownership, and master-layer exclusion.
+- **Expected side effects / Mutation limits**: Read-only enumeration only; zero artwork mutations.
+- **Timeout behavior**: 5,000 ms read timeout; no `SERVERCALL_RETRYLATER` mutation retry.
+- **Cleanup & Recovery**: Close disposable `.cdr` without saving; release COM RCWs.
+- **Stop conditions**: Stale handle accepted, master layer misclassified, or cross-document bleed.
+- **Acceptance criteria**: Reorder/delete/close invalidates stale `ArtworkTarget` (`NOT_DISPATCHED`).
+
+### Stage 3 (`NQ-03`): VBE project identity investigation (`MVX-0035`)
+- **Exact CorelDRAW operations**: Read-only `Application.VBE.VBProjects` enumeration and `FileName` / `Protection` inspection.
+- **Required product version & build**: `23.5.0.506` (Extended) with VBE access enabled.
+- **Required user preparation**: Confirm Trust Center / VBA availability; no production GMS open.
+- **Exact disposable fixtures**: Copy of Phase 0 laboratory `.gms` in isolated scratch folder (original preserved).
+- **Expected process & document inventory**: Single `CorelDRW.exe`; zero production documents.
+- **Ownership & identity checks**: Exact VBIDE `VBProject.FileName` to `.gms` path + SHA-256 digest match before component listing.
+- **Expected side effects / Mutation limits**: Read-only; locked/protected projects fail closed without bypass.
+- **Timeout behavior**: 5,000 ms; timeout aborts read without retry.
+- **Cleanup & Recovery**: Unload scratch GMS; verify original Phase 0 lab GMS hash unchanged.
+- **Stop conditions**: Protected project inspection attempt, ambiguous project name collision, or original lab GMS modification.
+- **Acceptance criteria**: Exact path/digest proof succeeds; mismatched/protected cases fail closed.
+
+### Stage 4 (`NQ-04`): General callable discovery (`MVX-0036`)
+- **Exact CorelDRAW operations**: Read-only `VBComponents` and `CodeModule` signature scan on identity-verified scratch GMS.
+- **Required product version & build**: `23.5.0.506` (Extended).
+- **Required user preparation**: Stage 3 passed.
+- **Exact disposable fixtures**: Scratch copy of Phase 0 lab `.gms` with known `Sub` / `Function` signatures.
+- **Expected process & document inventory**: Single `CorelDRW.exe`; scratch GMS only.
+- **Ownership & identity checks**: Re-verify `VBProject` identity + module digest prior to signature extraction.
+- **Expected side effects / Mutation limits**: Zero code edits, zero execution; discovery grants zero execution rights.
+- **Timeout behavior**: 5,000 ms per project scan.
+- **Cleanup & Recovery**: Release VBIDE COM references; discard scratch GMS.
+- **Stop conditions**: Any execution trigger or undocumented GMS binary write.
+- **Acceptance criteria**: Extracted callables match known fixture signatures 100%.
+
+### Stage 5 (`NQ-05`): Disposable GMS round-trip qualification (`MVX-0037`)
+- **Exact CorelDRAW operations**: Export/import VB components (`.bas`, `.cls`, `.frm`/`.frx`) on a disposable scratch `.gms`, save, reopen, and diff.
+- **Required product version & build**: `23.5.0.506` (Extended).
+- **Required user preparation**: Stages 3–4 passed.
+- **Exact disposable fixtures**: Disposable scratch `.gms` copy; original Phase 0 lab GMS untouched.
+- **Expected process & document inventory**: Single `CorelDRW.exe`; zero `GlobalMacros.gms` writes.
+- **Ownership & identity checks**: Target `.gms` path must resolve inside MacroVix scratch dir; never `GlobalMacros`.
+- **Expected side effects / Mutation limits**: Only disposable scratch `.gms` modified.
+- **Timeout behavior**: 15,000 ms; `UNKNOWN` stops sequence immediately.
+- **Cleanup & Recovery**: Delete scratch `.gms` after diff; verify original lab GMS & `GlobalMacros.gms` SHA-256 unchanged.
+- **Stop conditions**: Missing `.frx` pair, encoding corruption, or `GlobalMacros` touch.
+- **Acceptance criteria**: Component kinds, encodings, and `.frm`/`.frx` pairs round-trip deterministically; lossy cases documented.
+
+### Stage 6 (`NQ-06`): Controlled GMS management (`MVX-0038`)
+- **Exact CorelDRAW operations**: Create, load, and unload disposable scratch `.gms` via documented `GMSManager` / VBIDE APIs.
+- **Required product version & build**: `23.5.0.506` (Extended).
+- **Required user preparation**: Stage 5 passed.
+- **Exact disposable fixtures**: New disposable scratch `.gms` in temp workspace.
+- **Expected process & document inventory**: Single `CorelDRW.exe`; scratch `.gms` loaded then unloaded.
+- **Ownership & identity checks**: Path containment + SHA-256 baseline check on `GlobalMacros.gms`.
+- **Expected side effects / Mutation limits**: Restricted to scratch `.gms`; no user profile GMS changes.
+- **Timeout behavior**: 15,000 ms; timeout enters `UNKNOWN` and halts.
+- **Cleanup & Recovery**: Unload and delete scratch `.gms`.
+- **Stop conditions**: Unload failure leaving orphan GMS, or `UNKNOWN` outcome.
+- **Acceptance criteria**: Clean load/unload lifecycle with zero residual state.
+
+### Stage 7 (`NQ-07`): Known-source native execution qualification (`MVX-0045`)
+- **Exact CorelDRAW operations**: Authorized `GMSManager.RunMacro` on source-verified disposable callable targeting disposable 1-page `.cdr`.
+- **Required product version & build**: `23.5.0.506` (Extended).
+- **Required user preparation**: Stages 1–6 passed; explicit operator consent + `execute_native` grant.
+- **Exact disposable fixtures**: Disposable 1-page `.cdr` + source-verified scratch `.gms` callable.
+- **Expected process & document inventory**: Single `CorelDRW.exe`, 1 disposable `.cdr`, 1 scratch `.gms`.
+- **Ownership & identity checks**: Live `execute_native` grant + explicit consent + valid `ArtworkTarget` + callable digest match.
+- **Expected side effects / Mutation limits**: Strictly bounded to disposable 1-page `.cdr`.
+- **Timeout behavior**: Bounded `timeoutMs`; timeout/cancel after dispatch -> `UNKNOWN` (`recoveryRequired = true`, no auto-retry).
+- **Cleanup & Recovery**: Close disposable `.cdr` without saving; reconcile any `UNKNOWN` state manually.
+- **Stop conditions**: Revoked/expired/mismatched/stale target accepted, or unverified side effect.
+- **Acceptance criteria**: Authorized run succeeds; revoked, expired, mismatched, and stale targets refused (`NOT_DISPATCHED`).
+
+### Stage 8 (`NQ-08`): Native batch execution feasibility
+- **Exact CorelDRAW operations**: Sequential bounded batch (e.g. 3 disposable `.cdr` files) using Stage 7 callable + collision policy (`fail`/`skip`/`overwriteWithApproval`).
+- **Required product version & build**: `23.5.0.506` (Extended).
+- **Required user preparation**: Stage 7 passed; explicit batch confirmation.
+- **Exact disposable fixtures**: 3 disposable `.cdr` files + scratch output directory.
+- **Expected process & document inventory**: Single `CorelDRW.exe`; max 1 active document per step, bounded `<= 256` items.
+- **Ownership & identity checks**: Per-item `ArtworkTarget` / path containment + live `execute_native` grant re-checked before each item.
+- **Expected side effects / Mutation limits**: Scratch output dir only; collision policy enforced.
+- **Timeout behavior**: Per-item timeout; any `UNKNOWN` halts remaining batch items immediately without auto-retry.
+- **Cleanup & Recovery**: Close all disposable `.cdr` files; remove scratch outputs.
+- **Stop conditions**: Output collision overwrite without approval, or auto-retry after `UNKNOWN`.
+- **Acceptance criteria**: Partial failure reporting, cancellation, and collision policies behave deterministically.

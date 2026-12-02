@@ -88,6 +88,11 @@ pub fn dispatch_workflow_mock(
             false,
             "Workflow contains unsupported offline node (script).".to_string(),
         ),
+        "unknown" => (
+            "UNKNOWN".to_string(),
+            true,
+            "Workflow dispatch outcome uncertain; reconciliation required.".to_string(),
+        ),
         _ => (
             "FAILED".to_string(),
             false,

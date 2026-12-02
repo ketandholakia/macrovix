@@ -5,11 +5,11 @@ pub mod mock_runtime;
 pub mod state;
 pub mod workflow_dispatch;
 
-use limits::{MAX_CONCURRENT_EXECUTIONS, MAX_HISTORY_RUNS};
+use limits::{MAX_CONCURRENT_EXECUTIONS, MAX_HISTORY_RUNS, MAX_PENDING_QUEUE};
 use macrovix_protocol::execution::{ExecutionRequest, ExecutionResult};
 use mock_runtime::{MockRuntimeProvider, RuntimeProvider};
 use state::ExecutionAuthContext;
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::atomic::AtomicBool;
 
 #[derive(Debug, Default)]
@@ -17,11 +17,17 @@ pub struct ExecutionManager {
     active_runs: usize,
     recovery_blocked: bool,
     history: VecDeque<ExecutionResult>,
+    seen_execution_ids: BTreeSet<String>,
+    pending_queue: VecDeque<String>,
 }
 
 impl ExecutionManager {
     pub fn active_runs(&self) -> usize {
         self.active_runs
+    }
+
+    pub fn pending_count(&self) -> usize {
+        self.pending_queue.len()
     }
 
     pub fn recovery_blocked(&self) -> bool {
@@ -30,6 +36,35 @@ impl ExecutionManager {
 
     pub fn history(&self) -> &VecDeque<ExecutionResult> {
         &self.history
+    }
+
+    pub fn enqueue(&mut self, execution_id: &str) -> Result<(), &'static str> {
+        if self.seen_execution_ids.contains(execution_id)
+            || self.pending_queue.iter().any(|id| id == execution_id)
+        {
+            return Err("Duplicate execution identifier rejected.");
+        }
+        if self.pending_queue.len() >= MAX_PENDING_QUEUE {
+            return Err("Execution queue saturated (max 16 pending runs).");
+        }
+        self.pending_queue.push_back(execution_id.to_string());
+        Ok(())
+    }
+
+    pub fn dequeue(&mut self) -> Option<String> {
+        self.pending_queue.pop_front()
+    }
+
+    pub fn acquire_slot(&mut self) -> Result<(), &'static str> {
+        if self.active_runs >= MAX_CONCURRENT_EXECUTIONS {
+            return Err("Maximum concurrent executions (2) reached.");
+        }
+        self.active_runs += 1;
+        Ok(())
+    }
+
+    pub fn release_slot(&mut self) {
+        self.active_runs = self.active_runs.saturating_sub(1);
     }
 
     pub fn reconcile_recovery(&mut self, operator_confirmed: bool) -> Result<(), &'static str> {
@@ -49,13 +84,14 @@ impl ExecutionManager {
         if self.recovery_blocked {
             return Err("Execution blocked until unresolved UNKNOWN outcome is reconciled.");
         }
-        if self.active_runs >= MAX_CONCURRENT_EXECUTIONS {
-            return Err("Maximum concurrent executions (2) reached.");
+        if self.seen_execution_ids.contains(&request.execution_id) {
+            return Err("Duplicate execution identifier rejected.");
         }
-        self.active_runs += 1;
+        self.acquire_slot()?;
+        self.seen_execution_ids.insert(request.execution_id.clone());
         let provider = MockRuntimeProvider;
         let result = provider.execute(request, auth, cancel);
-        self.active_runs = self.active_runs.saturating_sub(1);
+        self.release_slot();
 
         if result.recovery_required {
             self.recovery_blocked = true;

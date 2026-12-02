@@ -96,6 +96,26 @@ impl MockDebugAdapter {
         })
     }
 
+    pub fn set_breakpoints(
+        &mut self,
+        session_id: &str,
+        breakpoints: Vec<BreakpointSpec>,
+    ) -> Result<DebugSessionStatus, &'static str> {
+        if breakpoints.len() > MAX_BREAKPOINTS {
+            return Err("Breakpoint limit (128) exceeded.");
+        }
+        {
+            let Some(session) = self.sessions.get_mut(session_id) else {
+                return Err("Unknown or terminated debug session.");
+            };
+            if session.state == "terminated" {
+                return Err("Debug session already terminated.");
+            }
+            session.breakpoints = breakpoints;
+        }
+        self.refresh_variables(session_id, "Updated mock breakpoints.")
+    }
+
     pub fn step(&mut self, request: &DebugStepRequest) -> Result<DebugSessionStatus, &'static str> {
         let Some(session) = self.sessions.get_mut(&request.session_id) else {
             return Err("Unknown or terminated debug session.");
@@ -122,7 +142,37 @@ impl MockDebugAdapter {
                 self.sessions.remove(&request.session_id);
                 Ok(status)
             }
+            "pause" => {
+                if session.state == "paused" {
+                    return Err("Debug session is already paused.");
+                }
+                session.state = "paused".to_string();
+                self.refresh_variables(request.session_id.as_str(), "Paused mock debug session.")
+            }
+            "continue" => {
+                session.step_index += 1;
+                if let Some(bp) = session.breakpoints.first().cloned() {
+                    session.state = "paused".to_string();
+                    if let Some(top) = session.frames.first_mut() {
+                        top.source_path = bp.source_path;
+                        top.line = bp.line;
+                    }
+                    self.refresh_variables(
+                        request.session_id.as_str(),
+                        "Continued to next mock breakpoint.",
+                    )
+                } else {
+                    session.state = "running".to_string();
+                    self.refresh_variables(
+                        request.session_id.as_str(),
+                        "Running mock debug session.",
+                    )
+                }
+            }
             "stepInto" => {
+                if session.state != "paused" {
+                    return Err("Debug session must be paused to step.");
+                }
                 session.step_index += 1;
                 if session.frames.len() < MAX_STACK_FRAMES {
                     session.frames.insert(
@@ -138,23 +188,24 @@ impl MockDebugAdapter {
                 self.refresh_variables(request.session_id.as_str(), "Stepped into mock helper.")
             }
             "stepOut" => {
+                if session.state != "paused" {
+                    return Err("Debug session must be paused to step.");
+                }
                 session.step_index += 1;
                 if session.frames.len() > 1 {
                     session.frames.remove(0);
                 }
                 self.refresh_variables(request.session_id.as_str(), "Stepped out to caller frame.")
             }
-            "stepOver" | "pause" | "continue" => {
+            "stepOver" => {
+                if session.state != "paused" {
+                    return Err("Debug session must be paused to step.");
+                }
                 session.step_index += 1;
                 if let Some(top) = session.frames.first_mut() {
                     top.line += 1;
                 }
-                let msg = if request.action == "continue" {
-                    "Continued to next mock breakpoint."
-                } else {
-                    "Stepped over in mock frame."
-                };
-                self.refresh_variables(request.session_id.as_str(), msg)
+                self.refresh_variables(request.session_id.as_str(), "Stepped over in mock frame.")
             }
             _ => Err("Unsupported debug step action."),
         }

@@ -2,17 +2,39 @@
 
 Status: **PROPOSED — NOT INSTALLED, NOT ACTIVATED.**
 
-## 1. Proposed external runtimes and debug adapters
+## 1. Runtime & Debugger Adapter Reconciliation
 
-| Runtime | Executable / Adapter | Proposed Version | Distribution & License | Supply-Chain & Fingerprinting |
-|---|---|---|---|---|
-| **.NET (C# / VB.NET)** | `dotnet.exe` + `netcoredbg` | `.NET 10.0.404` (pinned `global.json`) + `netcoredbg` (MIT, pinned release) | Microsoft Official / Samsung MIT release | Absolute path pin, Authenticode / SHA-256 verification, no `PATH` lookup |
-| **Python** | `python.exe` + `debugpy` | `Python 3.12.x` + `debugpy` (MIT, pinned wheel hash) | python.org / PyPI hash-locked | Absolute path pin, SHA-256 verification, isolated `-I -s` flags |
-| **JavaScript** | `node.exe` + built-in `--inspect` | `Node v26.13.1` (pinned `package.json`, MIT) | Official Node.js x64 | Absolute path pin, SHA-256 verification, `--frozen-lockfile` |
+Per [PHASE_05_PLAN.md](PHASE_05_PLAN.md), Phase 5 authorizes external workers only for **.NET**, **Python**, and **JavaScript (Node.js)**. **PowerShell execution is NOT proposed or authorized** as a Phase 5 runtime capability.
 
-## 2. Process containment, isolation, and limitations
+Application runtimes and debugger adapters are kept strictly distinct:
 
-- **Process creation & containment**: `CREATE_SUSPENDED` + Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, memory cap, active process limit), restricted inherited handles (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`), sanitized environment (no inherited user/cloud credentials).
-- **Filesystem & Network**: Brokered SDK mode accesses workspace files via Rust `ProjectService` only; trusted unrestricted scripts require explicit operator consent and `Trusted` workspace.
-- **Timeout, cancellation, and recovery**: Cooperative cancel token + hard `timeoutMs` (`<= 300,000` ms) -> `TerminateJobObject` with PID/start-time termination witness. Interrupted runs enter `UNKNOWN` if external side effects are unconfirmed.
-- **Explicit limitation**: A pinned executable and Windows Job Object **do not** constitute a security sandbox for arbitrary user scripts; untrusted code must never be run without explicit operator trust and consent.
+| Tier | Runtime | Executable / Adapter | Exact Pinned Version | Official Distribution Source | License & Redistribution | Fingerprint & Supply-Chain Verification | Required Dependencies |
+|---|---|---|---|---|---|---|---|
+| **Runtime** | **.NET (C# / VB.NET)** | `dotnet.exe` | `.NET 10.0.404` (`global.json` pinned) | Microsoft Official (`dotnet.microsoft.com`) | MIT / .NET Runtime; user-installed SDK (not bundled in repo) | Absolute path pin, Authenticode signature + SHA-256 verification; zero `PATH` lookup | None in `Cargo.toml` / `package.json` |
+| **Adapter** | **.NET DAP** | `netcoredbg` | Pinned release tag (e.g. `3.1.2-1054`) | Samsung `github.com/Samsung/netcoredbg` | MIT; optional sidecar download with SHA-256 manifest | Absolute path pin + SHA-256 digest check against pinned manifest | None until `T5-05` |
+| **Runtime** | **Python** | `python.exe` | `Python 3.12.x` x64 (exact build pinned at activation) | `python.org` Official Windows x64 | PSF License; user-installed, not redistributed | Absolute path pin, Authenticode + SHA-256 verification; `-I -s -E` isolated flags | None in workspace |
+| **Adapter** | **Python DAP** | `debugpy` | Hash-pinned wheel (`debugpy==1.8.x`) | PyPI (`pypi.org/project/debugpy`) | MIT; installed only in isolated venv via `--require-hashes` | Wheel SHA-256 hash lock + venv integrity check | Isolated venv only |
+| **Runtime** | **JavaScript** | `node.exe` | `Node v26.13.1` x64 (pinned `package.json` `engines`) | `nodejs.org` Official Windows x64 | MIT; user-installed, not redistributed | Absolute path pin, Authenticode + SHA-256 verification; `--frozen-lockfile` | None new |
+| **Adapter** | **JS DAP** | Built-in `--inspect` + DAP bridge | Bundled with `Node v26.13.1` | Official Node.js binary | MIT | Inherits pinned `node.exe` signature + loopback-only `--inspect=127.0.0.1:0` | None new |
+
+## 2. Worker Protocol & Process Containment
+
+- **Proposed Worker Protocol**: Versioned JSON-RPC 2.0 over anonymous stdin/stdout pipes (or authenticated named pipe for DAP), carrying `schemaVersion: 1`, `executionId`, `sessionId`, `generation`, and bounded frames matching [runtime.schema.json](../contracts/runtime.schema.json).
+- **Process Creation & Termination Strategy**: Launched via `CreateProcessW` with `CREATE_SUSPENDED`, assigned to a newly created Windows Job Object before `ResumeThread`, and terminated via `TerminateJobObject` on timeout, cancellation, or owner exit.
+- **Windows Job Object Containment**: `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, `JOB_OBJECT_LIMIT_ACTIVE_PROCESS` (bounded child count), per-job memory commit limit, and `JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION`.
+- **Restricted Handle Inheritance**: `STARTUPINFOEXW` with `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` permitting **only** the worker's stdin, stdout, and stderr pipe handles; all database, IPC, and Tauri handles remain non-inheritable.
+- **Filesystem Access Boundaries**:
+  - *Brokered SDK mode*: worker has no direct workspace write authority; document/project reads/writes go through Rust `ProjectService` over the worker protocol.
+  - *Direct script mode*: requires `Trusted` workspace, live `execute_runtime` grant, and explicit operator confirmation; working directory pinned to workspace root.
+- **Network Access Boundaries**: No outbound network capability is granted by MacroVix; DAP `--inspect` / `debugpy` bind strictly to `127.0.0.1` ephemeral ports.
+- **Environment & Credential Isolation**: Built from an explicit allowlisted environment block (`SystemRoot`, `TEMP`, `TMP`, runtime-specific isolated home); parent user environment, cloud credentials, Git tokens, and `PATH` are stripped.
+- **Execution Authorization**: Requires `Trusted` workspace + live `execute_runtime` grant (distinct from `execute_mock`, `execute_native`, and `workbench_write`) + explicit operator confirmation.
+- **Timeout & Cancellation Behavior**: Cooperative cancel token checked first; hard `timeoutMs` (`1..=300,000` ms) triggers `TerminateJobObject`.
+- **Descendant Termination Evidence**: Records root PID, process creation timestamp (`FILETIME`), Job Object active-process count (`0` after termination), and exit code witness before releasing the slot.
+- **Recovery After Owner Termination**: Any worker active when MacroVix exits or crashes is reconciled on startup as `lifecycle = "unknown"`, `rpcOutcome = "UNKNOWN"`, `recoveryRequired = true`, blocking subsequent runs without automatic replay until operator reconciliation.
+
+## 3. Process Containment vs. Security Sandboxing (Explicit Limitation)
+
+> [!IMPORTANT]
+> **A pinned executable and a Windows Job Object provide process lifecycle containment, NOT security sandboxing.**
+> Arbitrary Python, Node.js, or .NET user scripts running under the user's Windows token retain OS-level filesystem and network capabilities available to that user account (including reading/writing accessible user files or opening sockets). Untrusted workspaces MUST NEVER execute external runtime workers; external execution is restricted to `Trusted` workspaces with explicit operator consent and a live `execute_runtime` grant.
