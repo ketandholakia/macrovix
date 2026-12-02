@@ -1,6 +1,9 @@
 # Phase 4 — Exit review
 
-Status: **NO-GO (T4-12 IN PROGRESS)** — `T4-01`..`T4-11` accepted; Phase 4 formal closure and [ADR-040](adr/ADR-040.md) remain **pending interactive operator desktop-shutdown qualification** (`scripts/verify.ps1` and `scripts/clean-checkout-verify.ps1`). Phase 5 is **not** authorized.
+Status: **FINAL — Phase 4 COMPLETE** (accepted 2026-12-02, [ADR-040](adr/ADR-040.md));
+**GO FOR PHASE 5 PLANNING.** Phase 5 implementation has not started.
+
+Final qualified Phase 4 commit: `cc33d9b7280da4078c0743b985a443c7c901739b`.
 
 ## Scope delivered (`T4-01`..`T4-12`)
 
@@ -24,7 +27,11 @@ Status: **NO-GO (T4-12 IN PROGRESS)** — `T4-01`..`T4-11` accepted; Phase 4 for
 - **Real-window acceptance**: `visual-acceptance.mjs` **11/11 PASS** (screenshots `docs/evidence/phase-04/form-designer.png`, `workflow-designer.png`); preserved baselines: `desktop-workbench.mjs` **71/71**, `git-inspection-acceptance.mjs` **6/6**, `git-mutation-acceptance.mjs` **19/19**, `desktop-ui.mjs` PASS, `desktop-mock.mjs` PASS.
 - **Contracts & Frontend**: `Test-Phase04Contracts.ps1` PASS, `pnpm lint` PASS, `pnpm typecheck` PASS, `pnpm test` (`@macrovix/protocol` 13/13, `@macrovix/studio` 42/42) PASS, `MacroVix.Protocol.Tests` PASS (`dotnet build -warnaserror` 0 warnings).
 - **Rust workspace**: `cargo fmt --all --check` PASS, `cargo clippy --locked --workspace --all-targets -- -D warnings` PASS, `cargo test --locked --workspace` PASS (`database` 5, `ipc-client` 1+11 ignored [10/10 via `--ignored`], `platform-core` 14, `protocol` 6, `security` 4, `vba-language` 56, `workbench` 155+1 ignored, `workflow-engine` 6), `cargo test --locked -p macrovix-studio` **30/30 PASS**.
-- **Fresh-clone & shutdown diagnosis (`72d758c` vs `69036ff`)**: Controlled comparison in Antigravity's background PowerShell environment showed **both** Phase 3 (`72d758c`: `MainWindowHandle=32706044`, `MainWindowTitle=''`, `CloseMainWindow=True`, `WaitForExit(10000)=False`) and Phase 4 (`69036ff`: `MainWindowHandle=55121798`, `MainWindowTitle=''`, `CloseMainWindow=True`, `WaitForExit(5000)=False`) fail identically at `scripts/desktop-smoke.ps1:70`. There is no Phase 4 application regression; `scripts/desktop-smoke.ps1` requires an interactive Windows desktop terminal. `T4-12` remains **IN PROGRESS** until the operator runs `scripts/verify.ps1` and `scripts/clean-checkout-verify.ps1` interactively.
+- **Operator-executed interactive T4-12 qualification (`cc33d9b7280da4078c0743b985a443c7c901739b`, PowerShell 7.7.0)**:
+  - `scripts/desktop-smoke.ps1`: **PASS** (`Window title: MacroVix Studio`, `PID: 22784`, `Window rectangle: 976x689 at 182,182`, `exit-code=0`, `exited=True`, `PASS desktop smoke: window startup, evidence capture and clean shutdown`).
+  - `pwsh -NoProfile -File scripts/verify.ps1`: **exit 0** (supply-chain policy, `@macrovix/protocol` 13/13, `@macrovix/studio` 42/42, Phase 1/4 schema fixtures, C# fixtures & `.NET` build, `desktop-ui.mjs`, `desktop-mock.mjs`, Rust fmt/clippy/workspace tests, cross-process IPC 10 passed / 0 failed / 2 filtered out).
+  - `pwsh -NoProfile -File scripts/clean-checkout-verify.ps1 -Commit cc33d9b7280da4078c0743b985a443c7c901739b`: **exit 0** (`PASS clean-checkout verification: commit cc33d9b7280da4078c0743b985a443c7c901739b, doctor + full pipeline exit 0, tree clean`).
+- **Environment note (Antigravity background shell)**: Controlled comparison showed both Phase 3 (`72d758c`) and Phase 4 (`69036ff`) fail `scripts/desktop-smoke.ps1` inside Antigravity's background PowerShell execution context (`MainWindowTitle=''`), while interactive Windows desktop PowerShell passes cleanly. Future desktop-smoke qualification runs must be executed in an interactive Windows desktop session.
 - **Post-review Rust hardening**: `workbench_save_document` now enforces Rust Form/Workflow IR validation on `.form.json` / `.workflow.json` saves (`visual_documents_cannot_bypass_validation_on_save` PASS); `workflow_simulate` enforces a bounded 2-slot `SIMULATION_SEMAPHORE` (`macrovix-studio` **31/31 PASS**).
 
 ## Native exclusions & deferred items
@@ -33,4 +40,4 @@ Status: **NO-GO (T4-12 IN PROGRESS)** — `T4-01`..`T4-11` accepted; Phase 4 for
 
 ## Recommendation
 
-**NO-GO for formal Phase 4 closure** until `T4-12` (`scripts/verify.ps1` and `scripts/clean-checkout-verify.ps1` including `scripts/desktop-smoke.ps1`) exits **0** in an interactive Windows desktop PowerShell 7.5+ session. Do not start Phase 5.
+Phase 4 exit criteria are met within the approved standalone visual-automation scope. **GO** for closing Phase 4 ([ADR-040](adr/ADR-040.md)) and beginning **Phase 5 planning** (not implementation).

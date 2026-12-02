@@ -1,6 +1,6 @@
 # Phase 4 — Visual forms and workflows checklist
 
-Status: **T4-12 IN PROGRESS (NO-GO for formal closure).** `T4-01`..`T4-11` accepted; active production ACL is **33** (`main` window only). Closure awaits interactive operator `scripts/verify.ps1` and `scripts/clean-checkout-verify.ps1` qualification. See [PHASE_04_EXIT_REVIEW.md](PHASE_04_EXIT_REVIEW.md) and proposed [ADR-040](adr/ADR-040.md).
+Status: **COMPLETE (closed 2026-12-02, [ADR-040](adr/ADR-040.md)).** `T4-01`..`T4-12` complete; active production ACL is **33** (`main` window only). See [PHASE_04_EXIT_REVIEW.md](PHASE_04_EXIT_REVIEW.md).
 
 ## Planning deliverables
 
@@ -22,4 +22,4 @@ Status: **T4-12 IN PROGRESS (NO-GO for formal closure).** `T4-01`..`T4-11` accep
 - [x] T4-09 Typed Action Recording model & mock-to-workflow normalization.
 - [x] T4-10 Proposed Tauri commands & permission-diff gate (approved `29 -> 33` `main`-window ACL: `form_validate`, `form_resolve_events`, `workflow_validate`, `workflow_simulate`; `macrovix-studio` 30/30 PASS).
 - [x] T4-11 Real-window desktop acceptance extension (`visual-acceptance.mjs` **11/11**, `desktop-workbench.mjs` **71/71**, `git-inspection-acceptance.mjs` **6/6**, `git-mutation-acceptance.mjs` **19/19**, `desktop-ui.mjs` PASS, `desktop-mock.mjs` PASS).
-- [ ] T4-12 Full regression, fresh-clone verification, and Phase 4 exit review (**IN PROGRESS**: `desktop-smoke.ps1` failed in Antigravity shell identically to Phase 3 `72d758c`; awaits interactive operator verification of `scripts/verify.ps1` and `scripts/clean-checkout-verify.ps1`).
+- [x] T4-12 Full regression, fresh-clone verification, and Phase 4 exit review (Operator interactive PowerShell 7.7.0 run at `cc33d9b7280da4078c0743b985a443c7c901739b`: `scripts/verify.ps1` exit **0**, `desktop-smoke.ps1` PASS PID 22784, `clean-checkout-verify.ps1` exit **0**; [PHASE_04_EXIT_REVIEW.md](PHASE_04_EXIT_REVIEW.md) and [ADR-040](adr/ADR-040.md) accepted).

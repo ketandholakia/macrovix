@@ -32,19 +32,20 @@ Exit gate: Version-aware diagnostics and completion — **satisfied**: 71 real-w
 Dependency: Phase 2 exit gate — **satisfied**.
 
 ## Phase 4 — Visual tools
-Status: **IN PROGRESS (`T4-01`..`T4-11` accepted; `T4-12` pending interactive desktop-shutdown qualification).** [PHASE_04_EXIT_REVIEW.md](PHASE_04_EXIT_REVIEW.md) records **NO-GO** for formal closure until `scripts/verify.ps1` and `scripts/clean-checkout-verify.ps1` exit 0 interactively; [ADR-040](adr/ADR-040.md) remains proposed. Phase 5 is not authorized.
+Status: **COMPLETE** (closed 2026-12-02; see [ADR-040](adr/ADR-040.md) and [PHASE_04_EXIT_REVIEW.md](PHASE_04_EXIT_REVIEW.md)).
 Scope: Form IR/runtime, graph editor/interpreter.
 
-Exit gate: Validated visual automation (`T4-01`..`T4-11` verified; `T4-12` full `verify.ps1` / `clean-checkout-verify.ps1` pending interactive run).
+Exit gate: Validated visual automation — **satisfied**: 11/11 visual acceptance, 71/71 workbench, 6/6 Git inspection, 19/19 Git mutation, 31/31 Studio ACL (33 entries), operator interactive `verify.ps1` & `clean-checkout-verify.ps1` (`cc33d9b`) exit 0.
 
 Dependency: Phase 3 exit gate — **satisfied**.
 
 ## Phase 5 — Professional runtimes
+Status: **PLANNING** (authorized 2026-12-02; implementation not started). See [PHASE_05_PLAN.md](PHASE_05_PLAN.md).
 Scope: Python/VB.NET/JS, DAP, batch, verified GMS.
 
 Exit gate: Runtime and debugger qualification.
 
-Dependency: Phase 4 exit gate.
+Dependency: Phase 4 exit gate — **satisfied**.
 
 ## Phase 6 — AI
 Scope: Provider adapters, context, tools, diff approval.

@@ -1,8 +1,8 @@
-# Current task - Phase 4 T4-12 qualification (Phase 4 NO-GO, Phase 5 not started)
+# Current task - Phase 5 planning (Phase 4 CLOSED)
 
-**Phase 0–3 COMPLETE. Phase 4 `T4-01`..`T4-11` accepted; `T4-12` IN PROGRESS (NO-GO for formal closure until interactive `scripts/verify.ps1` and `scripts/clean-checkout-verify.ps1` pass). [ADR-040](adr/ADR-040.md) remains proposed. Active production ACL is 33 (`main` window only).**
+**Phase 0–4 COMPLETE ([ADR-031](adr/ADR-031.md), [ADR-034](adr/ADR-034.md), [ADR-036](adr/ADR-036.md), [ADR-039](adr/ADR-039.md), [ADR-040](adr/ADR-040.md), closed 2026-12-02). Phase 5 PLANNING (implementation not started). Active production ACL is 33 (`main` window only).**
 
-**Next:** Operator interactive run of `scripts/verify.ps1` and `scripts/clean-checkout-verify.ps1` to qualify `scripts/desktop-smoke.ps1` graceful `WM_CLOSE` shutdown. Do not start Phase 5.
+**Active work:** Phase 5 planning only — [PHASE_05_PLAN.md](PHASE_05_PLAN.md), [PHASE_05_CHECKLIST.md](PHASE_05_CHECKLIST.md), and [PHASE_05_EVIDENCE.md](PHASE_05_EVIDENCE.md). **STOP at the Phase 5 implementation-plan approval gate.** Do not begin Phase 5 implementation, add dependencies, create migrations, expand the 33-entry ACL, or activate CorelDRAW without explicit operator approval.
 
 T3-07 delivered and verified: five approved read-only language commands (exact allowlist 18 → 23, main window, zero filesystem scope), Rust-side authorization, buffer-version and sequence-gated diagnostics, Monaco markers/completion/hover/signature/workspace symbols over the existing model registry, 54/54 real-window checks, `verify.ps1` exit 0, Phase 0 regression 141/141.
 

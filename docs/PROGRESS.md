@@ -1,6 +1,6 @@
 # MacroVix implementation progress
 
-**Phase 0: COMPLETE. Phase 1: COMPLETE (closed 2026-11-30, [ADR-034](adr/ADR-034.md)). Phase 2: COMPLETE (closed 2026-11-30, [ADR-036](adr/ADR-036.md)). Phase 3: COMPLETE (closed 2026-12-02, [ADR-039](adr/ADR-039.md)). Phase 4: IN PROGRESS (`T4-01`..`T4-11` accepted; `T4-12` pending interactive desktop-shutdown qualification; [PHASE_04_EXIT_REVIEW.md](PHASE_04_EXIT_REVIEW.md), proposed [ADR-040](adr/ADR-040.md)).**
+**Phase 0: COMPLETE. Phase 1: COMPLETE (closed 2026-11-30, [ADR-034](adr/ADR-034.md)). Phase 2: COMPLETE (closed 2026-11-30, [ADR-036](adr/ADR-036.md)). Phase 3: COMPLETE (closed 2026-12-02, [ADR-039](adr/ADR-039.md)). Phase 4: COMPLETE (closed 2026-12-02, [ADR-040](adr/ADR-040.md)). Phase 5: PLANNING ([PHASE_05_PLAN.md](PHASE_05_PLAN.md)).**
 
 | Date | Task | Result |
 |---|---|---|
@@ -55,5 +55,6 @@
 | 2026-12-02 | **Phase 3 closure & agent handover** | Operator formally accepted Phase 3 COMPLETE ([ADR-039](adr/ADR-039.md)) and authorized Phase 4 planning. Development agent transitioned from OpenCode (ChatGPT) to Google Antigravity at baseline `66b4861`. `scripts/doctor.ps1` verified PASS; [PHASE_04_PLAN.md](PHASE_04_PLAN.md), [PHASE_04_CHECKLIST.md](PHASE_04_CHECKLIST.md), and [PHASE_04_EVIDENCE.md](PHASE_04_EVIDENCE.md) prepared. |
 | 2026-12-02 | Phase 4 `T4-01`..`T4-09` | Reconciled Form/Workflow schemas + `visual.schema.json` + `tools/codegen/visual.mjs` (TS/Rust/C# fixtures PASS); implemented `crates/workbench/src/forms.rs` (2/2), `crates/workflow-engine` (4/4), and Studio Form & Workflow Designers (42/42 studio tests, `clippy -D warnings` 0, `cargo test --workspace` PASS). Active ACL remains **29**; stopped at [PHASE_04_T4_10_PERMISSION_PROPOSAL.md](PHASE_04_T4_10_PERMISSION_PROPOSAL.md). |
 | 2026-12-02 | Phase 4 `T4-10`..`T4-12` | Activated 4 visual commands (`29 -> 33` ACL, `macrovix-studio` 30/30 PASS); `visual-acceptance.mjs` **11/11 PASS** + `desktop-workbench.mjs` **71/71** + `git-inspection` **6/6** + `git-mutation` **19/19**; fresh-clone `69036ff` recorded; [PHASE_04_EXIT_REVIEW.md](PHASE_04_EXIT_REVIEW.md) & proposed [ADR-040](adr/ADR-040.md) recommend **GO** for Phase 4 exit / Phase 5 planning. |
+| 2026-12-02 | **Phase 4 closure & Phase 5 planning** | Operator interactive PowerShell 7.7.0 run at `cc33d9b` passed `desktop-smoke.ps1` (PID 22784), `scripts/verify.ps1` (exit 0), and `clean-checkout-verify.ps1` (exit 0). Phase 4 formally accepted COMPLETE ([ADR-040](adr/ADR-040.md)); [PHASE_05_PLAN.md](PHASE_05_PLAN.md), [PHASE_05_CHECKLIST.md](PHASE_05_CHECKLIST.md), and [PHASE_05_EVIDENCE.md](PHASE_05_EVIDENCE.md) prepared. |
 
 See [current task](CURRENT_TASK.md), [checklist](PHASE_00_CHECKLIST.md), [evidence](PHASE_00_EVIDENCE.md), and [session handoff](SESSION_HANDOFF.md).

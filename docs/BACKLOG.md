@@ -1,6 +1,6 @@
 # MacroVix — Backlog
 
-Status: Phase 0–3 COMPLETE ([ADR-031](adr/ADR-031.md), [ADR-034](adr/ADR-034.md), [ADR-036](adr/ADR-036.md), [ADR-039](adr/ADR-039.md)); Phase 4 IN PROGRESS (`T4-01`..`T4-11` accepted; `T4-12` pending interactive shutdown qualification). Native capabilities require qualification.
+Status: Phase 0–4 COMPLETE ([ADR-031](adr/ADR-031.md), [ADR-034](adr/ADR-034.md), [ADR-036](adr/ADR-036.md), [ADR-039](adr/ADR-039.md), [ADR-040](adr/ADR-040.md)); Phase 5 PLANNING ([PHASE_05_PLAN.md](PHASE_05_PLAN.md)). Native capabilities require qualification.
 
 | ID | Phase | Task | Status |
 |---|---|---|---|
@@ -21,10 +21,10 @@ Status: Phase 0–3 COMPLETE ([ADR-031](adr/ADR-031.md), [ADR-034](adr/ADR-034.m
 | MVX-0015 | 3 | Git and tests | **Complete** (T3-11..T3-14): contained read-only Git status/diff, authorized local stage/commit (ACL 29, [ADR-038](adr/ADR-038.md)), 71 workbench / 6 Git inspection / 19 Git mutation checks, fresh-clone `verify.ps1`. |
 | MVX-0016 | 4 | Form IR/runtime | **Complete (Phase 4 exit review)**: Form IR v1, Rust validator (`forms.rs` 4/4), static `WorkspaceIndex` event resolution, Form Designer, Property Inspector, allowlisted React Preview, `ProjectService` persistence. |
 | MVX-0017 | 4 | graph editor/interpreter | **Complete (Phase 4 exit review)**: `crates/workflow-engine` (6/6), bounded interpreter (`10,000` steps, `loop <= 1000`), typed action recording, Workflow Graph Designer, `visual-acceptance.mjs` (11/11). |
-| MVX-0018 | 5 | Python/VB.NET/JS | Planned |
-| MVX-0019 | 5 | DAP | Planned |
-| MVX-0020 | 5 | batch | Planned |
-| MVX-0021 | 5 | verified GMS | Planned |
+| MVX-0018 | 5 | Python/VB.NET/JS | Planning ([PHASE_05_PLAN.md](PHASE_05_PLAN.md)) |
+| MVX-0019 | 5 | DAP | Planning ([PHASE_05_PLAN.md](PHASE_05_PLAN.md)) |
+| MVX-0020 | 5 | batch | Planning ([PHASE_05_PLAN.md](PHASE_05_PLAN.md)) |
+| MVX-0021 | 5 | verified GMS | Planning ([PHASE_05_PLAN.md](PHASE_05_PLAN.md)) |
 | MVX-0022 | 6 | Provider adapters | Planned |
 | MVX-0023 | 6 | context | Planned |
 | MVX-0024 | 6 | tools | Planned |
