@@ -57,9 +57,6 @@ DROP TABLE authorization_grants;
 ALTER TABLE authorization_grants_0010 RENAME TO authorization_grants;
 ALTER TABLE runtime_consents_0010 RENAME TO runtime_consents;
 
-CREATE INDEX IF NOT EXISTS authorization_grants_lookup
-    ON authorization_grants(actor, workspace_id, scope);
-
 CREATE INDEX IF NOT EXISTS idx_runtime_consents_scope
     ON runtime_consents(workspace_id, project_id, runtime, expires_at);
 
