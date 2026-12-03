@@ -114,12 +114,28 @@ try {
   const noGrant = await w1.invoke("build_workspace_preview", { request: baseReq });
   assertCheck(!noGrant.ok, "Missing build_workspace grant (and execute_runtime misuse) refused");
 
-  // 2. Issue build_workspace grant -> preview succeeds
+  // 2. Issue build_workspace grant -> preview & actual multi-file C# compilation succeeds
   execFileSync(grantHelper, [w1.dbPath, "1", "build_workspace"], { stdio: "inherit" });
   const prevOk = await w1.invoke("build_workspace_preview", { request: baseReq });
   assertCheck(
     prevOk.ok && prevOk.data.generatedCsproj.includes("src/Program.cs") && prevOk.data.generatedCsproj.includes("src/Util.cs"),
     "Backend issued controlled C# build preview for multiple .cs files",
+  );
+  // Pre-restore offline SDK assets into disposable staging dir for --no-restore build
+  const stageDir1 = path.join(tmpdir(), "macrovix-stagef1-build", "sf1_b1");
+  await mkdir(stageDir1, { recursive: true });
+  await writeFile(path.join(stageDir1, "StageF1App.csproj"), prevOk.data.generatedCsproj);
+  execFileSync("dotnet", ["restore", path.join(stageDir1, "StageF1App.csproj"), "--nologo"], { cwd: stageDir1, stdio: "inherit" });
+  const runOk = await w1.invoke("build_workspace_run", {
+    request: { projectId, buildId: "sf1_b1", previewId: prevOk.data.previewId, operatorConfirmed: true },
+  });
+  assertCheck(
+    runOk.ok &&
+      runOk.data.lifecycle === "completed" &&
+      runOk.data.outputManifest?.dllSha256?.length === 64 &&
+      runOk.data.outputManifest?.runtimeconfigSha256?.length === 64 &&
+      runOk.data.outputManifest?.depsSha256?.length === 64,
+    "Actual multi-file C# compilation succeeded and returned verified output manifest",
   );
 
   // 3. Unconfirmed, fabricated, and source-modified builds refused

@@ -46,3 +46,30 @@ fn fresh_0011_has_authorization_grants_lookup_index_and_clean_integrity() {
     });
     let _ = std::fs::remove_file(&db_path);
 }
+
+#[test]
+fn modified_0010_checksum_is_rejected_by_sqlx_on_reopen() {
+    let db_path = temp_db_path("mismatch");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let store = Store::open(&db_path).await.unwrap();
+        // Simulate a database that had a different 0010 checksum recorded in _sqlx_migrations
+        // by inserting a mismatched checksum row in a fresh disposable DB? No, we test
+        // Store::open on a DB where version 10 has a different checksum:
+        sqlx::query("UPDATE _sqlx_migrations SET checksum = X'00010203' WHERE version = 10")
+            .execute(store.pool_handle())
+            .await
+            .unwrap();
+        store.close().await;
+
+        let reopened = Store::open(&db_path).await;
+        assert!(
+            reopened.is_err(),
+            "SQLx must reject mismatched migration 0010 checksum"
+        );
+    });
+    let _ = std::fs::remove_file(&db_path);
+}

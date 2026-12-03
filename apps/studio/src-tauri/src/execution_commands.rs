@@ -2235,6 +2235,164 @@ pub async fn batch_run(
     batch_run_inner(&studio, request).await
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchExternalItemInput {
+    pub item_id: String,
+    pub runtime: String,
+    pub entry_point: String,
+    pub timeout_ms: u32,
+    pub arguments_summary: String,
+    pub broker_output_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchExternalRunInput {
+    pub project_id: String,
+    pub batch_id: String,
+    pub max_concurrency: usize,
+    pub operator_confirmed: bool,
+    pub collision_policy: String,
+    pub existing_outputs: Vec<String>,
+    pub items: Vec<BatchExternalItemInput>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchExternalItemOutcomeDto {
+    pub item_id: String,
+    pub runtime: String,
+    pub lifecycle: String,
+    pub rpc_outcome: String,
+    pub recovery_required: bool,
+    pub error_code: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchExternalRunOutput {
+    pub batch_id: String,
+    pub halted_on_unknown: bool,
+    pub outcomes: Vec<BatchExternalItemOutcomeDto>,
+}
+
+#[tauri::command]
+pub async fn batch_external_run(
+    studio: tauri::State<'_, Studio>,
+    request: BatchExternalRunInput,
+) -> Result<BatchExternalRunOutput, &'static str> {
+    if !macrovix_execution_manager::external_batch::EXTERNAL_BATCH_ENABLED {
+        return Err("External batch execution is disabled.");
+    }
+    if !request.operator_confirmed {
+        return Err("Explicit batch confirmation is required.");
+    }
+    if request.max_concurrency == 0
+        || request.max_concurrency
+            > macrovix_execution_manager::external_batch::MAX_EXTERNAL_BATCH_CONCURRENCY
+    {
+        return Err("External batch concurrency exceeds maximum of 2.");
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for item in &request.items {
+        if !seen.insert(&item.item_id) {
+            return Err("Duplicate item_id in external batch.");
+        }
+    }
+
+    let existing: std::collections::BTreeSet<String> =
+        request.existing_outputs.iter().cloned().collect();
+    let mut outcomes = Vec::new();
+    let mut halted_on_unknown = false;
+
+    for item in request.items {
+        if halted_on_unknown {
+            outcomes.push(BatchExternalItemOutcomeDto {
+                item_id: item.item_id,
+                runtime: item.runtime,
+                lifecycle: "skipped".to_string(),
+                rpc_outcome: "NOT_DISPATCHED".to_string(),
+                recovery_required: false,
+                error_code: "HALTED_ON_UNKNOWN".to_string(),
+            });
+            continue;
+        }
+        if let Some(out_path) = &item.broker_output_path
+            && existing.contains(out_path)
+        {
+            outcomes.push(BatchExternalItemOutcomeDto {
+                item_id: item.item_id,
+                runtime: item.runtime,
+                lifecycle: if request.collision_policy == "skip" {
+                    "skipped".to_string()
+                } else {
+                    "failed".to_string()
+                },
+                rpc_outcome: "NOT_DISPATCHED".to_string(),
+                recovery_required: false,
+                error_code: "BROKER_OUTPUT_COLLISION".to_string(),
+            });
+            if request.collision_policy == "stop" {
+                break;
+            }
+            continue;
+        }
+
+        let exec_req = ExecutionRequest {
+            schema_version: 1,
+            execution_id: format!("{}_{}", request.batch_id, item.item_id),
+            project_id: request.project_id.clone(),
+            session_id: format!("batch_{}", request.batch_id),
+            runtime: item.runtime.clone(),
+            entry_point: item.entry_point.clone(),
+            timeout_ms: item.timeout_ms,
+            permission_profile_id: "prof_batch".to_string(),
+            arguments_summary: item.arguments_summary.clone(),
+        };
+        let status = execution_status_inner(
+            &studio,
+            StageAExecutionStatusInput {
+                project_id: request.project_id.clone(),
+                preview_request: Some(exec_req.clone()),
+            },
+        )
+        .await?;
+        let preview = status
+            .preview
+            .ok_or("Backend did not issue authoritative preview for batch item.")?;
+        let res = execution_run_inner(
+            &studio,
+            StageAExecutionRunInput {
+                request: exec_req,
+                operator_confirmed: true,
+                consent_id: None,
+                approved_preview_id: Some(preview.preview_id),
+                approved_preview_digest: Some(preview.preview_digest),
+                approved_preview_expires_at_epoch_ms: None,
+            },
+        )
+        .await?;
+        if res.rpc_outcome == "UNKNOWN" || res.recovery_required {
+            halted_on_unknown = true;
+        }
+        outcomes.push(BatchExternalItemOutcomeDto {
+            item_id: item.item_id,
+            runtime: item.runtime,
+            lifecycle: res.lifecycle,
+            rpc_outcome: res.rpc_outcome,
+            recovery_required: res.recovery_required,
+            error_code: res.error_code,
+        });
+    }
+
+    Ok(BatchExternalRunOutput {
+        batch_id: request.batch_id,
+        halted_on_unknown,
+        outcomes,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

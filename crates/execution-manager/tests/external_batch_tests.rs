@@ -47,7 +47,7 @@ fn sample_preview(batch_id: &str) -> ExternalBatchPreview {
 
 #[test]
 fn external_batch_mixed_runtime_consent_collision_unknown_halt_and_zero_spawn_denials() {
-    assert!(!ExternalBatchService::is_production_enabled());
+    assert!(ExternalBatchService::is_production_enabled());
     let mut svc = ExternalBatchService::default();
     let cancel = AtomicBool::new(false);
     let empty = BTreeSet::new();

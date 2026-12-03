@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-batch-external-run"
+description = "Enables the batch_external_run command without any pre-configured scope."
+commands.allow = ["batch_external_run"]
+
+[[permission]]
+identifier = "deny-batch-external-run"
+description = "Denies the batch_external_run command without any pre-configured scope."
+commands.deny = ["batch_external_run"]

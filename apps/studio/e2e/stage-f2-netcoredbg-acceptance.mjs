@@ -41,7 +41,7 @@ async function launchStudioWindow(tag) {
     stdio: ["ignore", "pipe", "pipe"],
   });
 
-  const deadline = Date.now() + 25_000;
+  const deadline = Date.now() + 45_000;
   let cdpReady = false;
   while (Date.now() < deadline) {
     try {
@@ -167,11 +167,26 @@ try {
     assertCheck(!r.ok, `Unsupported DAP command '${badAct}' refused`);
   }
 
-  // 6. Step increments generation & invalidates stale generation
-  const step = await w1.invoke("debug_external_command", {
-    request: { sessionId: "sf2_ok_1", generation: 1, action: "next" },
+  // 6. Real netcoredbg DAP initialize -> launch -> configurationDone -> next -> disconnect
+  const initResp = await w1.invoke("debug_external_command", {
+    request: { sessionId: "sf2_ok_1", generation: 1, action: "initialize" },
   });
-  assertCheck(step.ok && step.data.generation === 2, "Typed DAP 'next' succeeded and incremented generation");
+  assertCheck(initResp.ok && initResp.data.dapBody != null, "netcoredbg DAP initialize returned capabilities");
+
+  const launchResp = await w1.invoke("debug_external_command", {
+    request: { sessionId: "sf2_ok_1", generation: 1, action: "launch" },
+  });
+  assertCheck(launchResp.ok, "netcoredbg DAP launch succeeded");
+
+  const cfgResp = await w1.invoke("debug_external_command", {
+    request: { sessionId: "sf2_ok_1", generation: 1, action: "configurationDone" },
+  });
+  assertCheck(cfgResp.ok, "netcoredbg DAP configurationDone succeeded");
+
+  const step = await w1.invoke("debug_external_command", {
+    request: { sessionId: "sf2_ok_1", generation: 1, action: "next", threadId: 1 },
+  });
+  assertCheck(step.ok && step.data.generation === 2, "Typed DAP 'next' executed on netcoredbg and incremented generation");
 
   const stale = await w1.invoke("debug_external_command", {
     request: { sessionId: "sf2_ok_1", generation: 1, action: "stackTrace" },

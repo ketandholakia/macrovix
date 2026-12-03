@@ -13,16 +13,21 @@ use macrovix_platform_core::WorkspaceTrust;
 use macrovix_security::Scope;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::Mutex;
 
 struct ActiveDebugSession {
     project_id: String,
+    artifact_full: PathBuf,
     generation: u64,
+    seq: i64,
     child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
     active_frame_ids: BTreeSet<i64>,
     active_var_refs: BTreeSet<i64>,
 }
@@ -63,8 +68,11 @@ pub struct DebugExternalCommandInput {
     pub session_id: String,
     pub generation: u64,
     pub action: String,
+    pub thread_id: Option<i64>,
     pub frame_id: Option<i64>,
     pub variables_reference: Option<i64>,
+    pub source_path: Option<String>,
+    pub lines: Option<Vec<i64>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -75,6 +83,7 @@ pub struct DebugExternalCommandOutput {
     pub generation: u64,
     pub lifecycle: String,
     pub message: String,
+    pub dap_body: Option<serde_json::Value>,
 }
 
 fn now_ms() -> i64 {
@@ -186,7 +195,7 @@ pub async fn debug_external_start(
 
     let mut st = DEBUG_STATE.lock().await;
     st.spawn_attempts.fetch_add(1, Ordering::AcqRel);
-    let child = Command::new(&exe_path)
+    let mut child = Command::new(&exe_path)
         .args(["--interpreter=vscode"])
         .current_dir(&project_root)
         .stdin(Stdio::piped())
@@ -194,13 +203,19 @@ pub async fn debug_external_start(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|_| "Failed to spawn netcoredbg.exe.")?;
+    let stdin = child.stdin.take().ok_or("Missing netcoredbg stdin.")?;
+    let stdout = BufReader::new(child.stdout.take().ok_or("Missing netcoredbg stdout.")?);
 
     st.sessions.insert(
         request.session_id.clone(),
         ActiveDebugSession {
             project_id: request.project_id,
+            artifact_full,
             generation: 1,
+            seq: 1,
             child,
+            stdin,
+            stdout,
             active_frame_ids: BTreeSet::new(),
             active_var_refs: BTreeSet::new(),
         },
@@ -245,32 +260,99 @@ pub async fn debug_external_command(
     let _ = &sess.project_id;
 
     let mut lifecycle = "running".to_string();
+    let mut dap_body: Option<serde_json::Value> = None;
+
+    if request.action == "terminate" || request.action == "disconnect" {
+        let _ = send_dap_request(
+            sess,
+            &request.action,
+            serde_json::json!({ "terminateDebuggee": true }),
+        );
+        let _ = sess.child.kill();
+        let _ = sess.child.wait();
+        let session_gen = sess.generation;
+        st.sessions.remove(&request.session_id);
+        sqlx::query(
+            "UPDATE external_debug_sessions SET lifecycle = 'terminated', updated_at = ? WHERE session_id = ?",
+        )
+        .bind(now_ms())
+        .bind(&request.session_id)
+        .execute(studio.store.pool_handle())
+        .await
+        .map_err(|_| "Could not persist debug termination.")?;
+        return Ok(DebugExternalCommandOutput {
+            session_id: request.session_id,
+            action: request.action,
+            generation: session_gen,
+            lifecycle: "terminated".to_string(),
+            message: "netcoredbg session terminated.".to_string(),
+            dap_body: None,
+        });
+    }
+
+    let args = match request.action.as_str() {
+        "initialize" => serde_json::json!({
+            "adapterID": "coreclr",
+            "linesStartAt1": true,
+            "columnsStartAt1": true,
+            "pathFormat": "path"
+        }),
+        "launch" => serde_json::json!({
+            "program": sess.artifact_full.to_string_lossy(),
+            "stopAtEntry": true
+        }),
+        "setBreakpoints" => {
+            let sp = request.source_path.as_deref().unwrap_or("Program.cs");
+            let bps: Vec<_> = request
+                .lines
+                .clone()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|l| serde_json::json!({ "line": l }))
+                .collect();
+            serde_json::json!({ "source": { "path": sp }, "breakpoints": bps })
+        }
+        "configurationDone" => serde_json::json!({}),
+        "continue" | "pause" | "next" | "stepIn" | "stepOut" | "stackTrace" => {
+            serde_json::json!({ "threadId": request.thread_id.unwrap_or(1) })
+        }
+        "scopes" => serde_json::json!({ "frameId": request.frame_id.unwrap_or(0) }),
+        "variables" => {
+            serde_json::json!({ "variablesReference": request.variables_reference.unwrap_or(0) })
+        }
+        _ => serde_json::json!({}),
+    };
+
+    let resp = send_dap_request(sess, &request.action, args)?;
+    if let Some(body) = resp.get("body") {
+        if request.action == "stackTrace"
+            && let Some(frames) = body.get("stackFrames").and_then(|v| v.as_array())
+        {
+            for f in frames {
+                if let Some(id) = f.get("id").and_then(|x| x.as_i64()) {
+                    sess.active_frame_ids.insert(id);
+                }
+            }
+        }
+        if request.action == "scopes"
+            && let Some(scopes) = body.get("scopes").and_then(|v| v.as_array())
+        {
+            for s in scopes {
+                if let Some(vr) = s.get("variablesReference").and_then(|x| x.as_i64())
+                    && vr > 0
+                {
+                    sess.active_var_refs.insert(vr);
+                }
+            }
+        }
+        dap_body = Some(body.clone());
+    }
+
     match request.action.as_str() {
         "continue" | "next" | "stepIn" | "stepOut" => {
             sess.generation += 1;
             sess.active_frame_ids.clear();
             sess.active_var_refs.clear();
-        }
-        "terminate" | "disconnect" => {
-            let _ = sess.child.kill();
-            let _ = sess.child.wait();
-            let session_gen = sess.generation;
-            st.sessions.remove(&request.session_id);
-            sqlx::query(
-                "UPDATE external_debug_sessions SET lifecycle = 'terminated', updated_at = ? WHERE session_id = ?",
-            )
-            .bind(now_ms())
-            .bind(&request.session_id)
-            .execute(studio.store.pool_handle())
-            .await
-            .map_err(|_| "Could not persist debug termination.")?;
-            return Ok(DebugExternalCommandOutput {
-                session_id: request.session_id,
-                action: request.action,
-                generation: session_gen,
-                lifecycle: "terminated".to_string(),
-                message: "netcoredbg session terminated.".to_string(),
-            });
         }
         "pause" | "setBreakpoints" | "stackTrace" | "scopes" | "variables" => {
             lifecycle = "paused".to_string();
@@ -283,6 +365,62 @@ pub async fn debug_external_command(
         action: request.action,
         generation: sess.generation,
         lifecycle,
-        message: "DAP command accepted.".to_string(),
+        message: "DAP command executed on netcoredbg.".to_string(),
+        dap_body,
     })
+}
+
+fn send_dap_request(
+    sess: &mut ActiveDebugSession,
+    command: &str,
+    arguments: serde_json::Value,
+) -> Result<serde_json::Value, &'static str> {
+    let seq = sess.seq;
+    sess.seq += 1;
+    let payload = serde_json::json!({
+        "seq": seq,
+        "type": "request",
+        "command": command,
+        "arguments": arguments
+    })
+    .to_string();
+    let frame = format!("Content-Length: {}\r\n\r\n{}", payload.len(), payload);
+    sess.stdin
+        .write_all(frame.as_bytes())
+        .and_then(|_| sess.stdin.flush())
+        .map_err(|_| "Failed to write DAP request to netcoredbg.")?;
+
+    loop {
+        let mut content_len: Option<usize> = None;
+        loop {
+            let mut line = String::new();
+            let n = sess
+                .stdout
+                .read_line(&mut line)
+                .map_err(|_| "Failed to read DAP header from netcoredbg.")?;
+            if n == 0 {
+                return Err("netcoredbg closed stdout unexpectedly.");
+            }
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                break;
+            }
+            if let Some(rest) = trimmed.strip_prefix("Content-Length:") {
+                content_len = rest.trim().parse::<usize>().ok();
+            }
+        }
+        let len = content_len.ok_or("Missing Content-Length in DAP response.")?;
+        ExternalDebuggerService::validate_frame_size(len)?;
+        let mut buf = vec![0u8; len];
+        sess.stdout
+            .read_exact(&mut buf)
+            .map_err(|_| "Failed to read DAP body from netcoredbg.")?;
+        let msg: serde_json::Value =
+            serde_json::from_slice(&buf).map_err(|_| "Malformed JSON in DAP response.")?;
+        if msg.get("type").and_then(|t| t.as_str()) == Some("response")
+            && msg.get("request_seq").and_then(|r| r.as_i64()) == Some(seq)
+        {
+            return Ok(msg);
+        }
+    }
 }

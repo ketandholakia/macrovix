@@ -40,6 +40,7 @@ fn main() {
             "build_workspace_cancel",
             "debug_external_start",
             "debug_external_command",
+            "batch_external_run",
             "execution_cancel",
             "execution_status",
             "debug_session_start",

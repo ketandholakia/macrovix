@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-pub const EXTERNAL_BATCH_ENABLED: bool = false;
+pub const EXTERNAL_BATCH_ENABLED: bool = true;
 pub const MAX_EXTERNAL_BATCH_CONCURRENCY: usize = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

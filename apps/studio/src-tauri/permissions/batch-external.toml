@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-batch-external-run"
+description = "Allow controlled mixed-runtime external batch execution"
+commands.allow = ["batch_external_run"]
