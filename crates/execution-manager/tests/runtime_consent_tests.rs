@@ -332,3 +332,74 @@ fn synthetic_dotnet_and_nodejs_workers_run_from_immutable_staged_artifacts() {
     drop(staged_node);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn staged_artifact_locks_staging_dir_ancestors_and_runtime_executable() {
+    use macrovix_execution_manager::runtime_consent::StagedArtifact;
+
+    let dir = temp_dir("handle-locks");
+    let parent = dir.join("parent");
+    let staging = parent.join("staging");
+    std::fs::create_dir_all(&staging).expect("create staging");
+
+    let artifact_a = dir.join("worker_a.mjs");
+    std::fs::write(&artifact_a, b"console.log('a');\n").expect("write a");
+    let sha_a = sha256_hex_file(&artifact_a).expect("sha a");
+
+    let artifact_b = dir.join("worker_b.mjs");
+    std::fs::write(&artifact_b, b"console.log('b');\n").expect("write b");
+    let sha_b = sha256_hex_file(&artifact_b).expect("sha b");
+
+    let node_exe = PathBuf::from(EXPECTED_NODE_EXE);
+    assert!(
+        node_exe.exists(),
+        "node.exe must exist for runtime lock test"
+    );
+
+    let staged_a = StagedArtifact::stage_verified_with_runtime_and_dependencies(
+        &artifact_a,
+        &[],
+        Some(&node_exe),
+        &staging,
+        "c-lock-a",
+        &sha_a,
+    )
+    .expect("stage a with runtime lock");
+
+    // 1. Renaming staging_dir or its parent directory must fail while staged_a is alive.
+    let staging_renamed = parent.join("staging-renamed");
+    assert!(
+        std::fs::rename(&staging, &staging_renamed).is_err(),
+        "staging_dir must not be renameable while StagedArtifact holds directory handle"
+    );
+    let parent_renamed = dir.join("parent-renamed");
+    assert!(
+        std::fs::rename(&parent, &parent_renamed).is_err(),
+        "parent dir must not be renameable while StagedArtifact holds ancestor directory handle"
+    );
+
+    // 2. Runtime executable cannot be opened for write while staged_a holds FILE_SHARE_READ.
+    assert!(
+        OpenOptions::new().write(true).open(&node_exe).is_err(),
+        "runtime executable must not be openable for write while StagedArtifact holds FILE_SHARE_READ"
+    );
+
+    // 3. Sibling StagedArtifact in the same staging_dir still succeeds.
+    let staged_b = StagedArtifact::stage_verified_with_runtime_and_dependencies(
+        &artifact_b,
+        &[],
+        Some(&node_exe),
+        &staging,
+        "c-lock-b",
+        &sha_b,
+    )
+    .expect("sibling stage in same staging_dir");
+
+    drop(staged_a);
+    drop(staged_b);
+
+    // 4. After dropping both StagedArtifacts, staging_dir and parent can be renamed cleanly.
+    std::fs::rename(&staging, &staging_renamed).expect("rename staging after drop");
+    std::fs::rename(&parent, &parent_renamed).expect("rename parent after drop");
+    let _ = std::fs::remove_dir_all(&dir);
+}

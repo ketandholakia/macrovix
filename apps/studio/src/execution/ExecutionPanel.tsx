@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import type {
   BatchCollisionPolicy,
   BatchRunResult,
@@ -11,7 +11,26 @@ import {
   debugSessionStart as invokeDebugStart,
   debugSessionStep as invokeDebugStep,
   executionRun as invokeExecutionRun,
+  executionStatus as invokeExecutionStatus,
 } from "../bridge";
+
+interface AuthoritativeExecutionPreview {
+  previewDigest: string;
+  actor: string;
+  workspaceId: string;
+  projectId: string;
+  runtime: string;
+  executablePath: string;
+  executableSha256: string;
+  artifactPath: string;
+  artifactSha256: string;
+  dependencyManifestSha256: string;
+  canonicalArguments: string;
+  executionContextId: string;
+  workingDirectory: string;
+  timeoutMs: number;
+  consentExpiresAtEpochMs: number;
+}
 import {
   RUNTIME_CATALOG,
   createInitialExecutionState,
@@ -31,6 +50,9 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
   const [runtime, setRuntime] = useState<RuntimeKind>("mock");
   const [entryPoint, setEntryPoint] = useState<string>("Main.Run");
   const [externalConfirmed, setExternalConfirmed] = useState<boolean>(false);
+  const [authoritativePreview, setAuthoritativePreview] =
+    useState<AuthoritativeExecutionPreview | null>(null);
+  const [previewLoading, setPreviewLoading] = useState<boolean>(false);
   const [execState, setExecState] = useState(() => createInitialExecutionState());
   const [debugStatus, setDebugStatus] = useState<DebugSessionStatus | null>(null);
   const [collisionPolicy, setCollisionPolicy] = useState<BatchCollisionPolicy>("fail");
@@ -41,10 +63,46 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
   const isRestrictedExternal = runtime === "dotnet" || runtime === "javascript";
   const latestRun = execState.history[0];
 
+  const refreshAuthoritativePreview = useCallback(async () => {
+    setExternalConfirmed(false);
+    setAuthoritativePreview(null);
+    if (!isRestrictedExternal || !projectId) {
+      return;
+    }
+    setPreviewLoading(true);
+    setBackendError("");
+    try {
+      const status = (await invokeExecutionStatus(projectId, {
+        schemaVersion: 1,
+        executionId: `preview_${Date.now()}`,
+        projectId,
+        sessionId: "studio-session",
+        runtime,
+        entryPoint,
+        timeoutMs: 5000,
+        permissionProfileId: "prof_mock",
+        argumentsSummary: "{}",
+      })) as { preview?: AuthoritativeExecutionPreview };
+      setAuthoritativePreview(status.preview ?? null);
+    } catch (err) {
+      setBackendError(String(err));
+    } finally {
+      setPreviewLoading(false);
+    }
+  }, [entryPoint, isRestrictedExternal, projectId, runtime]);
+
+  useEffect(() => {
+    void refreshAuthoritativePreview();
+  }, [refreshAuthoritativePreview]);
+
   async function handleRun() {
     setBackendError("");
     if (isRestrictedExternal && !externalConfirmed) {
       setBackendError("Explicit execution-specific confirmation is required before external worker dispatch.");
+      return;
+    }
+    if (isRestrictedExternal && projectId && !authoritativePreview) {
+      setBackendError("Backend authoritative execution preview must be loaded before dispatch.");
       return;
     }
     if (projectId) {
@@ -56,11 +114,19 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
           sessionId: "studio-session",
           runtime,
           entryPoint,
-          timeoutMs: 5000,
-          permissionProfileId: "prof_mock",
-          argumentsSummary: "{}",
+          timeoutMs: authoritativePreview?.timeoutMs ?? 5000,
+          permissionProfileId: authoritativePreview?.executionContextId ?? "prof_mock",
+          argumentsSummary: authoritativePreview?.canonicalArguments ?? "{}",
           operatorConfirmed: true,
+          ...(authoritativePreview
+            ? {
+                approvedPreviewDigest: authoritativePreview.previewDigest,
+                approvedPreviewExpiresAtEpochMs: authoritativePreview.consentExpiresAtEpochMs,
+              }
+            : {}),
         })) as ExecutionResult;
+        setExternalConfirmed(false);
+        setAuthoritativePreview(null);
         setExecState((s) => ({
           ...s,
           recoveryBlocked: res.recoveryRequired,
@@ -186,30 +252,58 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
         <div>
           {isRestrictedExternal && (
             <div role="note" className="external-runtime-disclosure">
-              <p><strong>Restricted external runtime — qualified synthetic workers only.</strong></p>
-              <p>
-                Runtime: <code>{runtime === "dotnet" ? ".NET 10.0.15" : "Node v26.13.1"}</code> |
-                Artifact: <code>{runtime === "dotnet" ? "MacroVix.SyntheticWorker.dll" : "synthetic-node-worker.mjs"}</code>
-              </p>
-              <p>Artifact SHA-256: <code>{selectedDescriptor?.provenance}</code></p>
-              <p>
-                Dependency Manifest: <code>{runtime === "dotnet" ? "runtimeconfig.json + deps.json (locked)" : "Node built-ins only (no external deps)"}</code>
-              </p>
-              <p>
-                Workspace: <code>studio-local</code> | Project: <code>{projectId ?? "(none)"}</code> |
-                Context: <code>prof_mock</code> | Consent Expiry: <code>60s single-use</code> |
-                Args: <code>{"{}"}</code>
-              </p>
+              <p><strong>Restricted external runtime — backend authoritative preview.</strong></p>
+              {previewLoading && <p>Loading authoritative backend preview...</p>}
+              {authoritativePreview ? (
+                <>
+                  <p>
+                    Actor: <code>{authoritativePreview.actor}</code> | Workspace:{" "}
+                    <code>{authoritativePreview.workspaceId}</code> | Project:{" "}
+                    <code>{authoritativePreview.projectId}</code>
+                  </p>
+                  <p>
+                    Runtime: <code>{authoritativePreview.runtime}</code> | Executable:{" "}
+                    <code>{authoritativePreview.executablePath}</code>
+                  </p>
+                  <p>Executable SHA-256: <code>{authoritativePreview.executableSha256}</code></p>
+                  <p>
+                    Artifact: <code>{authoritativePreview.artifactPath}</code>
+                  </p>
+                  <p>Artifact SHA-256: <code>{authoritativePreview.artifactSha256}</code></p>
+                  <p>
+                    Dependency Manifest SHA-256:{" "}
+                    <code>{authoritativePreview.dependencyManifestSha256}</code>
+                  </p>
+                  <p>
+                    Working Directory: <code>{authoritativePreview.workingDirectory}</code> |
+                    Timeout: <code>{authoritativePreview.timeoutMs}ms</code>
+                  </p>
+                  <p>
+                    Context: <code>{authoritativePreview.executionContextId}</code> | Args:{" "}
+                    <code>{authoritativePreview.canonicalArguments}</code> | Expires:{" "}
+                    <code>{new Date(authoritativePreview.consentExpiresAtEpochMs).toISOString()}</code>
+                  </p>
+                  <p>Preview Digest: <code>{authoritativePreview.previewDigest}</code></p>
+                </>
+              ) : (
+                <p>
+                  Preview unavailable{projectId ? " — refresh or check execute_runtime grant." : " (offline mock mode)."}
+                </p>
+              )}
+              <button type="button" onClick={() => void refreshAuthoritativePreview()}>
+                Refresh Authoritative Preview
+              </button>
               <p role="alert">
                 <strong>Warning:</strong> Windows Job Object containment manages process lifecycle only and is <strong>not</strong> a security sandbox.
               </p>
               <label>
                 <input
                   type="checkbox"
+                  disabled={Boolean(projectId) && !authoritativePreview}
                   checked={externalConfirmed}
                   onChange={(e) => setExternalConfirmed(e.currentTarget.checked)}
                 />
-                Confirm single-use execution of this reviewed synthetic worker
+                Confirm single-use execution of this backend-verified preview
               </label>
             </div>
           )}
@@ -218,7 +312,7 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
           </label>
           <button
             type="button"
-            disabled={isRestrictedExternal && !externalConfirmed}
+            disabled={isRestrictedExternal && (!externalConfirmed || (Boolean(projectId) && !authoritativePreview))}
             onClick={() => void handleRun()}
           >
             {isRestrictedExternal ? "Execute (Restricted External)" : "Execute (Mock)"}

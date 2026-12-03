@@ -21,7 +21,7 @@ use macrovix_execution_manager::ExecutionManager;
 use macrovix_execution_manager::batch::run_mock_batch;
 use macrovix_execution_manager::external_worker::{
     ContainedWorker, EXPECTED_DOTNET_EXE, EXPECTED_DOTNET_SHA256, EXPECTED_NODE_EXE,
-    EXPECTED_NODE_SHA256, sha256_hex_file,
+    EXPECTED_NODE_SHA256, sha256_hex_bytes, sha256_hex_file,
 };
 use macrovix_execution_manager::mock_dap::MockDebugAdapter;
 use macrovix_execution_manager::runtime_consent::StagedArtifact;
@@ -47,6 +47,27 @@ pub struct ExecutionHostState {
     pub dap: MockDebugAdapter,
     pub cancel_tokens: BTreeMap<String, Arc<AtomicBool>>,
     pub generation_counter: i64,
+    pub issued_previews: BTreeMap<String, AuthoritativeExecutionPreview>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthoritativeExecutionPreview {
+    pub preview_digest: String,
+    pub actor: String,
+    pub workspace_id: String,
+    pub project_id: String,
+    pub runtime: String,
+    pub executable_path: String,
+    pub executable_sha256: String,
+    pub artifact_path: String,
+    pub artifact_sha256: String,
+    pub dependency_manifest_sha256: String,
+    pub canonical_arguments: String,
+    pub execution_context_id: String,
+    pub working_directory: String,
+    pub timeout_ms: u32,
+    pub consent_expires_at_epoch_ms: i64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -57,6 +78,10 @@ pub struct StageAExecutionRunInput {
     pub operator_confirmed: bool,
     #[serde(default)]
     pub consent_id: Option<String>,
+    #[serde(default)]
+    pub approved_preview_digest: Option<String>,
+    #[serde(default)]
+    pub approved_preview_expires_at_epoch_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -83,6 +108,8 @@ pub struct StageABatchRunInput {
 #[serde(rename_all = "camelCase")]
 pub struct StageAExecutionStatusInput {
     pub project_id: String,
+    #[serde(default)]
+    pub preview_request: Option<ExecutionRequest>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -93,6 +120,8 @@ pub struct StageAExecutionStatusSnapshot {
     pub recovery_blocked: bool,
     pub unresolved_recovery_ids: Vec<String>,
     pub recent_runs: Vec<StageARunSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<AuthoritativeExecutionPreview>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -341,6 +370,127 @@ pub(crate) async fn execution_run_inner(
     Ok(result)
 }
 
+fn compute_dependency_manifest_sha256(dep_paths: &[PathBuf]) -> Result<String, &'static str> {
+    let mut mat = String::new();
+    for dep in dep_paths {
+        let sha = sha256_hex_file(dep).map_err(|_| "Dependency verification failed.")?;
+        if let Some(name) = dep.file_name().and_then(|n| n.to_str()) {
+            mat.push_str(&format!("{name}={sha}\n"));
+        }
+    }
+    Ok(sha256_hex_bytes(mat.as_bytes()))
+}
+
+fn compute_authoritative_preview_digest(preview: &AuthoritativeExecutionPreview) -> String {
+    let payload = format!(
+        "actor={}\nworkspace={}\nproject={}\nruntime={}\nexe_path={}\nexe_sha={}\nart_path={}\nart_sha={}\ndep_sha={}\nargs={}\nctx={}\ncwd={}\ntimeout_ms={}\nexpires_at={}\n",
+        preview.actor,
+        preview.workspace_id,
+        preview.project_id,
+        preview.runtime,
+        preview.executable_path,
+        preview.executable_sha256,
+        preview.artifact_path,
+        preview.artifact_sha256,
+        preview.dependency_manifest_sha256,
+        preview.canonical_arguments,
+        preview.execution_context_id,
+        preview.working_directory,
+        preview.timeout_ms,
+        preview.consent_expires_at_epoch_ms,
+    );
+    sha256_hex_bytes(payload.as_bytes())
+}
+
+async fn build_authoritative_execution_preview(
+    studio: &Studio,
+    request: &ExecutionRequest,
+    db_runtime: &'static str,
+    consent_expires_at_epoch_ms: i64,
+) -> Result<AuthoritativeExecutionPreview, &'static str> {
+    if request.project_id.trim().is_empty() || request.project_id.len() > 64 {
+        return Err("Invalid project identifier.");
+    }
+    if request.timeout_ms == 0 || request.timeout_ms > 30_000 {
+        return Err("External runtime timeoutMs must be between 1 and 30000.");
+    }
+    let _action = validate_allowlisted_action(&request.entry_point)?;
+
+    if !studio
+        .workbench_services
+        .lock()
+        .await
+        .contains_key(&request.project_id)
+    {
+        return Err("Project is not registered in the current workspace.");
+    }
+    let known = studio
+        .store
+        .workspace_known(WORKSPACE)
+        .await
+        .map_err(|_| "Workspace state is unavailable.")?;
+    if !known {
+        return Err("Workspace is not registered.");
+    }
+    let trust = studio
+        .store
+        .trust(WORKSPACE)
+        .await
+        .map_err(|_| "Workspace state is unavailable.")?;
+    if trust != WorkspaceTrust::Trusted {
+        return Err("Restricted workspaces cannot run external runtime commands.");
+    }
+
+    let now_sys = SystemTime::now();
+    let Some((_grant_id, _grant)) = studio
+        .store
+        .active_grant_with_id(BROKER_ACTOR, WORKSPACE, Scope::ExecuteRuntime, now_sys)
+        .await
+        .map_err(|_| "Execution authorization is unavailable.")?
+    else {
+        return Err("A live, unexpired execute_runtime grant is required.");
+    };
+
+    let (exe_str, exe_sha, artifact_path, expected_art_sha, dep_paths) =
+        resolve_allowlisted_worker(db_runtime)?;
+    let exe_path = PathBuf::from(exe_str);
+    let actual_exe_sha =
+        sha256_hex_file(&exe_path).map_err(|_| "Runtime executable verification failed.")?;
+    if !actual_exe_sha.eq_ignore_ascii_case(exe_sha) {
+        return Err("Runtime executable SHA-256 mismatch.");
+    }
+    let actual_art_sha =
+        sha256_hex_file(&artifact_path).map_err(|_| "Artifact verification failed.")?;
+    if !actual_art_sha.eq_ignore_ascii_case(expected_art_sha) {
+        return Err("Artifact SHA-256 mismatch.");
+    }
+    let dependency_manifest_sha256 = compute_dependency_manifest_sha256(&dep_paths)?;
+    let working_directory = std::env::temp_dir()
+        .join("macrovix-stageb-staging")
+        .to_string_lossy()
+        .to_string();
+    let artifact_path_str = artifact_path.to_string_lossy().to_string();
+    let mut preview = AuthoritativeExecutionPreview {
+        preview_digest: String::new(),
+        actor: BROKER_ACTOR.to_string(),
+        workspace_id: WORKSPACE.to_string(),
+        project_id: request.project_id.clone(),
+        runtime: db_runtime.to_string(),
+        executable_path: exe_str.to_string(),
+        executable_sha256: actual_exe_sha,
+        artifact_path: artifact_path_str,
+        artifact_sha256: actual_art_sha,
+        dependency_manifest_sha256,
+        canonical_arguments: request.arguments_summary.clone(),
+        execution_context_id: request.permission_profile_id.clone(),
+        working_directory,
+        timeout_ms: request.timeout_ms,
+        consent_expires_at_epoch_ms,
+    };
+    preview.preview_digest = compute_authoritative_preview_digest(&preview);
+    Ok(preview)
+}
+
 async fn execution_run_external_stage_b(
     studio: &Studio,
     input: StageAExecutionRunInput,
@@ -349,6 +499,42 @@ async fn execution_run_external_stage_b(
     if !input.operator_confirmed {
         return Err("Explicit operator confirmation is required for external runtime execution.");
     }
+    let approved_preview_digest = input
+        .approved_preview_digest
+        .as_deref()
+        .filter(|d| !d.trim().is_empty())
+        .ok_or("Authoritative execution preview approval is required before external runtime dispatch.")?;
+    let approved_expires_at = input.approved_preview_expires_at_epoch_ms.ok_or(
+        "Authoritative execution preview expiry is required before external runtime dispatch.",
+    )?;
+    let now_ms = now_unix_ms();
+    if now_ms > approved_expires_at {
+        return Err("Authoritative execution preview has expired; refresh preview before running.");
+    }
+    let preview_known = studio
+        .execution_state
+        .lock()
+        .await
+        .issued_previews
+        .contains_key(approved_preview_digest);
+    if !preview_known {
+        return Err(
+            "Authoritative execution preview is missing or stale; refresh preview before running.",
+        );
+    }
+    let live_preview = build_authoritative_execution_preview(
+        studio,
+        &input.request,
+        db_runtime,
+        approved_expires_at,
+    )
+    .await?;
+    if live_preview.preview_digest != approved_preview_digest {
+        return Err(
+            "Authoritative execution preview no longer matches backend identity or inputs.",
+        );
+    }
+
     if input.request.project_id.trim().is_empty() || input.request.project_id.len() > 64 {
         return Err("Invalid project identifier.");
     }
@@ -408,9 +594,10 @@ async fn execution_run_external_stage_b(
         .clone()
         .unwrap_or_else(|| format!("consent_{}", input.request.execution_id));
 
-    let staged = StagedArtifact::stage_verified_with_dependencies(
+    let staged = StagedArtifact::stage_verified_with_runtime_and_dependencies(
         &artifact_path,
         &dep_refs,
+        Some(&exe_path),
         &staging_dir,
         &consent_id,
         expected_art_sha,
@@ -435,7 +622,7 @@ async fn execution_run_external_stage_b(
                 canonical_arguments: &input.request.arguments_summary,
                 context_id: &input.request.permission_profile_id,
                 issued_at: now_ms,
-                expires_at: now_ms + 60_000,
+                expires_at: approved_expires_at,
             })
             .await
             .map_err(|_| "Could not issue backend runtime consent.")?;
@@ -740,6 +927,36 @@ pub(crate) async fn execution_status_inner(
         .unresolved_recovery_runs(WORKSPACE)
         .await
         .map_err(|_| "Recovery state is unavailable.")?;
+    let preview = if let Some(ref preview_req) = input.preview_request {
+        let db_runtime = match preview_req.runtime.as_str() {
+            "dotnet" => "dotnet",
+            "nodejs" | "javascript" => "nodejs",
+            _ => {
+                return Err(
+                    "Authoritative execution preview is only supported for allowlisted dotnet or nodejs workers.",
+                );
+            }
+        };
+        let built = build_authoritative_execution_preview(
+            studio,
+            preview_req,
+            db_runtime,
+            now_unix_ms() + 60_000,
+        )
+        .await?;
+        let mut state = studio.execution_state.lock().await;
+        if state.issued_previews.len() >= 64
+            && let Some(oldest_key) = state.issued_previews.keys().next().cloned()
+        {
+            state.issued_previews.remove(&oldest_key);
+        }
+        state
+            .issued_previews
+            .insert(built.preview_digest.clone(), built.clone());
+        Some(built)
+    } else {
+        None
+    };
     let state = studio.execution_state.lock().await;
     Ok(StageAExecutionStatusSnapshot {
         project_id: input.project_id,
@@ -759,6 +976,7 @@ pub(crate) async fn execution_status_inner(
                 log_truncated: r.log_truncated,
             })
             .collect(),
+        preview,
     })
 }
 
@@ -986,6 +1204,8 @@ mod tests {
                 },
                 operator_confirmed: true,
                 consent_id: None,
+                approved_preview_digest: None,
+                approved_preview_expires_at_epoch_ms: None,
             };
 
             // Restricted workspace refused
@@ -1027,6 +1247,7 @@ mod tests {
                 &studio,
                 StageAExecutionStatusInput {
                     project_id: proj_id.clone(),
+                    preview_request: None,
                 },
             )
             .await
@@ -1452,6 +1673,153 @@ mod tests {
             assert_eq!(runs[0].rpc_outcome, "UNKNOWN");
 
             restarted.close().await;
+            let _ = std::fs::remove_dir_all(dir);
+        });
+    }
+
+    #[test]
+    fn authoritative_preview_enforces_identity_expiry_and_execute_runtime_scope() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let (studio, dir, proj_id) = disposable_studio("auth_preview").await;
+            studio
+                .store
+                .set_trust(WORKSPACE, WorkspaceTrust::Trusted)
+                .await
+                .unwrap();
+            let future = SystemTime::now() + Duration::from_secs(600);
+            // ExecuteMock alone must NOT allow external preview or external execution
+            studio
+                .store
+                .issue_grant(BROKER_ACTOR, WORKSPACE, Scope::ExecuteMock, future)
+                .await
+                .unwrap();
+
+            let base_req = ExecutionRequest {
+                schema_version: 1,
+                execution_id: "prev_test_1".into(),
+                project_id: proj_id.clone(),
+                session_id: "sess_prev".into(),
+                runtime: "javascript".into(),
+                entry_point: "identify".into(),
+                timeout_ms: 5_000,
+                permission_profile_id: "prof_prev".into(),
+                arguments_summary: "{}".into(),
+            };
+            assert!(
+                execution_status_inner(
+                    &studio,
+                    StageAExecutionStatusInput {
+                        project_id: proj_id.clone(),
+                        preview_request: Some(base_req.clone()),
+                    },
+                )
+                .await
+                .is_err(),
+                "ExecuteMock must not authorize external preview"
+            );
+
+            // Issue ExecuteRuntime -> preview succeeds
+            studio
+                .store
+                .issue_grant(BROKER_ACTOR, WORKSPACE, Scope::ExecuteRuntime, future)
+                .await
+                .unwrap();
+            let status = execution_status_inner(
+                &studio,
+                StageAExecutionStatusInput {
+                    project_id: proj_id.clone(),
+                    preview_request: Some(base_req.clone()),
+                },
+            )
+            .await
+            .unwrap();
+            let preview = status.preview.expect("preview should be returned");
+            assert_eq!(preview.actor, BROKER_ACTOR);
+            assert_eq!(preview.workspace_id, WORKSPACE);
+            assert_eq!(preview.project_id, proj_id);
+            assert_eq!(preview.runtime, "nodejs");
+
+            // Missing preview digest rejected (zero worker launch)
+            let no_preview = StageAExecutionRunInput {
+                request: base_req.clone(),
+                operator_confirmed: true,
+                consent_id: None,
+                approved_preview_digest: None,
+                approved_preview_expires_at_epoch_ms: None,
+            };
+            assert!(execution_run_inner(&studio, no_preview).await.is_err());
+
+            // Stale / changed argument rejected
+            let mut changed_args = base_req.clone();
+            changed_args.execution_id = "prev_test_changed".into();
+            changed_args.arguments_summary = "{\"tamper\":1}".into();
+            assert!(
+                execution_run_inner(
+                    &studio,
+                    StageAExecutionRunInput {
+                        request: changed_args,
+                        operator_confirmed: true,
+                        consent_id: None,
+                        approved_preview_digest: Some(preview.preview_digest.clone()),
+                        approved_preview_expires_at_epoch_ms: Some(
+                            preview.consent_expires_at_epoch_ms
+                        ),
+                    },
+                )
+                .await
+                .is_err()
+            );
+
+            // Expired preview rejected
+            let mut expired_req = base_req.clone();
+            expired_req.execution_id = "prev_test_expired".into();
+            assert!(
+                execution_run_inner(
+                    &studio,
+                    StageAExecutionRunInput {
+                        request: expired_req,
+                        operator_confirmed: true,
+                        consent_id: None,
+                        approved_preview_digest: Some(preview.preview_digest.clone()),
+                        approved_preview_expires_at_epoch_ms: Some(1),
+                    },
+                )
+                .await
+                .is_err()
+            );
+
+            // Confirm zero runs were persisted on denials
+            let runs = studio
+                .store
+                .list_execution_runs(WORKSPACE, BROKER_ACTOR, 10)
+                .await
+                .unwrap();
+            assert!(
+                runs.is_empty(),
+                "denied previews must never launch or persist runs"
+            );
+
+            // Valid preview succeeds
+            let ok = execution_run_inner(
+                &studio,
+                StageAExecutionRunInput {
+                    request: base_req,
+                    operator_confirmed: true,
+                    consent_id: None,
+                    approved_preview_digest: Some(preview.preview_digest),
+                    approved_preview_expires_at_epoch_ms: Some(preview.consent_expires_at_epoch_ms),
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(ok.lifecycle, "completed");
+            assert_eq!(ok.rpc_outcome, "SUCCEEDED");
+
+            drop(studio);
             let _ = std::fs::remove_dir_all(dir);
         });
     }

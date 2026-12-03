@@ -1,6 +1,6 @@
 # Session handoff
 
-**Current status:** Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)); **Phase 5 IN PROGRESS (Stage A `33 -> 39` ACL + restricted Stage B for reviewed synthetic `.NET 10.0.15` & `Node v26.13.1` workers + `0008_external_runtime_consent.sql` + `RecoveryWitnessToken` + `ArtworkTargetValidator` + `NQ-01`–`NQ-02` + [ADR-041](adr/ADR-041.md) + [ADR-042](adr/ADR-042.md) + `NQ-04` offline complete; `NQ-03b` `UNKNOWN` preserved; stopped before arbitrary user scripts, Python/debuggers, or further native probes)**. Active production ACL is **39** (`main` window only).
+**Current status:** Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)); **Phase 5 IN PROGRESS (Stage A `33 -> 39` ACL + restricted Stage B & authorization hardening for reviewed synthetic `.NET 10.0.15` & `Node v26.13.1` workers `23/23` + `AuthoritativeExecutionPreview` + handle-locked `StagedArtifact` + test-only workspace-script feasibility `2/2` + `0008_external_runtime_consent.sql` `3/3` + `RecoveryWitnessToken` + `ArtworkTargetValidator` + `NQ-01`–`NQ-02` + [ADR-041](adr/ADR-041.md) + [ADR-042](adr/ADR-042.md) + [ADR-043](adr/ADR-043.md) + `NQ-04` offline complete; `NQ-03b` `UNKNOWN` preserved; stopped before unrestricted workspace scripts, Python/debuggers, or further native probes)**. Active production ACL is **39** (`main` window only).
 
 ## Agent transition record (2026-12-02)
 

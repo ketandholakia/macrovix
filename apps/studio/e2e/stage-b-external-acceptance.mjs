@@ -115,6 +115,70 @@ try {
   // Issue execute_runtime grant
   execFileSync(grantHelper, [w1.dbPath, "1", "execute_runtime"], { stdio: "inherit" });
 
+  // Helper: fetch backend-authoritative preview via execution_status
+  const fetchPreview = async (ctx, req) => {
+    const st = await ctx.invoke("execution_status", {
+      request: { projectId: req.projectId, previewRequest: req },
+    });
+    if (!st.ok || !st.data?.preview?.previewDigest) {
+      throw new Error(`Preview failed: ${st.error ?? "missing preview"}`);
+    }
+    return st.data.preview;
+  };
+
+  // Missing preview approval must be rejected
+  const missingPreview = await w1.invoke("execution_run", {
+    request: {
+      schemaVersion: 1,
+      executionId: "sb_missing_preview",
+      projectId,
+      sessionId: "s1",
+      runtime: "javascript",
+      entryPoint: "execute",
+      timeoutMs: 5000,
+      permissionProfileId: "prof_sb",
+      argumentsSummary: "{}",
+      operatorConfirmed: true,
+    },
+  });
+  assertCheck(!missingPreview.ok, "External run without authoritative preview digest refused");
+
+  // Stale / changed arguments preview must be rejected
+  const previewBaseReq = {
+    schemaVersion: 1,
+    executionId: "sb_stale_preview",
+    projectId,
+    sessionId: "s1",
+    runtime: "javascript",
+    entryPoint: "execute",
+    timeoutMs: 5000,
+    permissionProfileId: "prof_sb",
+    argumentsSummary: "{}",
+  };
+  const validPreview = await fetchPreview(w1, previewBaseReq);
+  const changedArgsRun = await w1.invoke("execution_run", {
+    request: {
+      ...previewBaseReq,
+      argumentsSummary: '{"tampered":true}',
+      operatorConfirmed: true,
+      approvedPreviewDigest: validPreview.previewDigest,
+      approvedPreviewExpiresAtEpochMs: validPreview.consentExpiresAtEpochMs,
+    },
+  });
+  assertCheck(!changedArgsRun.ok, "Changed arguments after preview approval refused");
+
+  // Expired preview must be rejected
+  const expiredPreviewRun = await w1.invoke("execution_run", {
+    request: {
+      ...previewBaseReq,
+      executionId: "sb_expired_preview",
+      operatorConfirmed: true,
+      approvedPreviewDigest: validPreview.previewDigest,
+      approvedPreviewExpiresAtEpochMs: 1,
+    },
+  });
+  assertCheck(!expiredPreviewRun.ok, "Expired authoritative preview refused");
+
   // Python and VBA/native rejected
   for (const rt of ["python", "vba"]) {
     const res = await w1.invoke("execution_run", {
@@ -170,19 +234,25 @@ try {
   });
   assertCheck(!wrongProj.ok, "Wrong project rejected");
 
-  // Successful synthetic .NET execution
+  // Successful synthetic .NET execution (with backend authoritative preview)
+  const dotnetReq = {
+    schemaVersion: 1,
+    executionId: "sb_dotnet_ok",
+    projectId,
+    sessionId: "s1",
+    runtime: "dotnet",
+    entryPoint: "execute",
+    timeoutMs: 10000,
+    permissionProfileId: "prof_sb",
+    argumentsSummary: "{}",
+  };
+  const dotnetPreview = await fetchPreview(w1, dotnetReq);
   const dotnetOk = await w1.invoke("execution_run", {
     request: {
-      schemaVersion: 1,
-      executionId: "sb_dotnet_ok",
-      projectId,
-      sessionId: "s1",
-      runtime: "dotnet",
-      entryPoint: "execute",
-      timeoutMs: 10000,
-      permissionProfileId: "prof_sb",
-      argumentsSummary: "{}",
+      ...dotnetReq,
       operatorConfirmed: true,
+      approvedPreviewDigest: dotnetPreview.previewDigest,
+      approvedPreviewExpiresAtEpochMs: dotnetPreview.consentExpiresAtEpochMs,
     },
   });
   assertCheck(
@@ -190,19 +260,25 @@ try {
     "Synthetic .NET 10.0.15 worker succeeded",
   );
 
-  // Successful synthetic Node.js execution
+  // Successful synthetic Node.js execution (with backend authoritative preview)
+  const nodeReq = {
+    schemaVersion: 1,
+    executionId: "sb_node_ok",
+    projectId,
+    sessionId: "s1",
+    runtime: "javascript",
+    entryPoint: "execute",
+    timeoutMs: 10000,
+    permissionProfileId: "prof_sb",
+    argumentsSummary: "{}",
+  };
+  const nodePreview = await fetchPreview(w1, nodeReq);
   const nodeOk = await w1.invoke("execution_run", {
     request: {
-      schemaVersion: 1,
-      executionId: "sb_node_ok",
-      projectId,
-      sessionId: "s1",
-      runtime: "javascript",
-      entryPoint: "execute",
-      timeoutMs: 10000,
-      permissionProfileId: "prof_sb",
-      argumentsSummary: "{}",
+      ...nodeReq,
       operatorConfirmed: true,
+      approvedPreviewDigest: nodePreview.previewDigest,
+      approvedPreviewExpiresAtEpochMs: nodePreview.consentExpiresAtEpochMs,
     },
   });
   assertCheck(
@@ -211,18 +287,24 @@ try {
   );
 
   // Controlled worker failure
+  const nodeFailReq = {
+    schemaVersion: 1,
+    executionId: "sb_node_fail",
+    projectId,
+    sessionId: "s1",
+    runtime: "javascript",
+    entryPoint: "fail",
+    timeoutMs: 10000,
+    permissionProfileId: "prof_sb",
+    argumentsSummary: "{}",
+  };
+  const nodeFailPreview = await fetchPreview(w1, nodeFailReq);
   const nodeFail = await w1.invoke("execution_run", {
     request: {
-      schemaVersion: 1,
-      executionId: "sb_node_fail",
-      projectId,
-      sessionId: "s1",
-      runtime: "javascript",
-      entryPoint: "fail",
-      timeoutMs: 10000,
-      permissionProfileId: "prof_sb",
-      argumentsSummary: "{}",
+      ...nodeFailReq,
       operatorConfirmed: true,
+      approvedPreviewDigest: nodeFailPreview.previewDigest,
+      approvedPreviewExpiresAtEpochMs: nodeFailPreview.consentExpiresAtEpochMs,
     },
   });
   assertCheck(
@@ -269,18 +351,24 @@ try {
 
   // Re-trust and test timeout + descendant termination -> UNKNOWN -> recovery blocking
   execFileSync(grantHelper, [w1.dbPath, "1", "execute_runtime"], { stdio: "inherit" });
+  const timeoutReq = {
+    schemaVersion: 1,
+    executionId: "sb_timeout_descendant",
+    projectId,
+    sessionId: "s1",
+    runtime: "javascript",
+    entryPoint: "spawnDescendant",
+    timeoutMs: 400,
+    permissionProfileId: "prof_sb",
+    argumentsSummary: "{}",
+  };
+  const timeoutPreview = await fetchPreview(w1, timeoutReq);
   const timeoutRes = await w1.invoke("execution_run", {
     request: {
-      schemaVersion: 1,
-      executionId: "sb_timeout_descendant",
-      projectId,
-      sessionId: "s1",
-      runtime: "javascript",
-      entryPoint: "spawnDescendant",
-      timeoutMs: 400,
-      permissionProfileId: "prof_sb",
-      argumentsSummary: "{}",
+      ...timeoutReq,
       operatorConfirmed: true,
+      approvedPreviewDigest: timeoutPreview.previewDigest,
+      approvedPreviewExpiresAtEpochMs: timeoutPreview.consentExpiresAtEpochMs,
     },
   });
   assertCheck(
@@ -327,18 +415,27 @@ try {
   const listed2 = await w2.invoke("workbench_list_projects", {});
   const projectId2 = listed2.data?.recent?.[0]?.projectId;
 
+  const cancelReq = {
+    schemaVersion: 1,
+    executionId: "sb_live_cancel",
+    projectId: projectId2,
+    sessionId: "s2",
+    runtime: "javascript",
+    entryPoint: "sleep",
+    timeoutMs: 10000,
+    permissionProfileId: "prof_sb",
+    argumentsSummary: "{}",
+  };
+  const cancelSt = await w2.invoke("execution_status", {
+    request: { projectId: projectId2, previewRequest: cancelReq },
+  });
+  assertCheck(cancelSt.ok && Boolean(cancelSt.data?.preview?.previewDigest), "Issued preview for live cancel test");
   const runPromise = w2.invoke("execution_run", {
     request: {
-      schemaVersion: 1,
-      executionId: "sb_live_cancel",
-      projectId: projectId2,
-      sessionId: "s2",
-      runtime: "javascript",
-      entryPoint: "sleep",
-      timeoutMs: 10000,
-      permissionProfileId: "prof_sb",
-      argumentsSummary: "{}",
+      ...cancelReq,
       operatorConfirmed: true,
+      approvedPreviewDigest: cancelSt.data.preview.previewDigest,
+      approvedPreviewExpiresAtEpochMs: cancelSt.data.preview.consentExpiresAtEpochMs,
     },
   });
   await new Promise((r) => setTimeout(r, 400));

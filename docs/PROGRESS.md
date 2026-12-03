@@ -4,6 +4,7 @@
 
 | Date | Task | Result |
 |---|---|---|
+| 2026-12-03 | Stage B hardening & workspace-script feasibility ([ADR-043](adr/ADR-043.md)) | Backend `AuthoritativeExecutionPreview` + `approvedPreviewDigest` enforcement (39-entry ACL), `ExecutionPanel.tsx` preview binding, `StagedArtifact` dir/ancestor/runtime-exe handle locks (`runtime_consent_tests` 3/3), `migration_0008_tests` grant consistency (3/3), test-only Node/prebuilt-.NET feasibility (`workspace_script_feasibility_tests` 2/2), `cargo test --locked --workspace` 314 passed / 0 failed / 12 ignored, IPC 10/10, `pnpm test` 17/17 + 45/45, `stage-b-external-acceptance` 23/23, `execution-acceptance` 21/21, `visual-acceptance` 11/11. Unrestricted workspace scripts, Python/debuggers, and native CorelDRAW COM remain inactive. |
 | 2026-11-28 | Planning inventory | Reviewed the 76-file baseline and found CorelDRAW 2021 x64 build 23.5.0.506. See the [approved plan](PHASE_00_PLAN.md). |
 | 2026-11-28 | Repository and SDK prerequisites | Found no Git metadata in the workspace or ancestors; added `.gitignore`, pending canonical-location confirmation. Selected Microsoft .NET SDK 10.0.404 x64 LTS; no installation attempted. |
 | 2026-11-28 | Contract correction | Added explicit generation-scoped targets and structured RPC outcomes; recorded canonical geometry and Companion decisions. 37 contract fixtures passed. |

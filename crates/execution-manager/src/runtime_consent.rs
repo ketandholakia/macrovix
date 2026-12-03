@@ -95,15 +95,22 @@ pub enum ConsentError {
     UnsafeReparseOrHardLink,
 }
 
-/// Immutable, write-once staged artifact with an open `FILE_SHARE_READ` handle
-/// held for the entire worker lifetime, plus optional locked companion
-/// dependency files (e.g. `.runtimeconfig.json`, `.deps.json`).
+/// Immutable, write-once staged artifact with open Windows handle locks held
+/// for the entire worker lifetime:
+/// - staged worker artifact (`FILE_SHARE_READ`)
+/// - companion dependency files (e.g. `.runtimeconfig.json`, `.deps.json`) (`FILE_SHARE_READ`)
+/// - staging directory (`FILE_SHARE_READ | FILE_SHARE_WRITE`, denying `FILE_SHARE_DELETE`)
+/// - ancestor directories up to volume root (`FILE_SHARE_READ | FILE_SHARE_WRITE`, denying `FILE_SHARE_DELETE`)
+/// - optional runtime executable (`dotnet.exe` / `node.exe`) (`FILE_SHARE_READ`)
 pub struct StagedArtifact {
     pub staged_path: PathBuf,
     pub sha256: String,
     pub dependency_manifest_sha256: String,
     _read_lock: File,
     _dependency_locks: Vec<File>,
+    _staging_dir_lock: File,
+    _ancestor_locks: Vec<File>,
+    _runtime_exe_lock: Option<File>,
 }
 
 impl StagedArtifact {
@@ -113,9 +120,10 @@ impl StagedArtifact {
         consent_id: &str,
         expected_sha256: &str,
     ) -> Result<Self, ConsentError> {
-        Self::stage_verified_with_dependencies(
+        Self::stage_verified_with_runtime_and_dependencies(
             source_path,
             &[],
+            None,
             staging_dir,
             consent_id,
             expected_sha256,
@@ -125,6 +133,24 @@ impl StagedArtifact {
     pub fn stage_verified_with_dependencies(
         source_path: &Path,
         dependency_paths: &[&Path],
+        staging_dir: &Path,
+        consent_id: &str,
+        expected_sha256: &str,
+    ) -> Result<Self, ConsentError> {
+        Self::stage_verified_with_runtime_and_dependencies(
+            source_path,
+            dependency_paths,
+            None,
+            staging_dir,
+            consent_id,
+            expected_sha256,
+        )
+    }
+
+    pub fn stage_verified_with_runtime_and_dependencies(
+        source_path: &Path,
+        dependency_paths: &[&Path],
+        runtime_exe_path: Option<&Path>,
         staging_dir: &Path,
         consent_id: &str,
         expected_sha256: &str,
@@ -197,12 +223,26 @@ impl StagedArtifact {
         }
         let dependency_manifest_sha256 = sha256_hex_bytes(dep_manifest_material.as_bytes());
 
+        let staging_dir_lock = open_directory_no_delete_lock(&canonical_staging)?;
+        let ancestor_locks = lock_ancestor_directories(&canonical_staging);
+        let runtime_exe_lock = match runtime_exe_path {
+            Some(exe) => {
+                reject_reparse_ancestors(exe)?;
+                reject_hard_links(exe)?;
+                Some(open_share_read_lock(exe)?)
+            }
+            None => None,
+        };
+
         Ok(Self {
             staged_path,
             sha256: staged_sha,
             dependency_manifest_sha256,
             _read_lock: read_lock,
             _dependency_locks: dep_locks,
+            _staging_dir_lock: staging_dir_lock,
+            _ancestor_locks: ancestor_locks,
+            _runtime_exe_lock: runtime_exe_lock,
         })
     }
 }
@@ -218,6 +258,36 @@ fn open_share_read_lock(path: &Path) -> Result<File, ConsentError> {
     read_opts
         .open(path)
         .map_err(|_| ConsentError::StagingFailed)
+}
+
+fn open_directory_no_delete_lock(dir: &Path) -> Result<File, ConsentError> {
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(windows)]
+    {
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        // FILE_SHARE_READ | FILE_SHARE_WRITE (3): allows sibling child file creation
+        // while denying FILE_SHARE_DELETE (blocks renaming or deleting the directory).
+        opts.custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+        opts.share_mode(1 | 2);
+    }
+    opts.open(dir).map_err(|_| ConsentError::StagingFailed)
+}
+
+fn lock_ancestor_directories(path: &Path) -> Vec<File> {
+    let mut locks = Vec::new();
+    let mut cur = path.parent();
+    while let Some(dir) = cur {
+        if dir.parent().is_none() {
+            // Stop at filesystem/volume root (cannot be renamed).
+            break;
+        }
+        if let Ok(lock) = open_directory_no_delete_lock(dir) {
+            locks.push(lock);
+        }
+        cur = dir.parent();
+    }
+    locks
 }
 
 fn reject_reparse_ancestors(path: &Path) -> Result<(), ConsentError> {

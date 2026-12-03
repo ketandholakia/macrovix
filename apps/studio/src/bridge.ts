@@ -26,8 +26,10 @@ export const executionRun = (request: Record<string, unknown>) =>
   invoke<unknown>("execution_run", { request });
 export const executionCancel = (request: { executionId: string; sessionId: string }) =>
   invoke<unknown>("execution_cancel", { request });
-export const executionStatus = (projectId: string) =>
-  invoke<unknown>("execution_status", { request: { projectId } });
+export const executionStatus = (projectId: string, previewRequest?: Record<string, unknown>) =>
+  invoke<unknown>("execution_status", {
+    request: previewRequest ? { projectId, previewRequest } : { projectId },
+  });
 export const debugSessionStart = (request: Record<string, unknown>) =>
   invoke<unknown>("debug_session_start", { request });
 export const debugSessionStep = (request: Record<string, unknown>) =>

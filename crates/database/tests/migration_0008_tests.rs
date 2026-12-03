@@ -465,3 +465,84 @@ async fn fresh_0008_concurrent_independent_connections_replay_expiry_and_safety(
     reopened.close().await;
     let _ = std::fs::remove_file(&db_path);
 }
+
+#[test]
+fn runtime_consents_enforces_grant_actor_and_workspace_consistency() {
+    let db_path = temp_db_path("grant_consistency");
+    let exe_sha = "a".repeat(64);
+    let art_sha = "b".repeat(64);
+    let dep_sha = "c".repeat(64);
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let store = Store::open(&db_path).await.unwrap();
+        setup_ws_and_proj(&store, "ws_1", "proj_1").await;
+        store
+            .register_workspace("ws_2", &PathBuf::from("D:\\tmp\\ws_2"))
+            .await
+            .expect("register ws_2");
+
+        // Grant belongs to other@local in ws_2
+        let future = SystemTime::now() + std::time::Duration::from_secs(600);
+        let mismatched_grant_id = store
+            .issue_grant(
+                "other@local",
+                "ws_2",
+                macrovix_security::Scope::ExecuteRuntime,
+                future,
+            )
+            .await
+            .unwrap();
+
+        // Issue consent referencing mismatched_grant_id for op@local in ws_1
+        store
+            .issue_runtime_consent(NewRuntimeConsent {
+                consent_id: "c-mismatch-grant",
+                actor: "op@local",
+                workspace_id: "ws_1",
+                project_id: "proj_1",
+                grant_id: mismatched_grant_id,
+                runtime: "nodejs",
+                executable_sha256: &exe_sha,
+                artifact_sha256: &art_sha,
+                dependency_manifest_sha256: &dep_sha,
+                artifact_path: "D:\\ws_1\\worker.mjs",
+                canonical_arguments: "{}",
+                context_id: "ctx-1",
+                issued_at: 1100,
+                expires_at: 9999999999,
+            })
+            .await
+            .unwrap();
+
+        // Consumption MUST fail because grant 55 belongs to other@local / ws_2
+        let err = store
+            .consume_consent_and_persist_dispatch_intent(RuntimeConsentConsumeRequest {
+                execution_id: "exec-mismatch-grant",
+                consent_id: "c-mismatch-grant",
+                actor: "op@local",
+                workspace_id: "ws_1",
+                project_id: "proj_1",
+                runtime: "nodejs",
+                executable_sha256: &exe_sha,
+                artifact_sha256: &art_sha,
+                dependency_manifest_sha256: &dep_sha,
+                artifact_path: "D:\\ws_1\\worker.mjs",
+                canonical_arguments: "{}",
+                context_id: "ctx-1",
+                staged_artifact_sha256: &art_sha,
+                session_id: "sess-1",
+                generation: 1,
+                now_epoch_ms: 1500,
+            })
+            .await
+            .expect_err("cross-actor/cross-workspace grant must be rejected at consumption");
+        let _ = err;
+
+        store.close().await;
+    });
+    let _ = std::fs::remove_file(&db_path);
+}
