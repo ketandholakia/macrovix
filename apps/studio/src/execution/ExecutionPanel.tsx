@@ -53,7 +53,9 @@ export interface ExecutionPanelProps {
 }
 
 export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelProps): React.JSX.Element {
-  const [tab, setTab] = useState<"run" | "debug" | "batch">("run");
+  const [tab, setTab] = useState<"run" | "build" | "debug" | "batch">("run");
+  const [buildSources, setBuildSources] = useState<string>("src/Program.cs");
+  const [buildConfirmed, setBuildConfirmed] = useState<boolean>(false);
   const [runtime, setRuntime] = useState<RuntimeKind>("mock");
   const [entryPoint, setEntryPoint] = useState<string>("Main.Run");
   const [argumentsSummary, setArgumentsSummary] = useState<string>("[]");
@@ -252,6 +254,7 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
       <h3>Run &amp; Debug (Mock / Offline)</h3>
       <div className="explorer-actions">
         <button type="button" onClick={() => setTab("run")}>Run</button>
+        <button type="button" onClick={() => setTab("build")}>Build</button>
         <button type="button" onClick={() => setTab("debug")}>Debug</button>
         <button type="button" onClick={() => setTab("batch")}>Batch</button>
       </div>
@@ -272,6 +275,29 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
           <button type="button" onClick={() => setExecState((s) => ({ ...s, recoveryBlocked: false }))}>
             Reconcile Recovery
           </button>
+        </div>
+      )}
+
+      {tab === "build" && (
+        <div aria-label="C# Workspace Build (Stage F Gated)">
+          <div role="note" className="external-runtime-disclosure">
+            <p><strong>Controlled C# Build — Inactive (Requires Stage F Approval)</strong></p>
+            <p>Target Framework: <code>net10.0</code> (Console Exe, <code>--no-restore</code>, isolated MSBuild)</p>
+            <p>Generated Project Disclosure: <code>&lt;Project Sdk=&quot;Microsoft.NET.Sdk&quot;&gt;</code> with explicit <code>&lt;Compile Include=&quot;...&quot; /&gt;</code> only.</p>
+          </div>
+          <label>C# Source Files (comma-separated)
+            <input type="text" value={buildSources} onChange={(e) => setBuildSources(e.currentTarget.value)} />
+          </label>
+          <label>
+            <input type="checkbox" checked={buildConfirmed} onChange={(e) => setBuildConfirmed(e.currentTarget.checked)} />
+            Confirm single-use build preview (separate from execution authorization)
+          </label>
+          <div className="explorer-actions">
+            <button type="button" disabled title="CSHARP_WORKSPACE_BUILD_ENABLED = false">Build (Disabled)</button>
+            <button type="button" disabled>Cancel Build</button>
+          </div>
+          <p>Diagnostics: <span>0 errors, 0 warnings</span> | Output Artifact Fingerprint: <code>pending Stage F</code></p>
+          <p>Post-build execution requires separate <code>execute_runtime</code> approval.</p>
         </div>
       )}
 

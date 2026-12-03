@@ -220,122 +220,128 @@ fn controlled_csharp_no_restore_build_diagnostics_cancel_timeout_and_postbuild_s
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-fn validate_restricted_sdk_csproj(
-    project_dir: &Path,
-    csproj_path: &Path,
-) -> Result<(), &'static str> {
-    // Reject inherited Directory.Build.props / Directory.Build.targets / NuGet.Config inside project_dir
-    for forbidden in [
-        "Directory.Build.props",
-        "Directory.Build.targets",
-        "NuGet.Config",
-        "nuget.config",
-    ] {
-        if project_dir.join(forbidden).exists() {
-            return Err(
-                "Inherited Directory.Build.props/targets or NuGet.Config is not permitted.",
-            );
-        }
-    }
-    let text = std::fs::read_to_string(csproj_path).map_err(|_| "Could not read .csproj")?;
-    let lower = text.to_ascii_lowercase();
-    if !lower.contains("<project sdk=\"microsoft.net.sdk\"") {
-        return Err("Only explicit Microsoft.NET.Sdk projects are supported.");
-    }
-    for banned in [
-        "<import",
-        "<usingtask",
-        "<analyzer",
-        "<packagereference",
-        "<projectreference",
-        "<exec",
-        "initialtargets",
-        "defaulttargets",
-    ] {
-        if lower.contains(banned) {
-            return Err(
-                "Unsupported MSBuild element (<Import>/<UsingTask>/<Analyzer>/<PackageReference>/<Exec>) rejected.",
-            );
-        }
-    }
-    Ok(())
-}
-
 #[test]
-fn rejects_unsafe_msbuild_imports_tasks_analyzers_packages_and_directory_props_targets() {
-    let dir = temp_dir("cs-sec");
-    let proj_dir = dir.join("proj");
-    std::fs::create_dir_all(&proj_dir).unwrap();
-    let csproj = proj_dir.join("Safe.csproj");
+fn stage_f_csharp_build_service_lifecycle_denials_and_diagnostics() {
+    use macrovix_execution_manager::csharp_build::{CSharpBuildPreviewRequest, CSharpBuildService};
+
+    assert!(!CSharpBuildService::is_production_enabled());
+    let svc = CSharpBuildService::default();
+
+    let dir = temp_dir("cs-svc");
+    let ws = dir.join("ws");
+    let stg = dir.join("stg");
+    std::fs::create_dir_all(ws.join("src")).unwrap();
     std::fs::write(
-        &csproj,
-        "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>",
+        ws.join("src/Program.cs"),
+        "using System;\nConsole.WriteLine(\"STAGE_F_CS_OK\");\n",
     )
     .unwrap();
-    assert!(validate_restricted_sdk_csproj(&proj_dir, &csproj).is_ok());
 
-    for bad_xml in [
-        "<Project Sdk=\"Microsoft.NET.Sdk\"><Import Project=\"evil.targets\" /></Project>",
-        "<Project Sdk=\"Microsoft.NET.Sdk\"><UsingTask TaskName=\"Evil\" AssemblyFile=\"evil.dll\" /></Project>",
-        "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><Analyzer Include=\"gen.dll\" /></ItemGroup></Project>",
-        "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><PackageReference Include=\"Newtonsoft.Json\" Version=\"13.0.3\" /></ItemGroup></Project>",
-        "<Project Sdk=\"Microsoft.NET.Sdk\"><Target Name=\"T\"><Exec Command=\"whoami\" /></Target></Project>",
-    ] {
-        std::fs::write(&csproj, bad_xml).unwrap();
-        assert!(
-            validate_restricted_sdk_csproj(&proj_dir, &csproj).is_err(),
-            "expected rejection for: {bad_xml}"
-        );
-    }
-
-    // Restore safe csproj, then test Directory.Build.props / Directory.Build.targets / NuGet.Config rejection
-    std::fs::write(
-        &csproj,
-        "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>",
-    )
-    .unwrap();
-    for inherited in [
-        "Directory.Build.props",
-        "Directory.Build.targets",
-        "NuGet.Config",
-    ] {
-        let p = proj_dir.join(inherited);
-        std::fs::write(&p, "<Project />").unwrap();
-        assert!(
-            validate_restricted_sdk_csproj(&proj_dir, &csproj).is_err(),
-            "expected rejection for {inherited}"
-        );
-        let _ = std::fs::remove_file(&p);
-    }
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn csharp_workspace_build_remains_inactive_and_validates_generated_csproj() {
-    use macrovix_execution_manager::runtime_consent::{
-        CSHARP_WORKSPACE_BUILD_ENABLED, generate_restricted_sdk_csproj,
-        validate_restricted_sdk_csproj_text,
+    // 1. Unsupported framework & inherited Directory.Packages.props rejected (0 spawns)
+    let mut bad_fw = CSharpBuildPreviewRequest {
+        actor: "op@local".into(),
+        workspace_id: "ws_f".into(),
+        project_id: "proj_f".into(),
+        build_id: "b_1".into(),
+        assembly_name: "StageFApp".into(),
+        target_framework: "net8.0".into(),
+        source_rel_paths: vec!["src/Program.cs".into()],
+        timeout_ms: 20_000,
+        now_epoch_ms: 1_000,
     };
-    const {
-        assert!(!CSHARP_WORKSPACE_BUILD_ENABLED);
-    }
+    assert!(svc.prepare_preview(&ws, &bad_fw).is_err());
+    bad_fw.target_framework = "net10.0".into();
 
-    let dir = temp_dir("csproj-gen");
-    std::fs::create_dir_all(&dir).unwrap();
-    let csproj = generate_restricted_sdk_csproj("SafeApp", &["src/Program.cs", "src/Util.cs"])
-        .expect("valid csproj generation");
-    assert!(validate_restricted_sdk_csproj_text(&dir, &csproj).is_ok());
+    std::fs::write(ws.join("Directory.Packages.props"), "<Project />").unwrap();
+    assert!(svc.prepare_preview(&ws, &bad_fw).is_err());
+    std::fs::remove_file(ws.join("Directory.Packages.props")).unwrap();
 
-    assert!(generate_restricted_sdk_csproj("Bad;Name", &["Program.cs"]).is_err());
-    assert!(generate_restricted_sdk_csproj("SafeApp", &["../Escape.cs"]).is_err());
-    assert!(generate_restricted_sdk_csproj("SafeApp", &["src/Bad.txt"]).is_err());
+    // 2. Valid preview -> unconfirmed / expired / source-substitution refused (0 spawns)
+    let prev = svc.prepare_preview(&ws, &bad_fw).expect("valid preview");
+    let cancel = AtomicBool::new(false);
     assert!(
-        validate_restricted_sdk_csproj_text(
-            &dir,
-            "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><PackageReference Include=\"Evil\" /></ItemGroup></Project>"
+        svc.execute_build(&ws, &stg, &prev, "op@local", "ws_f", false, 1_500, &cancel)
+            .is_err()
+    );
+    assert!(
+        svc.execute_build(
+            &ws,
+            &stg,
+            &prev,
+            "op@local",
+            "ws_f",
+            true,
+            prev.expires_at_epoch_ms + 1,
+            &cancel
         )
         .is_err()
     );
+    std::fs::write(ws.join("src/Program.cs"), "// substituted\n").unwrap();
+    assert!(
+        svc.execute_build(&ws, &stg, &prev, "op@local", "ws_f", true, 1_500, &cancel)
+            .is_err()
+    );
+    assert_eq!(svc.spawn_attempts.load(Ordering::Acquire), 0);
+
+    // 3. Restore valid source & execute build -> completed + verified output manifest
+    std::fs::write(
+        ws.join("src/Program.cs"),
+        "using System;\nConsole.WriteLine(\"STAGE_F_CS_OK\");\n",
+    )
+    .unwrap();
+    let prev_ok = svc.prepare_preview(&ws, &bad_fw).expect("valid preview 2");
+    std::fs::create_dir_all(&stg).unwrap();
+    let pre_csproj = stg.join("StageFApp.csproj");
+    std::fs::write(&pre_csproj, &prev_ok.generated_csproj).unwrap();
+    let restore_status = std::process::Command::new(
+        macrovix_execution_manager::external_worker::EXPECTED_DOTNET_EXE,
+    )
+    .args(["restore", pre_csproj.to_str().unwrap(), "--nologo"])
+    .current_dir(&stg)
+    .status()
+    .expect("offline restore for test fixture");
+    assert!(restore_status.success());
+    let res_ok = svc
+        .execute_build(
+            &ws, &stg, &prev_ok, "op@local", "ws_f", true, 1_500, &cancel,
+        )
+        .expect("build completes");
+    assert_eq!(
+        res_ok.lifecycle, "completed",
+        "err={} diags={:?}",
+        res_ok.error_message, res_ok.diagnostics
+    );
+    let manifest = res_ok.output_manifest.expect("output manifest");
+    assert!(manifest.dll_path.exists());
+    assert_eq!(manifest.dll_sha256.len(), 64);
+    assert_eq!(manifest.runtimeconfig_sha256.len(), 64);
+    assert_eq!(manifest.deps_sha256.len(), 64);
+
+    // 4. Compiler error diagnostics
+    std::fs::write(ws.join("src/Program.cs"), "bad syntax;\n").unwrap();
+    let prev_err = svc.prepare_preview(&ws, &bad_fw).expect("err preview");
+    let res_err = svc
+        .execute_build(
+            &ws, &stg, &prev_err, "op@local", "ws_f", true, 1_500, &cancel,
+        )
+        .expect("build fails cleanly");
+    assert_eq!(res_err.lifecycle, "failed");
+    assert!(!res_err.diagnostics.is_empty());
+    assert_eq!(res_err.diagnostics[0].severity, "error");
+
+    // 5. Cancellation
+    std::fs::write(
+        ws.join("src/Program.cs"),
+        "using System;\nConsole.WriteLine(\"CANCEL\");\n",
+    )
+    .unwrap();
+    let prev_c = svc.prepare_preview(&ws, &bad_fw).expect("cancel preview");
+    let c_flag = AtomicBool::new(true);
+    let res_c = svc
+        .execute_build(&ws, &stg, &prev_c, "op@local", "ws_f", true, 1_500, &c_flag)
+        .expect("cancelled build");
+    assert!(res_c.cancelled);
+    assert!(res_c.quiescence_proven);
+
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -528,3 +528,58 @@ fn external_debugger_remains_inactive_and_resists_cross_session_hijack() {
     dap.terminate();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn stage_f_external_debugger_policy_bounds_and_debugpy_loopback_security() {
+    use macrovix_execution_manager::external_debugger::{
+        EXPECTED_DEBUGPY_VENV_PY_SHA256, EXPECTED_NETCOREDBG_SHA256, ExternalDebuggerService,
+        MAX_DAP_MESSAGE_BYTES,
+    };
+
+    assert!(!ExternalDebuggerService::is_production_enabled());
+    assert_eq!(EXPECTED_NETCOREDBG_SHA256.len(), 64);
+    assert_eq!(EXPECTED_DEBUGPY_VENV_PY_SHA256.len(), 64);
+
+    // Allowed vs refused DAP commands
+    for allowed in [
+        "initialize",
+        "launch",
+        "setBreakpoints",
+        "continue",
+        "pause",
+        "next",
+        "stepIn",
+        "stepOut",
+        "stackTrace",
+        "scopes",
+        "variables",
+        "terminate",
+        "disconnect",
+    ] {
+        assert!(ExternalDebuggerService::validate_dap_command_allowed(allowed).is_ok());
+    }
+    for refused in ["evaluate", "setVariable", "attach", "customEval"] {
+        assert!(ExternalDebuggerService::validate_dap_command_allowed(refused).is_err());
+    }
+
+    // Bounded DAP frame sizes
+    assert!(ExternalDebuggerService::validate_frame_size(0).is_err());
+    assert!(ExternalDebuggerService::validate_frame_size(MAX_DAP_MESSAGE_BYTES + 1).is_err());
+    assert!(ExternalDebuggerService::validate_frame_size(1024).is_ok());
+
+    // Session & generation ownership
+    let mut refs = std::collections::BTreeSet::new();
+    refs.insert(101);
+    assert!(
+        ExternalDebuggerService::validate_session_ownership("s1", "s2", 1, 1, &refs, 101).is_err()
+    );
+    assert!(
+        ExternalDebuggerService::validate_session_ownership("s1", "s1", 1, 2, &refs, 101).is_err()
+    );
+    assert!(
+        ExternalDebuggerService::validate_session_ownership("s1", "s1", 2, 2, &refs, 102).is_err()
+    );
+    assert!(
+        ExternalDebuggerService::validate_session_ownership("s1", "s1", 2, 2, &refs, 101).is_ok()
+    );
+}

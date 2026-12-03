@@ -1,6 +1,9 @@
 pub mod artwork_target;
 pub mod batch;
 pub mod containment_proto;
+pub mod csharp_build;
+pub mod external_batch;
+pub mod external_debugger;
 pub mod external_worker;
 pub mod gms_scratch;
 pub mod limits;
