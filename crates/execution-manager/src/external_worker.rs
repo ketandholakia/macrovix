@@ -335,6 +335,31 @@ impl ContainedWorker {
         max_processes: u32,
         job_memory_bytes: usize,
     ) -> Result<Self, String> {
+        Self::spawn_verified_with_extra_env(
+            executable,
+            expected_exe_sha256,
+            worker_artifact,
+            expected_artifact_sha256,
+            command_line,
+            working_dir,
+            max_processes,
+            job_memory_bytes,
+            &[],
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_verified_with_extra_env(
+        executable: &Path,
+        expected_exe_sha256: &str,
+        worker_artifact: &Path,
+        expected_artifact_sha256: Option<&str>,
+        command_line: &str,
+        working_dir: &Path,
+        max_processes: u32,
+        job_memory_bytes: usize,
+        extra_env: &[String],
+    ) -> Result<Self, String> {
         if !executable.is_absolute() {
             return Err("Executable path must be absolute (no PATH lookup).".into());
         }
@@ -487,12 +512,16 @@ impl ContainedWorker {
         let env_pairs = [
             "SystemRoot=C:\\Windows",
             "DOTNET_CLI_TELEMETRY_OPTOUT=1",
+            "DOTNET_MULTILEVEL_LOOKUP=0",
             "DOTNET_NOLOGO=1",
             "DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1",
             "MACROVIX_WORKER_CONTAINED=1",
         ];
         let mut env_block = Vec::new();
         for pair in env_pairs {
+            env_block.extend_from_slice(&to_wide_null(pair));
+        }
+        for pair in extra_env {
             env_block.extend_from_slice(&to_wide_null(pair));
         }
         env_block.push(0);

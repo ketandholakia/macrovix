@@ -652,66 +652,258 @@ fn resolve_relative_mjs_specifier(from_rel: &str, spec: &str) -> Result<String, 
     Ok(joined)
 }
 
-fn strip_js_comments(src: &str) -> String {
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum JsTok {
+    Ident(String),
+    Str { value: String, has_escape: bool },
+    Punct(char),
+}
+
+fn tokenize_js_for_esm(src: &str) -> Vec<JsTok> {
     let bytes = src.as_bytes();
-    let mut out = String::with_capacity(src.len());
+    let mut tokens = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
-        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        // Line comment
+        if i + 1 < bytes.len() && b == b'/' && bytes[i + 1] == b'/' {
+            i += 2;
             while i < bytes.len() && bytes[i] != b'\n' {
                 i += 1;
             }
             continue;
         }
-        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+        // Block comment
+        if i + 1 < bytes.len() && b == b'/' && bytes[i + 1] == b'*' {
             i += 2;
             while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                if bytes[i] == b'\n' {
-                    out.push('\n');
-                }
                 i += 1;
             }
             i = (i + 2).min(bytes.len());
             continue;
         }
-        let ch = src[i..].chars().next().unwrap();
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    out
-}
-
-fn extract_supported_mjs_specifiers(src: &str) -> Result<Vec<String>, &'static str> {
-    let clean = strip_js_comments(src);
-    if clean.contains("require(") || clean.contains("require (") {
-        return Err("CommonJS require() is not supported; use static ES module imports.");
-    }
-    if clean.contains("import(") || clean.contains("import (") {
-        return Err("Dynamic import() is not supported in Stage C workspace scripts.");
-    }
-    let mut specifiers = Vec::new();
-    for line in clean.lines() {
-        let trimmed = line.trim();
-        let is_import_or_export = trimmed.starts_with("import ")
-            || trimmed.starts_with("import\"")
-            || trimmed.starts_with("import'")
-            || (trimmed.starts_with("export ") && trimmed.contains(" from "));
-        if !is_import_or_export {
+        // Single or double quoted string
+        if b == b'"' || b == b'\'' {
+            let quote = b;
+            i += 1;
+            let mut val = String::new();
+            let mut has_escape = false;
+            while i < bytes.len() {
+                let c = bytes[i];
+                if c == b'\\' {
+                    has_escape = true;
+                    val.push('\\');
+                    i += 1;
+                    if i < bytes.len() {
+                        let ch = src[i..].chars().next().unwrap();
+                        val.push(ch);
+                        i += ch.len_utf8();
+                    }
+                    continue;
+                }
+                if c == quote {
+                    i += 1;
+                    break;
+                }
+                let ch = src[i..].chars().next().unwrap();
+                val.push(ch);
+                i += ch.len_utf8();
+            }
+            tokens.push(JsTok::Str {
+                value: val,
+                has_escape,
+            });
             continue;
         }
-        if let Some(spec) = extract_quoted_specifier(trimmed) {
-            specifiers.push(spec);
+        // Template literal: skip literal text, but continue tokenizing inside `${...}`
+        if b == b'`' {
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'`' {
+                    i += 1;
+                    break;
+                }
+                if i + 1 < bytes.len() && bytes[i] == b'$' && bytes[i + 1] == b'{' {
+                    i += 2;
+                    let mut depth = 1usize;
+                    let start = i;
+                    while i < bytes.len() && depth > 0 {
+                        if bytes[i] == b'{' {
+                            depth += 1;
+                        } else if bytes[i] == b'}' {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        i += 1;
+                    }
+                    tokens.extend(tokenize_js_for_esm(&src[start..i]));
+                    if i < bytes.len() && bytes[i] == b'}' {
+                        i += 1;
+                    }
+                    continue;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        // Identifier
+        let ch = src[i..].chars().next().unwrap();
+        if ch.is_ascii_alphabetic() || ch == '_' || ch == '$' {
+            let start = i;
+            i += ch.len_utf8();
+            while i < bytes.len() {
+                let c = src[i..].chars().next().unwrap();
+                if c.is_ascii_alphanumeric() || c == '_' || c == '$' {
+                    i += c.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            tokens.push(JsTok::Ident(src[start..i].to_string()));
+            continue;
+        }
+        tokens.push(JsTok::Punct(ch));
+        i += ch.len_utf8();
+    }
+    tokens
+}
+
+pub fn extract_supported_mjs_specifiers(src: &str) -> Result<Vec<String>, &'static str> {
+    let tokens = tokenize_js_for_esm(src);
+    if tokens
+        .iter()
+        .any(|t| matches!(t, JsTok::Ident(id) if id == "createRequire"))
+    {
+        return Err("createRequire is not supported in Stage C workspace scripts.");
+    }
+    let mut specifiers = Vec::new();
+    let mut i = 0;
+
+    while i < tokens.len() {
+        match &tokens[i] {
+            JsTok::Ident(id) if id == "require" => {
+                if matches!(tokens.get(i + 1), Some(JsTok::Punct('('))) {
+                    return Err(
+                        "CommonJS require() is not supported; use static ES module imports.",
+                    );
+                }
+            }
+            JsTok::Ident(id) if id == "createRequire" => {
+                return Err("createRequire is not supported in Stage C workspace scripts.");
+            }
+            JsTok::Ident(id) if id == "import" => {
+                // Dynamic import(...) or import.meta
+                if matches!(tokens.get(i + 1), Some(JsTok::Punct('('))) {
+                    return Err("Dynamic import() is not supported in Stage C workspace scripts.");
+                }
+                // Side-effect import: import "..."
+                if let Some(JsTok::Str { value, has_escape }) = tokens.get(i + 1) {
+                    if *has_escape {
+                        return Err("Escaped module specifiers are not supported.");
+                    }
+                    if matches!(tokens.get(i + 2), Some(JsTok::Ident(kw)) if kw == "with" || kw == "assert")
+                    {
+                        return Err("Import attributes are not supported.");
+                    }
+                    specifiers.push(value.clone());
+                    i += 2;
+                    continue;
+                }
+                // Multiline / static import ... from "..."
+                let mut j = i + 1;
+                while j < tokens.len() {
+                    if matches!(tokens[j], JsTok::Punct(';')) {
+                        break;
+                    }
+                    if matches!(&tokens[j], JsTok::Ident(kw) if kw == "from") {
+                        if let Some(JsTok::Str { value, has_escape }) = tokens.get(j + 1) {
+                            if *has_escape {
+                                return Err("Escaped module specifiers are not supported.");
+                            }
+                            if matches!(tokens.get(j + 2), Some(JsTok::Ident(kw)) if kw == "with" || kw == "assert")
+                            {
+                                return Err("Import attributes are not supported.");
+                            }
+                            specifiers.push(value.clone());
+                            j += 2;
+                        }
+                        break;
+                    }
+                    j += 1;
+                }
+                i = j;
+                continue;
+            }
+            JsTok::Ident(id) if id == "export" => {
+                // Only capture `export ... from "..."` (supporting multiline braces)
+                let mut j = i + 1;
+                let mut brace_depth = 0usize;
+                while j < tokens.len() {
+                    match &tokens[j] {
+                        JsTok::Punct('{') => brace_depth += 1,
+                        JsTok::Punct('}') => brace_depth = brace_depth.saturating_sub(1),
+                        JsTok::Punct(';') if brace_depth == 0 => break,
+                        JsTok::Ident(kw) if kw == "from" && brace_depth == 0 => {
+                            if let Some(JsTok::Str { value, has_escape }) = tokens.get(j + 1) {
+                                if *has_escape {
+                                    return Err("Escaped module specifiers are not supported.");
+                                }
+                                if matches!(tokens.get(j + 2), Some(JsTok::Ident(akw)) if akw == "with" || akw == "assert")
+                                {
+                                    return Err("Import attributes are not supported.");
+                                }
+                                specifiers.push(value.clone());
+                                j += 2;
+                            }
+                            break;
+                        }
+                        JsTok::Ident(kw)
+                            if brace_depth == 0
+                                && matches!(
+                                    kw.as_str(),
+                                    "function"
+                                        | "async"
+                                        | "const"
+                                        | "let"
+                                        | "var"
+                                        | "class"
+                                        | "default"
+                                ) =>
+                        {
+                            break;
+                        }
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                i = j;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+
+    for spec in &specifiers {
+        if spec.starts_with("file:")
+            || spec.starts_with("http:")
+            || spec.starts_with("https:")
+            || spec.starts_with("data:")
+        {
+            return Err("URL module specifiers (file:, http:, https:, data:) are not supported.");
         }
     }
     Ok(specifiers)
-}
-
-fn extract_quoted_specifier(line: &str) -> Option<String> {
-    let idx = line.rfind(['"', '\''])?;
-    let quote = line.as_bytes()[idx] as char;
-    let before = &line[..idx];
-    let start = before.rfind(quote)?;
-    Some(before[start + 1..].to_string())
 }
 
 pub struct StagedWorkspaceScript {
@@ -832,5 +1024,451 @@ impl StagedWorkspaceScript {
             }
         }
         let _ = std::fs::remove_dir_all(staged_root);
+    }
+}
+
+const MAX_DOTNET_CLOSURE_FILES: usize = 64;
+const MAX_DOTNET_CLOSURE_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DotnetClosureFile {
+    pub rel_path: String,
+    pub abs_path: PathBuf,
+    pub sha256: String,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DotnetPrebuiltClosure {
+    pub entry_rel_path: String,
+    pub entry_stage_rel_path: String,
+    pub runtimeconfig_stage_rel_path: String,
+    pub deps_stage_rel_path: String,
+    pub entry_sha256: String,
+    pub dependency_manifest_sha256: String,
+    pub source_revision: String,
+    pub runtime_target: String,
+    pub dependency_rel_paths: Vec<String>,
+    pub files: Vec<DotnetClosureFile>,
+}
+
+pub fn normalize_workspace_rel_dll(rel: &str) -> Result<String, &'static str> {
+    let trimmed = rel.trim().replace('\\', "/");
+    if trimmed.is_empty()
+        || trimmed.starts_with('/')
+        || trimmed.contains(':')
+        || trimmed.contains('\0')
+    {
+        return Err("Entry path must be a workspace-relative .dll path.");
+    }
+    let mut parts = Vec::new();
+    for seg in trimmed.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            return Err("Unsafe or unsupported path segment in workspace .dll path.");
+        }
+        parts.push(seg);
+    }
+    let normalized = parts.join("/");
+    if !normalized.to_ascii_lowercase().ends_with(".dll") {
+        return Err("Only explicit prebuilt .dll entry assemblies are supported.");
+    }
+    Ok(normalized)
+}
+
+fn read_verified_regular_file(
+    canonical_root: &Path,
+    abs: &Path,
+    total_bytes: &mut usize,
+) -> Result<(PathBuf, Vec<u8>, String), &'static str> {
+    reject_reparse_ancestors(abs).map_err(|_| "Unsafe reparse point in .NET artifact path.")?;
+    let canonical_file = std::fs::canonicalize(abs)
+        .map_err(|_| "Required .NET artifact or dependency is missing.")?;
+    if !canonical_file.starts_with(canonical_root) {
+        return Err(".NET artifact or dependency escapes project root.");
+    }
+    reject_hard_links(&canonical_file)
+        .map_err(|_| "Hard-linked .NET artifact files are not permitted.")?;
+    let meta =
+        std::fs::metadata(&canonical_file).map_err(|_| ".NET artifact metadata unavailable.")?;
+    if !meta.is_file() {
+        return Err(".NET artifact target is not a regular file.");
+    }
+    let bytes = std::fs::read(&canonical_file).map_err(|_| "Could not read .NET artifact.")?;
+    *total_bytes = total_bytes.saturating_add(bytes.len());
+    if *total_bytes > MAX_DOTNET_CLOSURE_BYTES {
+        return Err("Prebuilt .NET closure exceeds maximum total size (64 MiB).");
+    }
+    let sha = sha256_hex_bytes(&bytes);
+    Ok((canonical_file, bytes, sha))
+}
+
+pub fn analyze_prebuilt_dotnet_closure(
+    project_root: &Path,
+    entry_rel: &str,
+) -> Result<DotnetPrebuiltClosure, &'static str> {
+    if !project_root.is_absolute() {
+        return Err("Project root must be an absolute path.");
+    }
+    reject_reparse_ancestors(project_root).map_err(|_| "Unsafe reparse point in project root.")?;
+    let canonical_root =
+        std::fs::canonicalize(project_root).map_err(|_| "Project root does not exist.")?;
+
+    let normalized_entry = normalize_workspace_rel_dll(entry_rel)?;
+    let entry_abs = canonical_root.join(normalized_entry.replace('/', "\\"));
+    let mut total_bytes = 0usize;
+    let (canonical_entry, entry_bytes, entry_sha256) =
+        read_verified_regular_file(&canonical_root, &entry_abs, &mut total_bytes)?;
+
+    let entry_dir = canonical_entry
+        .parent()
+        .ok_or("Invalid entry assembly directory.")?
+        .to_path_buf();
+    let stem = canonical_entry
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or("Invalid entry assembly file name.")?;
+    let entry_file_name = canonical_entry
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or("Invalid entry assembly file name.")?
+        .to_string();
+
+    let rc_name = format!("{stem}.runtimeconfig.json");
+    let deps_name = format!("{stem}.deps.json");
+    let (rc_abs, rc_bytes, rc_sha) =
+        read_verified_regular_file(&canonical_root, &entry_dir.join(&rc_name), &mut total_bytes)?;
+    let (deps_abs, deps_bytes, deps_sha) = read_verified_regular_file(
+        &canonical_root,
+        &entry_dir.join(&deps_name),
+        &mut total_bytes,
+    )?;
+
+    validate_runtimeconfig_json(&rc_bytes)?;
+    let (runtime_target, extra_assets) = validate_deps_json(&deps_bytes)?;
+
+    let mut files_map: BTreeMap<String, DotnetClosureFile> = BTreeMap::new();
+    files_map.insert(
+        entry_file_name.clone(),
+        DotnetClosureFile {
+            rel_path: entry_file_name.clone(),
+            abs_path: canonical_entry,
+            sha256: entry_sha256.clone(),
+            bytes: entry_bytes,
+        },
+    );
+    files_map.insert(
+        rc_name.clone(),
+        DotnetClosureFile {
+            rel_path: rc_name.clone(),
+            abs_path: rc_abs,
+            sha256: rc_sha,
+            bytes: rc_bytes,
+        },
+    );
+    files_map.insert(
+        deps_name.clone(),
+        DotnetClosureFile {
+            rel_path: deps_name.clone(),
+            abs_path: deps_abs,
+            sha256: deps_sha,
+            bytes: deps_bytes,
+        },
+    );
+
+    for asset_rel in extra_assets {
+        let clean_rel = asset_rel.replace('\\', "/");
+        if clean_rel.starts_with('/') || clean_rel.contains("..") || clean_rel.contains(':') {
+            return Err("Unsafe relative asset path in .deps.json.");
+        }
+        // `dotnet build` outputs dependencies either at `entry_dir/<asset_rel>` or flat in `entry_dir/<filename>`.
+        let candidate_nested = entry_dir.join(clean_rel.replace('/', "\\"));
+        let candidate = if candidate_nested.exists() {
+            (clean_rel.clone(), candidate_nested)
+        } else if let Some(fname) = Path::new(&clean_rel).file_name().and_then(|n| n.to_str()) {
+            (fname.to_string(), entry_dir.join(fname))
+        } else {
+            return Err("Unsupported asset path in .deps.json.");
+        };
+
+        if files_map.contains_key(&candidate.0) {
+            continue;
+        }
+        if files_map.len() >= MAX_DOTNET_CLOSURE_FILES {
+            return Err("Prebuilt .NET closure exceeds maximum file count (64).");
+        }
+        let (abs, bytes, sha) =
+            read_verified_regular_file(&canonical_root, &candidate.1, &mut total_bytes)?;
+        files_map.insert(
+            candidate.0.clone(),
+            DotnetClosureFile {
+                rel_path: candidate.0,
+                abs_path: abs,
+                sha256: sha,
+                bytes,
+            },
+        );
+    }
+
+    let mut dep_rel_paths = Vec::new();
+    let mut manifest_material = String::new();
+    for (rel, f) in &files_map {
+        if rel != &entry_file_name {
+            dep_rel_paths.push(rel.clone());
+        }
+        manifest_material.push_str(&format!("{rel}={}\n", f.sha256));
+    }
+    let dependency_manifest_sha256 = sha256_hex_bytes(manifest_material.as_bytes());
+    let source_revision = sha256_hex_bytes(
+        format!("entry={entry_sha256}\nmanifest={dependency_manifest_sha256}\n").as_bytes(),
+    );
+
+    Ok(DotnetPrebuiltClosure {
+        entry_rel_path: normalized_entry,
+        entry_stage_rel_path: entry_file_name,
+        runtimeconfig_stage_rel_path: rc_name,
+        deps_stage_rel_path: deps_name,
+        entry_sha256,
+        dependency_manifest_sha256,
+        source_revision,
+        runtime_target,
+        dependency_rel_paths: dep_rel_paths,
+        files: files_map.into_values().collect(),
+    })
+}
+
+fn validate_runtimeconfig_json(bytes: &[u8]) -> Result<(), &'static str> {
+    let val: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|_| "Invalid .runtimeconfig.json.")?;
+    let opts = val
+        .get("runtimeOptions")
+        .and_then(|v| v.as_object())
+        .ok_or("Missing runtimeOptions in .runtimeconfig.json.")?;
+
+    if let Some(tfm) = opts.get("tfm").and_then(|v| v.as_str())
+        && tfm != "net10.0"
+    {
+        return Err("Unsupported .runtimeconfig.json tfm; only net10.0 is qualified.");
+    }
+    if let Some(probing) = opts
+        .get("additionalProbingPaths")
+        .and_then(|v| v.as_array())
+        && !probing.is_empty()
+    {
+        return Err("Unsupported additionalProbingPaths in .runtimeconfig.json.");
+    }
+    if let Some(rf) = opts.get("rollForward").and_then(|v| v.as_str())
+        && !matches!(rf, "Minor" | "LatestPatch" | "Disable")
+    {
+        return Err("Unsupported rollForward policy in .runtimeconfig.json.");
+    }
+    if let Some(cfg) = opts.get("configProperties").and_then(|v| v.as_object()) {
+        for key in cfg.keys() {
+            let upper = key.to_ascii_uppercase();
+            if upper.contains("PROBING")
+                || upper.contains("APP_PATHS")
+                || upper.contains("STARTUP_HOOK")
+                || upper.contains("ADDITIONAL_DEPS")
+            {
+                return Err("Unsupported configProperties override in .runtimeconfig.json.");
+            }
+        }
+    }
+
+    let mut has_netcore10 = false;
+    if let Some(fw) = opts.get("framework").and_then(|v| v.as_object()) {
+        let name = fw.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let ver = fw.get("version").and_then(|v| v.as_str()).unwrap_or("");
+        if name == "Microsoft.NETCore.App" && ver.starts_with("10.0.") {
+            has_netcore10 = true;
+        }
+    }
+    if let Some(fws) = opts.get("frameworks").and_then(|v| v.as_array()) {
+        for fw in fws {
+            let name = fw.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let ver = fw.get("version").and_then(|v| v.as_str()).unwrap_or("");
+            if name == "Microsoft.NETCore.App" && ver.starts_with("10.0.") {
+                has_netcore10 = true;
+            }
+        }
+    }
+    if !has_netcore10 {
+        return Err(
+            "Only Microsoft.NETCore.App 10.0.x framework-dependent assemblies are supported.",
+        );
+    }
+    Ok(())
+}
+
+fn is_compatible_win_x64_rid(rid: &str) -> bool {
+    matches!(
+        rid,
+        "win-x64" | "win10-x64" | "win81-x64" | "win8-x64" | "win7-x64" | "win"
+    )
+}
+
+fn validate_deps_json(bytes: &[u8]) -> Result<(String, Vec<String>), &'static str> {
+    let val: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|_| "Invalid .deps.json.")?;
+    let target_name = val
+        .get("runtimeTarget")
+        .and_then(|v| v.get("name"))
+        .and_then(|v| v.as_str())
+        .ok_or("Missing runtimeTarget.name in .deps.json.")?;
+
+    if !target_name.starts_with(".NETCoreApp,Version=v10.0") {
+        return Err(
+            "Unsupported .deps.json runtimeTarget; only .NETCoreApp,Version=v10.0 is qualified.",
+        );
+    }
+    if let Some((_, rid)) = target_name.split_once('/')
+        && !is_compatible_win_x64_rid(rid)
+    {
+        return Err("Unsupported RID in .deps.json; only win-x64 / win is qualified.");
+    }
+
+    let targets = val
+        .get("targets")
+        .and_then(|v| v.as_object())
+        .ok_or("Missing targets in .deps.json.")?;
+    let target_map = targets
+        .get(target_name)
+        .and_then(|v| v.as_object())
+        .ok_or("runtimeTarget entry missing from .deps.json targets.")?;
+
+    let mut assets = Vec::new();
+    for (_lib_key, lib_val) in target_map {
+        let Some(lib_obj) = lib_val.as_object() else {
+            continue;
+        };
+        for section in ["runtime", "native"] {
+            if let Some(sec_obj) = lib_obj.get(section).and_then(|v| v.as_object()) {
+                for asset_rel in sec_obj.keys() {
+                    assets.push(asset_rel.clone());
+                }
+            }
+        }
+        if let Some(rt_targets) = lib_obj.get("runtimeTargets").and_then(|v| v.as_object()) {
+            let mut matched_win64 = false;
+            for (asset_rel, meta) in rt_targets {
+                let rid = meta.get("rid").and_then(|v| v.as_str()).unwrap_or("");
+                if is_compatible_win_x64_rid(rid) {
+                    assets.push(asset_rel.clone());
+                    matched_win64 = true;
+                }
+            }
+            if !rt_targets.is_empty() && !matched_win64 {
+                return Err(
+                    "Library in .deps.json has runtimeTargets with no compatible win-x64 asset.",
+                );
+            }
+        }
+    }
+
+    Ok((target_name.to_string(), assets))
+}
+
+pub struct StagedPrebuiltDotnet {
+    pub staged_root: PathBuf,
+    pub staged_entry_path: PathBuf,
+    pub staged_runtimeconfig_path: PathBuf,
+    pub staged_deps_path: PathBuf,
+    pub entry_sha256: String,
+    pub dependency_manifest_sha256: String,
+    pub source_revision: String,
+    _file_locks: Vec<File>,
+    _dir_locks: Vec<File>,
+    _runtime_exe_lock: Option<File>,
+}
+
+impl StagedPrebuiltDotnet {
+    pub fn stage_verified(
+        closure: &DotnetPrebuiltClosure,
+        runtime_exe_path: Option<&Path>,
+        staging_root: &Path,
+    ) -> Result<Self, ConsentError> {
+        if !staging_root.is_absolute() {
+            return Err(ConsentError::StagingFailed);
+        }
+        reject_reparse_ancestors(staging_root)?;
+        std::fs::create_dir_all(staging_root).map_err(|_| ConsentError::StagingFailed)?;
+        reject_reparse_ancestors(staging_root)?;
+        let canonical_root =
+            std::fs::canonicalize(staging_root).map_err(|_| ConsentError::StagingFailed)?;
+
+        let mut file_locks = Vec::with_capacity(closure.files.len());
+        let mut dir_set: BTreeSet<PathBuf> = BTreeSet::new();
+        dir_set.insert(canonical_root.clone());
+
+        for file in &closure.files {
+            let live_sha =
+                sha256_hex_file(&file.abs_path).map_err(|_| ConsentError::ArtifactReadFailed)?;
+            if !live_sha.eq_ignore_ascii_case(&file.sha256) {
+                return Err(ConsentError::ArtifactDigestChanged);
+            }
+            reject_reparse_ancestors(&file.abs_path)?;
+            reject_hard_links(&file.abs_path)?;
+
+            let target = canonical_root.join(file.rel_path.replace('/', "\\"));
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).map_err(|_| ConsentError::StagingFailed)?;
+                reject_reparse_ancestors(parent)?;
+                dir_set.insert(parent.to_path_buf());
+            }
+
+            {
+                let mut out = OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .open(&target)
+                    .map_err(|_| ConsentError::StagingFailed)?;
+                out.write_all(&file.bytes)
+                    .map_err(|_| ConsentError::StagingFailed)?;
+                out.sync_all().map_err(|_| ConsentError::StagingFailed)?;
+            }
+            let mut perms = std::fs::metadata(&target)
+                .map_err(|_| ConsentError::StagingFailed)?
+                .permissions();
+            perms.set_readonly(true);
+            std::fs::set_permissions(&target, perms).map_err(|_| ConsentError::StagingFailed)?;
+
+            reject_reparse_ancestors(&target)?;
+            reject_hard_links(&target)?;
+            let lock = open_share_read_lock(&target)?;
+            let staged_sha =
+                sha256_hex_file(&target).map_err(|_| ConsentError::ArtifactReadFailed)?;
+            if !staged_sha.eq_ignore_ascii_case(&file.sha256) {
+                return Err(ConsentError::ArtifactDigestChanged);
+            }
+            file_locks.push(lock);
+        }
+
+        let mut dir_locks = Vec::new();
+        for d in dir_set {
+            dir_locks.push(open_directory_no_delete_lock(&d)?);
+        }
+        dir_locks.extend(lock_ancestor_directories(&canonical_root));
+
+        let runtime_exe_lock = match runtime_exe_path {
+            Some(exe) => {
+                reject_reparse_ancestors(exe)?;
+                reject_hard_links(exe)?;
+                Some(open_share_read_lock(exe)?)
+            }
+            None => None,
+        };
+
+        Ok(Self {
+            staged_entry_path: canonical_root.join(closure.entry_stage_rel_path.replace('/', "\\")),
+            staged_runtimeconfig_path: canonical_root
+                .join(closure.runtimeconfig_stage_rel_path.replace('/', "\\")),
+            staged_deps_path: canonical_root.join(closure.deps_stage_rel_path.replace('/', "\\")),
+            staged_root: canonical_root,
+            entry_sha256: closure.entry_sha256.clone(),
+            dependency_manifest_sha256: closure.dependency_manifest_sha256.clone(),
+            source_revision: closure.source_revision.clone(),
+            _file_locks: file_locks,
+            _dir_locks: dir_locks,
+            _runtime_exe_lock: runtime_exe_lock,
+        })
     }
 }

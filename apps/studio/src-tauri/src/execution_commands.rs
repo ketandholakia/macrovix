@@ -26,7 +26,8 @@ use macrovix_execution_manager::external_worker::{
 use macrovix_execution_manager::limits::BoundedLogBuffer;
 use macrovix_execution_manager::mock_dap::MockDebugAdapter;
 use macrovix_execution_manager::runtime_consent::{
-    StagedArtifact, StagedWorkspaceScript, analyze_mjs_dependency_closure,
+    StagedArtifact, StagedPrebuiltDotnet, StagedWorkspaceScript, analyze_mjs_dependency_closure,
+    analyze_prebuilt_dotnet_closure,
 };
 use macrovix_execution_manager::state::ExecutionAuthContext;
 use macrovix_platform_core::WorkspaceTrust;
@@ -40,7 +41,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 use tauri::State;
 
@@ -51,6 +52,7 @@ pub struct ExecutionHostState {
     pub cancel_tokens: BTreeMap<String, Arc<AtomicBool>>,
     pub generation_counter: i64,
     pub issued_previews: BTreeMap<String, AuthoritativeExecutionPreview>,
+    pub external_worker_spawn_attempts: Arc<AtomicUsize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -620,10 +622,45 @@ async fn build_authoritative_execution_preview(
             issued_at_epoch_ms,
             consent_expires_at_epoch_ms,
         }
+    } else if db_runtime == "dotnet" {
+        let _args = parse_workspace_script_args(&request.arguments_summary)?;
+        let exe_path = PathBuf::from(EXPECTED_DOTNET_EXE);
+        let actual_exe_sha =
+            sha256_hex_file(&exe_path).map_err(|_| "Runtime executable verification failed.")?;
+        if !actual_exe_sha.eq_ignore_ascii_case(EXPECTED_DOTNET_SHA256) {
+            return Err(".NET executable SHA-256 mismatch.");
+        }
+        let closure = analyze_prebuilt_dotnet_closure(&project_root, &request.entry_point)?;
+        let working_directory = std::env::temp_dir()
+            .join("macrovix-staged-dotnet")
+            .join(&request.execution_id)
+            .to_string_lossy()
+            .to_string();
+        AuthoritativeExecutionPreview {
+            preview_id,
+            preview_digest: String::new(),
+            actor: BROKER_ACTOR.to_string(),
+            workspace_id: WORKSPACE.to_string(),
+            project_id: request.project_id.clone(),
+            execution_id: request.execution_id.clone(),
+            runtime: "dotnet".to_string(),
+            execution_mode: "workspacePrebuiltDotNet".to_string(),
+            executable_path: EXPECTED_DOTNET_EXE.to_string(),
+            executable_sha256: actual_exe_sha,
+            artifact_path: closure.entry_rel_path,
+            artifact_sha256: closure.entry_sha256,
+            source_revision: closure.source_revision,
+            dependency_manifest_sha256: closure.dependency_manifest_sha256,
+            dependency_paths: closure.dependency_rel_paths,
+            canonical_arguments: request.arguments_summary.clone(),
+            execution_context_id: request.permission_profile_id.clone(),
+            working_directory,
+            timeout_ms: request.timeout_ms,
+            issued_at_epoch_ms,
+            consent_expires_at_epoch_ms,
+        }
     } else {
-        return Err(
-            "Prebuilt .NET workspace execution and arbitrary .NET builds remain separately gated; only allowlisted synthetic .NET actions are permitted.",
-        );
+        return Err("Unsupported runtime for workspace execution preview.");
     };
     preview.preview_digest = compute_authoritative_preview_digest(&preview);
     Ok(preview)
@@ -742,6 +779,16 @@ async fn execution_run_external_stage_b(
         )
         .await;
     }
+    if stored_preview.execution_mode == "workspacePrebuiltDotNet" {
+        return execution_run_workspace_dotnet(
+            studio,
+            input,
+            grant_id,
+            &project_root,
+            stored_preview.consent_expires_at_epoch_ms,
+        )
+        .await;
+    }
 
     let action = validate_allowlisted_action(&input.request.entry_point)?;
     let (exe_str, exe_sha, artifact_path, expected_art_sha, dep_paths) =
@@ -849,8 +896,16 @@ async fn execution_run_external_stage_b(
     let timeout_ms = input.request.timeout_ms;
     let staged_sha = staged.sha256.clone();
     let cancel_bg = Arc::clone(&cancel);
+    let spawn_counter = Arc::clone(
+        &studio
+            .execution_state
+            .lock()
+            .await
+            .external_worker_spawn_attempts,
+    );
 
     let worker_res = tokio::task::spawn_blocking(move || {
+        spawn_counter.fetch_add(1, Ordering::AcqRel);
         let mut worker = match ContainedWorker::spawn_verified(
             &exe_path,
             exe_sha,
@@ -1160,8 +1215,16 @@ async fn execution_run_workspace_nodejs(
     let staged_sha = staged.entry_sha256.clone();
     let timeout_ms = input.request.timeout_ms;
     let cancel_bg = Arc::clone(&cancel);
+    let spawn_counter = Arc::clone(
+        &studio
+            .execution_state
+            .lock()
+            .await
+            .external_worker_spawn_attempts,
+    );
 
     let worker_res = tokio::task::spawn_blocking(move || {
+        spawn_counter.fetch_add(1, Ordering::AcqRel);
         let worker = ContainedWorker::spawn_verified(
             &exe_path,
             EXPECTED_NODE_SHA256,
@@ -1294,6 +1357,274 @@ async fn execution_run_workspace_nodejs(
         lifecycle,
         rpc_outcome,
         provenance: "controlled-stage-c-nodejs-workspace".to_string(),
+        log_line_count: log_len,
+        log_truncated,
+        logs,
+        diagnostics: Vec::new(),
+        recovery_required,
+        error_code,
+        error_message,
+    })
+}
+
+async fn execution_run_workspace_dotnet(
+    studio: &Studio,
+    input: StageAExecutionRunInput,
+    grant_id: i64,
+    project_root: &Path,
+    consent_expires_at: i64,
+) -> Result<ExecutionResult, &'static str> {
+    let args = parse_workspace_script_args(&input.request.arguments_summary)?;
+    let closure = analyze_prebuilt_dotnet_closure(project_root, &input.request.entry_point)?;
+    let exe_path = PathBuf::from(EXPECTED_DOTNET_EXE);
+    let actual_exe_sha =
+        sha256_hex_file(&exe_path).map_err(|_| "Runtime executable verification failed.")?;
+    if !actual_exe_sha.eq_ignore_ascii_case(EXPECTED_DOTNET_SHA256) {
+        return Err(".NET executable SHA-256 mismatch.");
+    }
+
+    let staging_root = std::env::temp_dir()
+        .join("macrovix-staged-dotnet")
+        .join(&input.request.execution_id);
+    if staging_root.exists() {
+        StagedWorkspaceScript::cleanup_staged_root(&staging_root);
+    }
+
+    let staged = StagedPrebuiltDotnet::stage_verified(&closure, Some(&exe_path), &staging_root)
+        .map_err(|_| "Prebuilt .NET staging or dependency closure verification failed.")?;
+
+    let consent_id = input
+        .consent_id
+        .clone()
+        .unwrap_or_else(|| format!("consent_{}", input.request.execution_id));
+    let now_ms = now_unix_ms();
+    if input.consent_id.is_none() {
+        studio
+            .store
+            .issue_runtime_consent(NewRuntimeConsent {
+                consent_id: &consent_id,
+                actor: BROKER_ACTOR,
+                workspace_id: WORKSPACE,
+                project_id: &input.request.project_id,
+                grant_id,
+                runtime: "dotnet",
+                executable_sha256: EXPECTED_DOTNET_SHA256,
+                artifact_sha256: &staged.entry_sha256,
+                dependency_manifest_sha256: &staged.dependency_manifest_sha256,
+                artifact_path: &closure.entry_rel_path,
+                canonical_arguments: &input.request.arguments_summary,
+                context_id: &input.request.permission_profile_id,
+                issued_at: now_ms,
+                expires_at: consent_expires_at,
+            })
+            .await
+            .map_err(|_| "Could not issue backend runtime consent.")?;
+    }
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    let generation = {
+        let mut state = studio.execution_state.lock().await;
+        state.generation_counter += 1;
+        state
+            .cancel_tokens
+            .insert(input.request.execution_id.clone(), Arc::clone(&cancel));
+        state.generation_counter
+    };
+
+    if let Err(e) = studio
+        .store
+        .consume_consent_and_persist_dispatch_intent(RuntimeConsentConsumeRequest {
+            execution_id: &input.request.execution_id,
+            consent_id: &consent_id,
+            actor: BROKER_ACTOR,
+            workspace_id: WORKSPACE,
+            project_id: &input.request.project_id,
+            runtime: "dotnet",
+            executable_sha256: EXPECTED_DOTNET_SHA256,
+            artifact_sha256: &staged.entry_sha256,
+            dependency_manifest_sha256: &staged.dependency_manifest_sha256,
+            artifact_path: &closure.entry_rel_path,
+            canonical_arguments: &input.request.arguments_summary,
+            context_id: &input.request.permission_profile_id,
+            staged_artifact_sha256: &staged.entry_sha256,
+            session_id: &input.request.session_id,
+            generation,
+            now_epoch_ms: now_ms,
+        })
+        .await
+    {
+        studio
+            .execution_state
+            .lock()
+            .await
+            .cancel_tokens
+            .remove(&input.request.execution_id);
+        drop(staged);
+        StagedWorkspaceScript::cleanup_staged_root(&staging_root);
+        let _ = e;
+        return Err(
+            "Runtime consent missing, expired, revoked, mismatched, consumed, or recovery-blocked.",
+        );
+    }
+
+    let mut cmd_line = format!(
+        "\"{}\" exec --runtimeconfig \"{}\" --depsfile \"{}\" \"{}\"",
+        exe_path.display(),
+        staged.staged_runtimeconfig_path.display(),
+        staged.staged_deps_path.display(),
+        staged.staged_entry_path.display()
+    );
+    for arg in &args {
+        cmd_line.push(' ');
+        cmd_line.push_str(&quote_windows_arg(arg));
+    }
+
+    let work_dir = staged.staged_root.clone();
+    let launch_path = staged.staged_entry_path.clone();
+    let staged_sha = staged.entry_sha256.clone();
+    let timeout_ms = input.request.timeout_ms;
+    let cancel_bg = Arc::clone(&cancel);
+    let spawn_counter = Arc::clone(
+        &studio
+            .execution_state
+            .lock()
+            .await
+            .external_worker_spawn_attempts,
+    );
+
+    let worker_res = tokio::task::spawn_blocking(move || {
+        spawn_counter.fetch_add(1, Ordering::AcqRel);
+        let worker = ContainedWorker::spawn_verified(
+            &exe_path,
+            EXPECTED_DOTNET_SHA256,
+            &launch_path,
+            Some(&staged_sha),
+            &cmd_line,
+            &work_dir,
+            8,
+            512 * 1024 * 1024,
+        )?;
+        Ok::<_, String>(
+            worker
+                .wait_and_collect_output(Duration::from_millis(u64::from(timeout_ms)), &cancel_bg),
+        )
+    })
+    .await
+    .map_err(|_| "Prebuilt .NET task panicked.")?;
+
+    studio
+        .execution_state
+        .lock()
+        .await
+        .cancel_tokens
+        .remove(&input.request.execution_id);
+
+    drop(staged);
+    StagedWorkspaceScript::cleanup_staged_root(&staging_root);
+
+    let mut log_buf = BoundedLogBuffer::default();
+    let (lifecycle, rpc_outcome, recovery_required, error_code, error_message) = match worker_res {
+        Err(pre_err) => {
+            log_buf.push("Prebuilt .NET artifact failed before launch; consent remains consumed.");
+            (
+                "failed".to_string(),
+                "NOT_DISPATCHED".to_string(),
+                false,
+                "SPAWN_FAILED".to_string(),
+                pre_err,
+            )
+        }
+        Ok(outcome) => {
+            for line in outcome.stdout_lines {
+                log_buf.push(&line);
+            }
+            for line in outcome.stderr_lines {
+                log_buf.push(&format!("[stderr] {line}"));
+            }
+            if outcome.cancelled {
+                (
+                    "unknown".to_string(),
+                    "UNKNOWN".to_string(),
+                    true,
+                    "CANCELLED_UNKNOWN".to_string(),
+                    "Prebuilt .NET execution cancelled; Job Object terminated.".to_string(),
+                )
+            } else if outcome.timed_out || !outcome.witness.quiescence_proven {
+                (
+                    "unknown".to_string(),
+                    "UNKNOWN".to_string(),
+                    true,
+                    "EXECUTION_TIMEOUT".to_string(),
+                    "Prebuilt .NET execution timed out; Job Object terminated.".to_string(),
+                )
+            } else if outcome.exit_code == Some(0) {
+                (
+                    "completed".to_string(),
+                    "SUCCEEDED".to_string(),
+                    false,
+                    String::new(),
+                    String::new(),
+                )
+            } else {
+                let code_num = outcome.exit_code.unwrap_or(1);
+                (
+                    "failed".to_string(),
+                    "FAILED".to_string(),
+                    false,
+                    "WORKER_NONZERO_EXIT".to_string(),
+                    format!("Prebuilt .NET execution exited with code {code_num}."),
+                )
+            }
+        }
+    };
+
+    let logs = log_buf.lines().to_vec();
+    let raw_logs: Vec<String> = logs.iter().map(|l| l.text.clone()).collect();
+    let log_truncated = log_buf.truncated();
+    let log_len = logs.len() as u32;
+
+    if recovery_required {
+        sqlx::query(
+            "UPDATE execution_runs
+             SET lifecycle = 'unknown', rpc_outcome = 'UNKNOWN', recovery_required = 1,
+                 error_code = ?, error_message = ?, updated_at = ?
+             WHERE execution_id = ?",
+        )
+        .bind(&error_code)
+        .bind(&error_message)
+        .bind(now_unix_ms())
+        .bind(&input.request.execution_id)
+        .execute(studio.store.pool_handle())
+        .await
+        .map_err(|_| "Could not persist UNKNOWN recovery state.")?;
+    } else {
+        studio
+            .store
+            .finalize_execution_run_with_logs(
+                &input.request.execution_id,
+                WORKSPACE,
+                BROKER_ACTOR,
+                generation,
+                &lifecycle,
+                &rpc_outcome,
+                false,
+                &rpc_outcome,
+                &error_code,
+                &error_message,
+                &raw_logs,
+                now_unix_ms(),
+            )
+            .await
+            .map_err(|_| "Could not persist prebuilt .NET execution outcome.")?;
+    }
+
+    Ok(ExecutionResult {
+        execution_id: input.request.execution_id,
+        session_id: input.request.session_id,
+        runtime: input.request.runtime,
+        lifecycle,
+        rpc_outcome,
+        provenance: "controlled-stage-d-dotnet-prebuilt".to_string(),
         log_line_count: log_len,
         log_truncated,
         logs,
@@ -2310,6 +2641,16 @@ mod tests {
             assert!(
                 runs.is_empty(),
                 "denied previews must never launch or persist runs"
+            );
+            assert_eq!(
+                studio
+                    .execution_state
+                    .lock()
+                    .await
+                    .external_worker_spawn_attempts
+                    .load(Ordering::Acquire),
+                0,
+                "denied previews must record zero backend spawn attempts"
             );
 
             // 6. Concurrent approval of the same backend preview -> exactly 1 wins, 1 refused; replay refused

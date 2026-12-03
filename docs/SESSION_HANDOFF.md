@@ -1,6 +1,6 @@
 # Session handoff
 
-**Current status:** Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)); **Phase 5 IN PROGRESS (Stage A `33 -> 39` ACL + Stage B `23/23` + Stage C controlled Node.js workspace `.mjs` execution `22/22` + unpredictable `previewId` single-use gate + `0008_external_runtime_consent.sql` `3/3` + `RecoveryWitnessToken` + `ArtworkTargetValidator` + `NQ-01`–`NQ-02` + [ADR-041](adr/ADR-041.md) + [ADR-042](adr/ADR-042.md) + [ADR-043](adr/ADR-043.md) + [PHASE_05_COMPLETION_MATRIX.md](PHASE_05_COMPLETION_MATRIX.md) + `NQ-04` offline complete; `NQ-03b` `UNKNOWN` preserved; stopped before prebuilt .NET activation, arbitrary builds, external batch, Python/debuggers, or further native probes)**. Active production ACL is **39** (`main` window only).
+**Current status:** Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)); **Phase 5 IN PROGRESS (Stage A `33 -> 39` ACL + Stage B `23/23` + Stage C workspace `.mjs` `22/22` + Stage D prebuilt `.NET` `12/12` + test-only C# build `1/1` + isolated `Python 3.13.16` worker `1/1` + `debugpy 1.8.22` / `netcoredbg 3.2.0-1092` stdio DAP `2/2` + `0008_external_runtime_consent.sql` `3/3` + [ADR-041](adr/ADR-041.md)–[ADR-043](adr/ADR-043.md) + [PHASE_05_COMPLETION_MATRIX.md](PHASE_05_COMPLETION_MATRIX.md); `NQ-03b` `UNKNOWN` preserved; stopped before arbitrary C# builds, production Python, external batch, production debuggers, or further native probes)**. Active production ACL is **39** (`main` window only).
 
 ## Agent transition record (2026-12-02)
 

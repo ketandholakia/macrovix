@@ -287,7 +287,9 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
                     <strong>
                       {authoritativePreview.executionMode === "workspaceNodeJs"
                         ? "Workspace JavaScript (.mjs closure)"
-                        : "Synthetic Worker (allowlisted)"}
+                        : authoritativePreview.executionMode === "workspacePrebuiltDotNet"
+                          ? "Workspace Prebuilt .NET (.dll closure)"
+                          : "Synthetic Worker (allowlisted)"}
                     </strong>{" "}
                     | Preview ID: <code>{authoritativePreview.previewId}</code>
                   </p>

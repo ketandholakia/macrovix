@@ -403,3 +403,48 @@ fn staged_artifact_locks_staging_dir_ancestors_and_runtime_executable() {
     std::fs::rename(&parent, &parent_renamed).expect("rename parent after drop");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn mjs_analyzer_handles_multiline_comments_strings_and_rejects_escapes_attrs_urls() {
+    use macrovix_execution_manager::runtime_consent::extract_supported_mjs_specifiers;
+
+    let ok_src = r#"
+// import("should-be-ignored-in-comment");
+/* require("ignored-in-block-comment"); */
+const s = "require('ignored-in-string') // not a comment";
+const t = `template ${1 + 2} /* not a comment */`;
+import {
+  alpha,
+  beta
+} from "./multi.mjs";
+export {
+  gamma
+} from "./reexport.mjs";
+import "node:fs";
+"#;
+    let specs = extract_supported_mjs_specifiers(ok_src).expect("valid multiline & comments");
+    assert_eq!(
+        specs,
+        vec![
+            "./multi.mjs".to_string(),
+            "./reexport.mjs".to_string(),
+            "node:fs".to_string()
+        ]
+    );
+
+    // Rejected cases
+    for bad in [
+        r#"import x from "./dep\u002emjs";"#,
+        r#"import cfg from "./cfg.json" with { type: "json" };"#,
+        r#"import cfg from "./cfg.json" assert { type: "json" };"#,
+        r#"import x from "file:///C:/evil.mjs";"#,
+        r#"const m = await import("./dyn.mjs");"#,
+        r#"const s = `a ${import("./tpl.mjs")}`;"#,
+        r#"import { createRequire } from "node:module";"#,
+    ] {
+        assert!(
+            extract_supported_mjs_specifiers(bad).is_err(),
+            "expected rejection for: {bad}"
+        );
+    }
+}

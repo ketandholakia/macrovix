@@ -28,6 +28,9 @@ fn main() {
     let ready_file = Path::new(&args[4]);
     let late_write_target = &args[5];
 
+    let py_exe_buf = std::env::var_os("LOCALAPPDATA")
+        .map(|l| std::path::PathBuf::from(l).join(r"MacroVix\tools\python-3.13.16-x64\python.exe"))
+        .unwrap_or_default();
     let (exe, exe_sha, cmd_line) = match runtime.as_str() {
         "dotnet" => (
             Path::new(EXPECTED_DOTNET_EXE),
@@ -38,6 +41,11 @@ fn main() {
             Path::new(EXPECTED_NODE_EXE),
             EXPECTED_NODE_SHA256,
             format!(r#""{EXPECTED_NODE_EXE}" "{}""#, artifact.display()),
+        ),
+        "python" => (
+            py_exe_buf.as_path(),
+            "31FE10B4ED82A2F960AF0EF9931F46A4B84FF286F8B6FFD9DEE098CF4F10F17F",
+            format!(r#""{}" "{}""#, py_exe_buf.display(), artifact.display()),
         ),
         other => panic!("unsupported runtime: {other}"),
     };
