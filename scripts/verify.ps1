@@ -1,6 +1,7 @@
 #Requires -Version 7.5
 
 $ErrorActionPreference = 'Stop'
+trap { Write-Error $_; exit 1 }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Push-Location $repo
 try {

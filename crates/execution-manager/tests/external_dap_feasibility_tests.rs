@@ -185,12 +185,14 @@ Console.WriteLine(b);
     .unwrap();
 
     let status = Command::new(EXPECTED_DOTNET_EXE)
+        .env_remove("Platform")
         .args([
             "build",
             &csproj.to_string_lossy(),
             "-c",
             "Debug",
             "-m:1",
+            "-p:Platform=AnyCPU",
             "-p:UseSharedCompilation=false",
         ])
         .current_dir(&src_dir)
@@ -198,6 +200,11 @@ Console.WriteLine(b);
         .expect("build DapApp");
     assert!(status.success());
     let dll_path = src_dir.join(r"bin\Debug\net10.0\DapApp.dll");
+    assert!(
+        dll_path.is_file(),
+        "DapApp.dll must exist at {}",
+        dll_path.display()
+    );
     let prog_cs = src_dir.join("Program.cs");
 
     let mut cmd = Command::new(&netcoredbg_exe);
