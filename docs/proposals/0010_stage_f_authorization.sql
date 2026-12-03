@@ -2,6 +2,8 @@
 -- Stage F Authorization Scopes: build_workspace, debug_external
 -- Note: External batch reuses execute_runtime + per-item runtime_consents + batch_runs/batch_items.
 
+PRAGMA foreign_keys = OFF;
+
 -- 1. Extend authorization_grants scope CHECK constraint to include build_workspace and debug_external
 CREATE TABLE authorization_grants_0010 (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -46,6 +48,8 @@ CREATE TABLE IF NOT EXISTS build_runs (
     FOREIGN KEY (project_id, workspace_id) REFERENCES projects(id, workspace_id)
 );
 
+PRAGMA foreign_keys = ON;
+
 -- 3. Durable external_debug_sessions table
 CREATE TABLE IF NOT EXISTS external_debug_sessions (
     session_id TEXT PRIMARY KEY,
@@ -65,3 +69,5 @@ CREATE TABLE IF NOT EXISTS external_debug_sessions (
     updated_at INTEGER NOT NULL,
     FOREIGN KEY (project_id, workspace_id) REFERENCES projects(id, workspace_id)
 );
+
+PRAGMA foreign_keys = ON;
