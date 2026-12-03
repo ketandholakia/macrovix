@@ -161,23 +161,25 @@ try {
       ...previewBaseReq,
       argumentsSummary: '{"tampered":true}',
       operatorConfirmed: true,
+      approvedPreviewId: validPreview.previewId,
       approvedPreviewDigest: validPreview.previewDigest,
       approvedPreviewExpiresAtEpochMs: validPreview.consentExpiresAtEpochMs,
     },
   });
   assertCheck(!changedArgsRun.ok, "Changed arguments after preview approval refused");
 
-  // Expired preview must be rejected
+  // Fabricated / stale preview id with forged expiry must be rejected
   const expiredPreviewRun = await w1.invoke("execution_run", {
     request: {
       ...previewBaseReq,
       executionId: "sb_expired_preview",
       operatorConfirmed: true,
+      approvedPreviewId: "prev_fabricated_0000",
       approvedPreviewDigest: validPreview.previewDigest,
-      approvedPreviewExpiresAtEpochMs: 1,
+      approvedPreviewExpiresAtEpochMs: 9999999999999,
     },
   });
-  assertCheck(!expiredPreviewRun.ok, "Expired authoritative preview refused");
+  assertCheck(!expiredPreviewRun.ok, "Fabricated preview id with forged expiry refused");
 
   // Python and VBA/native rejected
   for (const rt of ["python", "vba"]) {
@@ -251,6 +253,7 @@ try {
     request: {
       ...dotnetReq,
       operatorConfirmed: true,
+      approvedPreviewId: dotnetPreview.previewId,
       approvedPreviewDigest: dotnetPreview.previewDigest,
       approvedPreviewExpiresAtEpochMs: dotnetPreview.consentExpiresAtEpochMs,
     },
@@ -277,6 +280,7 @@ try {
     request: {
       ...nodeReq,
       operatorConfirmed: true,
+      approvedPreviewId: nodePreview.previewId,
       approvedPreviewDigest: nodePreview.previewDigest,
       approvedPreviewExpiresAtEpochMs: nodePreview.consentExpiresAtEpochMs,
     },
@@ -303,6 +307,7 @@ try {
     request: {
       ...nodeFailReq,
       operatorConfirmed: true,
+      approvedPreviewId: nodeFailPreview.previewId,
       approvedPreviewDigest: nodeFailPreview.previewDigest,
       approvedPreviewExpiresAtEpochMs: nodeFailPreview.consentExpiresAtEpochMs,
     },
@@ -367,6 +372,7 @@ try {
     request: {
       ...timeoutReq,
       operatorConfirmed: true,
+      approvedPreviewId: timeoutPreview.previewId,
       approvedPreviewDigest: timeoutPreview.previewDigest,
       approvedPreviewExpiresAtEpochMs: timeoutPreview.consentExpiresAtEpochMs,
     },
@@ -434,6 +440,7 @@ try {
     request: {
       ...cancelReq,
       operatorConfirmed: true,
+      approvedPreviewId: cancelSt.data.preview.previewId,
       approvedPreviewDigest: cancelSt.data.preview.previewDigest,
       approvedPreviewExpiresAtEpochMs: cancelSt.data.preview.consentExpiresAtEpochMs,
     },

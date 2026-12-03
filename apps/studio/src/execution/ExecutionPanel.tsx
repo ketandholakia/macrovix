@@ -10,25 +10,32 @@ import {
   batchRun as invokeBatchRun,
   debugSessionStart as invokeDebugStart,
   debugSessionStep as invokeDebugStep,
+  executionCancel as invokeExecutionCancel,
   executionRun as invokeExecutionRun,
   executionStatus as invokeExecutionStatus,
 } from "../bridge";
 
 interface AuthoritativeExecutionPreview {
+  previewId: string;
   previewDigest: string;
   actor: string;
   workspaceId: string;
   projectId: string;
+  executionId: string;
   runtime: string;
+  executionMode: string;
   executablePath: string;
   executableSha256: string;
   artifactPath: string;
   artifactSha256: string;
+  sourceRevision: string;
   dependencyManifestSha256: string;
+  dependencyPaths: string[];
   canonicalArguments: string;
   executionContextId: string;
   workingDirectory: string;
   timeoutMs: number;
+  issuedAtEpochMs: number;
   consentExpiresAtEpochMs: number;
 }
 import {
@@ -49,10 +56,13 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
   const [tab, setTab] = useState<"run" | "debug" | "batch">("run");
   const [runtime, setRuntime] = useState<RuntimeKind>("mock");
   const [entryPoint, setEntryPoint] = useState<string>("Main.Run");
+  const [argumentsSummary, setArgumentsSummary] = useState<string>("[]");
+  const [timeoutMs, setTimeoutMs] = useState<number>(5000);
   const [externalConfirmed, setExternalConfirmed] = useState<boolean>(false);
   const [authoritativePreview, setAuthoritativePreview] =
     useState<AuthoritativeExecutionPreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState<boolean>(false);
+  const [activeExecutionId, setActiveExecutionId] = useState<string | null>(null);
   const [execState, setExecState] = useState(() => createInitialExecutionState());
   const [debugStatus, setDebugStatus] = useState<DebugSessionStatus | null>(null);
   const [collisionPolicy, setCollisionPolicy] = useState<BatchCollisionPolicy>("fail");
@@ -74,14 +84,14 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
     try {
       const status = (await invokeExecutionStatus(projectId, {
         schemaVersion: 1,
-        executionId: `preview_${Date.now()}`,
+        executionId: `exec_${Date.now()}`,
         projectId,
         sessionId: "studio-session",
         runtime,
         entryPoint,
-        timeoutMs: 5000,
+        timeoutMs,
         permissionProfileId: "prof_mock",
-        argumentsSummary: "{}",
+        argumentsSummary,
       })) as { preview?: AuthoritativeExecutionPreview };
       setAuthoritativePreview(status.preview ?? null);
     } catch (err) {
@@ -89,7 +99,7 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
     } finally {
       setPreviewLoading(false);
     }
-  }, [entryPoint, isRestrictedExternal, projectId, runtime]);
+  }, [argumentsSummary, entryPoint, isRestrictedExternal, projectId, runtime, timeoutMs]);
 
   useEffect(() => {
     void refreshAuthoritativePreview();
@@ -106,22 +116,24 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
       return;
     }
     if (projectId) {
+      const execId = authoritativePreview?.executionId ?? `exec_${Date.now()}`;
+      setActiveExecutionId(execId);
       try {
         const res = (await invokeExecutionRun({
           schemaVersion: 1,
-          executionId: `exec_${Date.now()}`,
+          executionId: execId,
           projectId,
           sessionId: "studio-session",
           runtime,
           entryPoint,
-          timeoutMs: authoritativePreview?.timeoutMs ?? 5000,
+          timeoutMs: authoritativePreview?.timeoutMs ?? timeoutMs,
           permissionProfileId: authoritativePreview?.executionContextId ?? "prof_mock",
-          argumentsSummary: authoritativePreview?.canonicalArguments ?? "{}",
+          argumentsSummary: authoritativePreview?.canonicalArguments ?? argumentsSummary,
           operatorConfirmed: true,
           ...(authoritativePreview
             ? {
+                approvedPreviewId: authoritativePreview.previewId,
                 approvedPreviewDigest: authoritativePreview.previewDigest,
-                approvedPreviewExpiresAtEpochMs: authoritativePreview.consentExpiresAtEpochMs,
               }
             : {}),
         })) as ExecutionResult;
@@ -134,10 +146,24 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
         }));
       } catch (err) {
         setBackendError(String(err));
+      } finally {
+        setActiveExecutionId(null);
       }
       return;
     }
     setExecState((s) => runMockExecution(s, runtime, entryPoint).nextState);
+  }
+
+  async function handleCancelActive() {
+    if (!activeExecutionId) return;
+    try {
+      await invokeExecutionCancel({
+        executionId: activeExecutionId,
+        sessionId: "studio-session",
+      });
+    } catch (err) {
+      setBackendError(String(err));
+    }
   }
 
   async function handleDebugStart() {
@@ -257,6 +283,15 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
               {authoritativePreview ? (
                 <>
                   <p>
+                    Mode:{" "}
+                    <strong>
+                      {authoritativePreview.executionMode === "workspaceNodeJs"
+                        ? "Workspace JavaScript (.mjs closure)"
+                        : "Synthetic Worker (allowlisted)"}
+                    </strong>{" "}
+                    | Preview ID: <code>{authoritativePreview.previewId}</code>
+                  </p>
+                  <p>
                     Actor: <code>{authoritativePreview.actor}</code> | Workspace:{" "}
                     <code>{authoritativePreview.workspaceId}</code> | Project:{" "}
                     <code>{authoritativePreview.projectId}</code>
@@ -267,12 +302,21 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
                   </p>
                   <p>Executable SHA-256: <code>{authoritativePreview.executableSha256}</code></p>
                   <p>
-                    Artifact: <code>{authoritativePreview.artifactPath}</code>
+                    Artifact: <code>{authoritativePreview.artifactPath}</code> | Source Revision:{" "}
+                    <code>{authoritativePreview.sourceRevision}</code>
                   </p>
                   <p>Artifact SHA-256: <code>{authoritativePreview.artifactSha256}</code></p>
                   <p>
                     Dependency Manifest SHA-256:{" "}
                     <code>{authoritativePreview.dependencyManifestSha256}</code>
+                  </p>
+                  <p>
+                    Dependencies:{" "}
+                    <code>
+                      {authoritativePreview.dependencyPaths.length > 0
+                        ? authoritativePreview.dependencyPaths.join(", ")
+                        : "(none)"}
+                    </code>
                   </p>
                   <p>
                     Working Directory: <code>{authoritativePreview.workingDirectory}</code> |
@@ -294,7 +338,9 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
                 Refresh Authoritative Preview
               </button>
               <p role="alert">
-                <strong>Warning:</strong> Windows Job Object containment manages process lifecycle only and is <strong>not</strong> a security sandbox.
+                <strong>Warning:</strong> Approved scripts run with the operator account&apos;s
+                accessible filesystem and network privileges. Windows Job Object containment manages
+                process lifecycle only and is <strong>not</strong> an OS sandbox.
               </p>
               <label>
                 <input
@@ -307,8 +353,20 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
               </label>
             </div>
           )}
-          <label>Entry Point
+          <label>Entry Point / Workspace .mjs Path
             <input type="text" value={entryPoint} onChange={(e) => setEntryPoint(e.currentTarget.value)} />
+          </label>
+          <label>Canonical Arguments (JSON array)
+            <input type="text" value={argumentsSummary} onChange={(e) => setArgumentsSummary(e.currentTarget.value)} />
+          </label>
+          <label>Timeout (ms)
+            <input
+              type="number"
+              min={1}
+              max={30000}
+              value={timeoutMs}
+              onChange={(e) => setTimeoutMs(Math.max(1, Math.min(30000, Number(e.currentTarget.value) || 5000)))}
+            />
           </label>
           <button
             type="button"
@@ -317,6 +375,11 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
           >
             {isRestrictedExternal ? "Execute (Restricted External)" : "Execute (Mock)"}
           </button>
+          {activeExecutionId && (
+            <button type="button" onClick={() => void handleCancelActive()}>
+              Cancel Active Run
+            </button>
+          )}
           {latestRun && (
             <div>
               <p>State: <strong>{latestRun.lifecycle}</strong> | RPC: <strong>{latestRun.rpcOutcome}</strong></p>

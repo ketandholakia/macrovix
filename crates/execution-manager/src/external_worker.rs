@@ -12,6 +12,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::FromRawHandle;
 use std::path::Path;
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 pub const EXPECTED_DOTNET_EXE: &str = r"C:\Program Files\dotnet\dotnet.exe";
@@ -634,6 +635,94 @@ impl ContainedWorker {
         let n = err.read(&mut buf).unwrap_or(0);
         String::from_utf8_lossy(&buf[..n]).into_owned()
     }
+
+    pub fn wait_and_collect_output(
+        mut self,
+        timeout: Duration,
+        cancel: &AtomicBool,
+    ) -> WorkspaceScriptOutcome {
+        self.stdin_write.take();
+        let stdout_reader = self.stdout_reader.take();
+        let stderr_file = self.stderr_read.take();
+
+        let stdout_handle = std::thread::spawn(move || {
+            let mut lines = Vec::new();
+            if let Some(reader) = stdout_reader {
+                let mut total_bytes = 0usize;
+                for line in reader.lines().map_while(Result::ok) {
+                    if lines.len() >= 1000 || total_bytes >= 262_144 {
+                        break;
+                    }
+                    total_bytes += line.len();
+                    lines.push(line);
+                }
+            }
+            lines
+        });
+
+        let stderr_handle = std::thread::spawn(move || {
+            let mut lines = Vec::new();
+            if let Some(file) = stderr_file {
+                let reader = BufReader::new(file);
+                let mut total_bytes = 0usize;
+                for line in reader.lines().map_while(Result::ok) {
+                    if lines.len() >= 1000 || total_bytes >= 262_144 {
+                        break;
+                    }
+                    total_bytes += line.len();
+                    lines.push(line);
+                }
+            }
+            lines
+        });
+
+        let deadline = Instant::now() + timeout;
+        let mut exited_cleanly = false;
+        let mut timed_out = false;
+        let mut cancelled = false;
+        loop {
+            if cancel.load(Ordering::Acquire) {
+                cancelled = true;
+                break;
+            }
+            let wait = unsafe { WaitForSingleObject(self.process.0, 25) };
+            if wait == WAIT_OBJECT_0 {
+                exited_cleanly = true;
+                break;
+            }
+            if Instant::now() >= deadline {
+                timed_out = true;
+                break;
+            }
+        }
+
+        let witness = self.terminate_and_prove_quiescence(1, Duration::from_millis(250));
+        let exit_code = if exited_cleanly {
+            Some(witness.exit_code)
+        } else {
+            None
+        };
+        let stdout_lines = stdout_handle.join().unwrap_or_default();
+        let stderr_lines = stderr_handle.join().unwrap_or_default();
+        WorkspaceScriptOutcome {
+            exit_code,
+            timed_out,
+            cancelled,
+            stdout_lines,
+            stderr_lines,
+            witness,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct WorkspaceScriptOutcome {
+    pub exit_code: Option<u32>,
+    pub timed_out: bool,
+    pub cancelled: bool,
+    pub stdout_lines: Vec<String>,
+    pub stderr_lines: Vec<String>,
+    pub witness: WorkerTerminationWitness,
 }
 
 /// Independent OS process liveness check (`OpenProcess` + `GetExitCodeProcess == STILL_ACTIVE`).
