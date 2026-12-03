@@ -46,6 +46,8 @@
                         "allow-batch-run",
                         "allow-build-workspace-preview",
                         "allow-build-workspace-run",
-                        "allow-build-workspace-cancel"
+                        "allow-build-workspace-cancel",
+                        "allow-debug-external-start",
+                        "allow-debug-external-command"
                     ]
 }

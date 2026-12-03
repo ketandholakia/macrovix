@@ -28,6 +28,7 @@ fn main() {
         "execute_mock" => Scope::ExecuteMock,
         "execute_runtime" => Scope::ExecuteRuntime,
         "build_workspace" => Scope::BuildWorkspace,
+        "debug_external" => Scope::DebugExternal,
         other => panic!("unsupported grant scope: {other}"),
     };
 

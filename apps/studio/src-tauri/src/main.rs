@@ -13,6 +13,7 @@ use tauri::{Manager, State, Url, WebviewWindowBuilder};
 use tokio::sync::Mutex;
 
 mod build_commands;
+mod debug_commands;
 mod execution_commands;
 mod git_commands;
 mod git_mutation_commands;
@@ -369,6 +370,8 @@ fn main() {
             build_commands::build_workspace_preview,
             build_commands::build_workspace_run,
             build_commands::build_workspace_cancel,
+            debug_commands::debug_external_start,
+            debug_commands::debug_external_command,
             execution_commands::execution_cancel,
             execution_commands::execution_status,
             execution_commands::debug_session_start,
@@ -461,6 +464,8 @@ mod security_tests {
                 "allow-build-workspace-preview",
                 "allow-build-workspace-run",
                 "allow-connect-mock",
+                "allow-debug-external-command",
+                "allow-debug-external-start",
                 "allow-debug-session-start",
                 "allow-debug-session-step",
                 "allow-disconnect-mock",
@@ -748,7 +753,7 @@ mod security_tests {
             assert!(main.contains(&format!("git_mutation_commands::{command}")));
         }
         assert!(!build.contains(r#""git_file_history""#));
-        assert_eq!(capabilities["permissions"].as_array().unwrap().len(), 42);
+        assert_eq!(capabilities["permissions"].as_array().unwrap().len(), 44);
     }
 
     /// The registry admission gate as wired into `connect_mock`: a mock report stays

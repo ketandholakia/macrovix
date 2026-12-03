@@ -11,6 +11,8 @@ use std::sync::atomic::AtomicUsize;
 
 pub const MAX_DAP_MESSAGE_BYTES: usize = 1_048_576;
 pub const MAX_PENDING_DAP_REQUESTS: usize = 16;
+pub const NETCOREDBG_DEBUGGER_ENABLED: bool = true;
+pub const DEBUGPY_DEBUGGER_ENABLED: bool = false;
 
 pub const EXPECTED_NETCOREDBG_SHA256: &str =
     "23FC802866A03C5AA02484937D61ECBCCF0CA731718D1840B0871F153340A823";

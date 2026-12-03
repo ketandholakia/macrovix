@@ -38,6 +38,8 @@ fn main() {
             "build_workspace_preview",
             "build_workspace_run",
             "build_workspace_cancel",
+            "debug_external_start",
+            "debug_external_command",
             "execution_cancel",
             "execution_status",
             "debug_session_start",

@@ -467,6 +467,11 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
 
       {tab === "debug" && (
         <div>
+          <div role="note" className="external-runtime-disclosure">
+            <p><strong>External Debugging — netcoredbg 3.2.0-1092 (<code>debug_external</code> grant)</strong></p>
+            <p>Adapter SHA-256: <code>23FC802866A03C5AA02484937D61ECBCCF0CA731718D1840B0871F153340A823</code> (<strong>Unsigned upstream binary</strong>; <code>debugpy</code> disabled).</p>
+            <p>Unsupported capabilities: <code>evaluate</code>, <code>setVariable</code>, <code>attach</code>, arbitrary DAP.</p>
+          </div>
           <p><strong>Simulated Debugging (Mock Only)</strong> — VBA programmatic debugging unsupported.</p>
           <button type="button" onClick={() => void handleDebugStart()}>
             Start Mock Debug

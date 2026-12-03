@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-debug-external-command"
+description = "Enables the debug_external_command command without any pre-configured scope."
+commands.allow = ["debug_external_command"]
+
+[[permission]]
+identifier = "deny-debug-external-command"
+description = "Denies the debug_external_command command without any pre-configured scope."
+commands.deny = ["debug_external_command"]

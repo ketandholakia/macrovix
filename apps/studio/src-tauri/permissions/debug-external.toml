@@ -1,0 +1,9 @@
+[[permission]]
+identifier = "allow-debug-external-start"
+description = "Allow starting a qualified netcoredbg external debug session"
+commands.allow = ["debug_external_start"]
+
+[[permission]]
+identifier = "allow-debug-external-command"
+description = "Allow typed DAP commands on an owned netcoredbg debug session"
+commands.allow = ["debug_external_command"]
