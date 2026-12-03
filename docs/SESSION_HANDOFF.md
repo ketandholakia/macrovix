@@ -1,6 +1,6 @@
 # Session handoff
 
-**Current status:** Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)); **Phase 5 IN PROGRESS (Stage A `33 -> 39` ACL + `0007_execution_runtime.sql` + `RecoveryWitnessToken` + `ArtworkTargetValidator` + `NQ-01`–`NQ-02` + [ADR-041](adr/ADR-041.md) + [ADR-042](adr/ADR-042.md) + `NQ-04` offline + `StagedArtifact`/`runtime_consent` + proposed `0008` SQL qualified offline; `NQ-03b` `UNKNOWN` preserved; stopped before production `0008` migration, dependency installation, Companion, or further native probes)**. Active production ACL is **39** (`main` window only).
+**Current status:** Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)); **Phase 5 IN PROGRESS (Stage A `33 -> 39` ACL + `0008_external_runtime_consent.sql` + `RecoveryWitnessToken` + `ArtworkTargetValidator` + `NQ-01`–`NQ-02` + [ADR-041](adr/ADR-041.md) + [ADR-042](adr/ADR-042.md) + `NQ-04` offline + hardened `StagedArtifact` + durable `.NET`/`Node.js` integration complete; `NQ-03b` `UNKNOWN` preserved; stopped before production `execute_runtime` activation, dependency installation, Companion, or further native probes)**. Active production ACL is **39** (`main` window only).
 
 ## Agent transition record (2026-12-02)
 

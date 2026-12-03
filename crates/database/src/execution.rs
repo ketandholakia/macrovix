@@ -630,6 +630,205 @@ impl Store {
         tx.commit().await?;
         Ok(())
     }
+
+    pub async fn issue_runtime_consent(
+        &self,
+        consent: NewRuntimeConsent<'_>,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT INTO runtime_consents(
+                consent_id, actor, workspace_id, project_id, grant_id, runtime,
+                executable_sha256, artifact_sha256, dependency_manifest_sha256,
+                artifact_path, canonical_arguments, context_id, issued_at, expires_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(consent.consent_id)
+        .bind(consent.actor)
+        .bind(consent.workspace_id)
+        .bind(consent.project_id)
+        .bind(consent.grant_id)
+        .bind(consent.runtime)
+        .bind(consent.executable_sha256)
+        .bind(consent.artifact_sha256)
+        .bind(consent.dependency_manifest_sha256)
+        .bind(consent.artifact_path)
+        .bind(consent.canonical_arguments)
+        .bind(consent.context_id)
+        .bind(consent.issued_at)
+        .bind(consent.expires_at)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn revoke_runtime_consent(
+        &self,
+        consent_id: &str,
+        revoked_at: i64,
+    ) -> Result<(), StoreError> {
+        let res = sqlx::query(
+            "UPDATE runtime_consents SET revoked_at = ?
+             WHERE consent_id = ? AND revoked_at IS NULL AND consumed_at IS NULL",
+        )
+        .bind(revoked_at)
+        .bind(consent_id)
+        .execute(&self.pool)
+        .await?;
+        if res.rows_affected() != 1 {
+            return Err("Consent not found or already consumed/revoked.".into());
+        }
+        Ok(())
+    }
+
+    /// Atomically validate live grant + unresolved recovery + single-use consent,
+    /// consume the consent, and persist the durable execution dispatch intent.
+    pub async fn consume_consent_and_persist_dispatch_intent(
+        &self,
+        req: RuntimeConsentConsumeRequest<'_>,
+    ) -> Result<(), StoreError> {
+        let mut tx = self.pool.begin().await?;
+
+        let unresolved_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM execution_runs r
+             WHERE r.workspace_id = ?
+               AND r.recovery_required = 1
+               AND NOT EXISTS (
+                   SELECT 1 FROM execution_recovery_resolutions res
+                   WHERE res.execution_id = r.execution_id
+               )",
+        )
+        .bind(req.workspace_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if unresolved_count > 0 {
+            return Err("Unresolved recovery gate blocks new runtime dispatch.".into());
+        }
+
+        let active_grant_id: Option<i64> = sqlx::query_scalar(
+            "SELECT g.id FROM authorization_grants g
+             JOIN runtime_consents c ON c.grant_id = g.id
+             WHERE c.consent_id = ?
+               AND g.actor = ?
+               AND g.workspace_id = ?
+               AND g.scope = 'execute_runtime'
+               AND g.revoked_at IS NULL
+               AND g.expires_at > ?",
+        )
+        .bind(req.consent_id)
+        .bind(req.actor)
+        .bind(req.workspace_id)
+        .bind(req.now_epoch_ms)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let grant_id = active_grant_id.ok_or("Active execute_runtime grant not found.")?;
+
+        let consumed = sqlx::query(
+            "UPDATE runtime_consents
+             SET consumed_at = ?, consumed_execution_id = ?
+             WHERE consent_id = ?
+               AND actor = ?
+               AND workspace_id = ?
+               AND project_id = ?
+               AND runtime = ?
+               AND executable_sha256 = ?
+               AND artifact_sha256 = ?
+               AND dependency_manifest_sha256 = ?
+               AND artifact_path = ?
+               AND canonical_arguments = ?
+               AND context_id = ?
+               AND revoked_at IS NULL
+               AND consumed_at IS NULL
+               AND expires_at > ?",
+        )
+        .bind(req.now_epoch_ms)
+        .bind(req.execution_id)
+        .bind(req.consent_id)
+        .bind(req.actor)
+        .bind(req.workspace_id)
+        .bind(req.project_id)
+        .bind(req.runtime)
+        .bind(req.executable_sha256)
+        .bind(req.artifact_sha256)
+        .bind(req.dependency_manifest_sha256)
+        .bind(req.artifact_path)
+        .bind(req.canonical_arguments)
+        .bind(req.context_id)
+        .bind(req.now_epoch_ms)
+        .execute(&mut *tx)
+        .await?;
+
+        if consumed.rows_affected() != 1 {
+            return Err(
+                "Runtime consent missing, expired, revoked, mismatched, or already consumed."
+                    .into(),
+            );
+        }
+
+        sqlx::query(
+            "INSERT INTO execution_runs(
+                execution_id, workspace_id, project_id, actor, runtime, session_id,
+                generation, grant_id, grant_scope, context_id, consent_id, staged_artifact_sha256,
+                lifecycle, rpc_outcome, recovery_required, dispatch_intent,
+                created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'execute_runtime', ?, ?, ?, 'running', 'NOT_DISPATCHED', 0, 1, ?, ?)",
+        )
+        .bind(req.execution_id)
+        .bind(req.workspace_id)
+        .bind(req.project_id)
+        .bind(req.actor)
+        .bind(req.runtime)
+        .bind(req.session_id)
+        .bind(req.generation)
+        .bind(grant_id)
+        .bind(req.context_id)
+        .bind(req.consent_id)
+        .bind(req.staged_artifact_sha256)
+        .bind(req.now_epoch_ms)
+        .bind(req.now_epoch_ms)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct NewRuntimeConsent<'a> {
+    pub consent_id: &'a str,
+    pub actor: &'a str,
+    pub workspace_id: &'a str,
+    pub project_id: &'a str,
+    pub grant_id: i64,
+    pub runtime: &'a str,
+    pub executable_sha256: &'a str,
+    pub artifact_sha256: &'a str,
+    pub dependency_manifest_sha256: &'a str,
+    pub artifact_path: &'a str,
+    pub canonical_arguments: &'a str,
+    pub context_id: &'a str,
+    pub issued_at: i64,
+    pub expires_at: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct RuntimeConsentConsumeRequest<'a> {
+    pub execution_id: &'a str,
+    pub consent_id: &'a str,
+    pub actor: &'a str,
+    pub workspace_id: &'a str,
+    pub project_id: &'a str,
+    pub runtime: &'a str,
+    pub executable_sha256: &'a str,
+    pub artifact_sha256: &'a str,
+    pub dependency_manifest_sha256: &'a str,
+    pub artifact_path: &'a str,
+    pub canonical_arguments: &'a str,
+    pub context_id: &'a str,
+    pub staged_artifact_sha256: &'a str,
+    pub session_id: &'a str,
+    pub generation: i64,
+    pub now_epoch_ms: i64,
 }
 
 impl<'r> FromRow<'r, SqliteRow> for ExecutionRunRecord {

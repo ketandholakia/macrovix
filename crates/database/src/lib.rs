@@ -12,6 +12,7 @@ use std::{
 };
 
 pub mod execution;
+pub use sqlx;
 
 static MIGRATOR: Migrator = sqlx::migrate!("../../migrations");
 pub type StoreError = Box<dyn Error + Send + Sync>;

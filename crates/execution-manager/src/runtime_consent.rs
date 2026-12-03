@@ -3,14 +3,23 @@
 //!
 //! Python, `debugpy`, `netcoredbg`, Node `--inspect`, and arbitrary user-script
 //! execution remain disabled.
+//!
+//! Security limitation: on Windows, a same-user process retains OS-level
+//! privileges over the user account (e.g., process termination/debugging).
+//! `StagedArtifact` prevents silent file/parent substitution and hard-link /
+//! reparse-point aliasing between verification and spawn, not OS sandboxing.
 
-use crate::external_worker::{EXPECTED_DOTNET_SHA256, EXPECTED_NODE_SHA256, sha256_hex_file};
+use crate::external_worker::{
+    EXPECTED_DOTNET_SHA256, EXPECTED_NODE_SHA256, sha256_hex_bytes, sha256_hex_file,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 #[cfg(windows)]
-use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+#[cfg(windows)]
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,14 +92,18 @@ pub enum ConsentError {
     RecoveryBlocked,
     ArtifactReadFailed,
     StagingFailed,
+    UnsafeReparseOrHardLink,
 }
 
-/// Immutable, read-only staged artifact with an open share-read lock handle
-/// so external writers cannot substitute bytes between verification and spawn.
+/// Immutable, write-once staged artifact with an open `FILE_SHARE_READ` handle
+/// held for the entire worker lifetime, plus optional locked companion
+/// dependency files (e.g. `.runtimeconfig.json`, `.deps.json`).
 pub struct StagedArtifact {
     pub staged_path: PathBuf,
     pub sha256: String,
+    pub dependency_manifest_sha256: String,
     _read_lock: File,
+    _dependency_locks: Vec<File>,
 }
 
 impl StagedArtifact {
@@ -100,19 +113,45 @@ impl StagedArtifact {
         consent_id: &str,
         expected_sha256: &str,
     ) -> Result<Self, ConsentError> {
+        Self::stage_verified_with_dependencies(
+            source_path,
+            &[],
+            staging_dir,
+            consent_id,
+            expected_sha256,
+        )
+    }
+
+    pub fn stage_verified_with_dependencies(
+        source_path: &Path,
+        dependency_paths: &[&Path],
+        staging_dir: &Path,
+        consent_id: &str,
+        expected_sha256: &str,
+    ) -> Result<Self, ConsentError> {
+        if !source_path.is_absolute() || !staging_dir.is_absolute() {
+            return Err(ConsentError::StagingFailed);
+        }
+        reject_reparse_ancestors(source_path)?;
+        reject_hard_links(source_path)?;
+
+        std::fs::create_dir_all(staging_dir).map_err(|_| ConsentError::StagingFailed)?;
+        reject_reparse_ancestors(staging_dir)?;
+        let canonical_staging =
+            std::fs::canonicalize(staging_dir).map_err(|_| ConsentError::StagingFailed)?;
+
         let bytes = std::fs::read(source_path).map_err(|_| ConsentError::ArtifactReadFailed)?;
-        let actual_sha = crate::external_worker::sha256_hex_bytes(&bytes);
+        let actual_sha = sha256_hex_bytes(&bytes);
         if !actual_sha.eq_ignore_ascii_case(expected_sha256) {
             return Err(ConsentError::ArtifactDigestChanged);
         }
 
-        std::fs::create_dir_all(staging_dir).map_err(|_| ConsentError::StagingFailed)?;
         let ext = source_path
             .extension()
             .and_then(|e| e.to_str())
             .filter(|e| !e.is_empty() && e.chars().all(|c| c.is_ascii_alphanumeric()))
             .unwrap_or("bin");
-        let staged_path = staging_dir.join(format!("{consent_id}_{actual_sha}.{ext}"));
+        let staged_path = canonical_staging.join(format!("{consent_id}_{actual_sha}.{ext}"));
 
         if !staged_path.exists() {
             {
@@ -134,29 +173,109 @@ impl StagedArtifact {
                 .map_err(|_| ConsentError::StagingFailed)?;
         }
 
-        let mut read_opts = OpenOptions::new();
-        read_opts.read(true);
-        #[cfg(windows)]
-        {
-            // FILE_SHARE_READ (1) only: blocks concurrent FILE_SHARE_WRITE / substitution.
-            read_opts.share_mode(1);
-        }
-        let read_lock = read_opts
-            .open(&staged_path)
-            .map_err(|_| ConsentError::StagingFailed)?;
+        reject_reparse_ancestors(&staged_path)?;
+        reject_hard_links(&staged_path)?;
 
+        let read_lock = open_share_read_lock(&staged_path)?;
         let staged_sha =
             sha256_hex_file(&staged_path).map_err(|_| ConsentError::ArtifactReadFailed)?;
         if !staged_sha.eq_ignore_ascii_case(expected_sha256) {
             return Err(ConsentError::ArtifactDigestChanged);
         }
 
+        let mut dep_manifest_material = String::new();
+        let mut dep_locks = Vec::with_capacity(dependency_paths.len());
+        for dep in dependency_paths {
+            reject_reparse_ancestors(dep)?;
+            reject_hard_links(dep)?;
+            let dep_lock = open_share_read_lock(dep)?;
+            let dep_sha = sha256_hex_file(dep).map_err(|_| ConsentError::ArtifactReadFailed)?;
+            if let Some(name) = dep.file_name().and_then(|n| n.to_str()) {
+                dep_manifest_material.push_str(&format!("{name}={dep_sha}\n"));
+            }
+            dep_locks.push(dep_lock);
+        }
+        let dependency_manifest_sha256 = sha256_hex_bytes(dep_manifest_material.as_bytes());
+
         Ok(Self {
             staged_path,
             sha256: staged_sha,
+            dependency_manifest_sha256,
             _read_lock: read_lock,
+            _dependency_locks: dep_locks,
         })
     }
+}
+
+fn open_share_read_lock(path: &Path) -> Result<File, ConsentError> {
+    let mut read_opts = OpenOptions::new();
+    read_opts.read(true);
+    #[cfg(windows)]
+    {
+        // FILE_SHARE_READ (1) only: denies FILE_SHARE_WRITE and FILE_SHARE_DELETE.
+        read_opts.share_mode(1);
+    }
+    read_opts
+        .open(path)
+        .map_err(|_| ConsentError::StagingFailed)
+}
+
+fn reject_reparse_ancestors(path: &Path) -> Result<(), ConsentError> {
+    let mut cur = PathBuf::new();
+    for comp in path.components() {
+        cur.push(comp);
+        if matches!(comp, std::path::Component::Prefix(_)) {
+            continue;
+        }
+        if let Ok(meta) = std::fs::symlink_metadata(&cur) {
+            if meta.file_type().is_symlink() {
+                return Err(ConsentError::UnsafeReparseOrHardLink);
+            }
+            #[cfg(windows)]
+            {
+                const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+                if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+                    return Err(ConsentError::UnsafeReparseOrHardLink);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn reject_hard_links(path: &Path) -> Result<(), ConsentError> {
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        #[derive(Default)]
+        struct ByHandleFileInformation {
+            file_attributes: u32,
+            creation_time: [u32; 2],
+            last_access_time: [u32; 2],
+            last_write_time: [u32; 2],
+            volume_serial_number: u32,
+            file_size_high: u32,
+            file_size_low: u32,
+            number_of_links: u32,
+            file_index_high: u32,
+            file_index_low: u32,
+        }
+        unsafe extern "system" {
+            fn GetFileInformationByHandle(
+                hFile: *mut std::ffi::c_void,
+                lpFileInformation: *mut ByHandleFileInformation,
+            ) -> i32;
+        }
+        let file = File::open(path).map_err(|_| ConsentError::ArtifactReadFailed)?;
+        let mut info = ByHandleFileInformation::default();
+        let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+        if ok != 0 && info.number_of_links > 1 {
+            return Err(ConsentError::UnsafeReparseOrHardLink);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = path;
+    Ok(())
 }
 
 #[derive(Debug, Default)]

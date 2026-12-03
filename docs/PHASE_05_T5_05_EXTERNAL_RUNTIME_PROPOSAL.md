@@ -56,7 +56,7 @@ Application runtimes and debugger adapters are kept strictly distinct:
 
 ## 6. Python & External Debugger Dependency Proposals (NOT Installed)
 
-- **Python**: `Python 3.13.3` Windows x64 (`https://www.python.org/ftp/python/3.13.3/python-3.13.3-amd64.exe`, PSF License; `python.org` distributes `.asc` / `.sigstore` / `.spdx.json` verification metadata rather than raw `.exe` SHA-256 lists on the FTP index; `Python 3.13.0` `python-3.13.0-amd64.exe` has published SHA-256 `78156AD0CF0EC4123BFB5333B40F078596EBF15F2D062A10144863680AFBDEFC`). Per-user local install (`-I -s -E` isolated launch, **no admin elevation required**); verified at download via PSF Authenticode + Sigstore before pinning local `.exe` SHA-256.
+- **Python**: `Python 3.13.3` Windows x64 (`https://www.python.org/ftp/python/3.13.3/python-3.13.3-amd64.exe`, SHA-256 `698f2df46e1a3dd92f393458eea77bd94ef5ff21f0d5bf5cf676f3d28a9b4b6c`, PSF Authenticode + Sigstore `.sigstore` bundle, PSF License). Per-user local install (`-I -s -E` isolated launch, **no admin elevation required**).
 - **`debugpy`**: `debugpy-1.8.22-cp313-cp313-win_amd64.whl` (`https://files.pythonhosted.org/packages/d0/f5/c2b3e8260388d7b76bc4e5a3a29648a0ca47dca6a2721d6549ff2d944eee/debugpy-1.8.22-cp313-cp313-win_amd64.whl`, verified via `pypi.org/pypi/debugpy/1.8.22/json`, SHA-256 `f49b1d6cecf326b63c06d7f517e4a6642777f758c58cb799e7bc5a6dd74721c2`, MIT License, `--require-hashes` into isolated venv).
 - **`netcoredbg`**: `3.1.3-1062` (`https://github.com/Samsung/netcoredbg/releases/download/3.1.3-1062/netcoredbg-win64.zip`, verified via `api.github.com/repos/Samsung/netcoredbg/releases/tags/3.1.3-1062`, SHA-256 `c67ae052e0bcb9ce37000f261e2d397a0d5b6615cafe30c868239a78598dfb37`, MIT License; requires `.NET 10.0.15` CoreCLR compatibility check before enablement).
 - **Node `--inspect` Evaluation**: Remains **disabled**; a random WebSocket path/loopback listener alone is NOT a complete authentication or isolation boundary against same-user local processes.
@@ -85,7 +85,16 @@ Preserving the accepted `.NET 10.0.15` and `Node v26.13.1` synthetic worker qual
   - Durable recovery integration (`execution_runs` + `VerifiedProcessTermination` / `RecoveryWitnessToken`).
 - Keep Python (`Python 3.13.3` / `3.13.0`), `debugpy`, and `netcoredbg` uninstalled, keep Node `--inspect` disabled, and keep arbitrary user-script execution disabled.
 
-## 9. Proposed Migration `0008_external_runtime_consent.sql` (PROPOSED — NOT IN `migrations/`)
+## 9. Implemented Migration `0008_external_runtime_consent.sql` & Production Integration Proposal
+
+`migrations/0008_external_runtime_consent.sql` is implemented and qualified (`macrovix-database` `migration_0008_tests.rs` **2/2 PASS**, `execution_persistence_tests.rs` **3/3 PASS**, `apps/studio/src-tauri/tests/durable_runtime_integration.rs` **1/1 PASS**), while `execute_runtime` remains **unissuable** in production (`Scope` in `crates/security` has no `ExecuteRuntime` variant).
+
+### Subsequent Production Integration Proposal for `.NET` and `Node.js` (INACTIVE)
+- **Authorization (`execution_run`):** Reuse existing typed `execution_run` / `execution_cancel` / `execution_status` commands (zero new `main`-window ACL entries required beyond `39`), adding `Scope::ExecuteRuntime` to `crates/security` only when authorized.
+- **Backend consent issuance:** Only Rust (`ExecutionService`) mints `runtime_consents` rows (`issue_runtime_consent`) after `WorkspaceTrust::Trusted` + project ownership + `StagedArtifact` verification; frontend never supplies digests or consent IDs.
+- **Operator confirmation UX & disclosure:** Modal displays exact runtime (`dotnet` / `nodejs`), pinned executable path + SHA-256, staged artifact path + SHA-256, `dependency_manifest_sha256` (`.runtimeconfig.json` / `.deps.json` or `package.json`), canonical arguments, `context_id`, and Windows Job Object containment (non-sandbox) warning.
+- **Revocation, recovery & history:** `revoke_runtime_consent` immediately invalidates unconsumed consents; `consume_consent_and_persist_dispatch_intent` re-checks grant + expiry + revocation + `unresolved_recovery_runs` atomically; `UNKNOWN` runs block dispatch until `VerifiedProcessTermination` -> `RecoveryWitnessToken` resolution; `execution_runs` retains full history and `runtime_consents_no_delete_consumed` prevents replay.
+- **Capability status & security tests:** UI surfaces `runtimeCapabilityStatus` (`mock` enabled, `dotnet`/`nodejs` gated until Stage B, `python`/debuggers disabled, `native` blocked); requires Stage B real-window Playwright + Rust integration tests covering tamper, expiry, revocation, concurrent consumption, restart replay, and abrupt termination recovery.
 
 Qualified against a disposable test-only SQLite DB in `crates/database/tests/proposed_0008_consent_tests.rs` (**1/1 PASS**). Preserves all existing `authorization_grants` and `execution_runs` rows while adding durable single-use `runtime_consents` with composite `(project_id, workspace_id)` FK and `runtime_consents_single_use_immutable` trigger:
 

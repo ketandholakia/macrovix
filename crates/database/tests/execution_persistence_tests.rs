@@ -59,18 +59,18 @@ async fn fresh_migration_0007_and_grant_scopes_work_without_activating_external_
         .unwrap();
     assert!(active.is_some());
 
-    // execute_runtime and execute_native must remain rejected at SQLite CHECK level
-    for disallowed in ["execute_runtime", "execute_native"] {
-        let res = sqlx::query(
-            "INSERT INTO authorization_grants(actor, workspace_id, scope, expires_at)
-             VALUES ('studio-broker', 'ws_1', ?, ?)",
-        )
-        .bind(disallowed)
-        .bind(9_999_999_999_999i64)
-        .execute(store.pool_handle())
-        .await;
-        assert!(res.is_err(), "{disallowed} must not be active in 0007");
-    }
+    // execute_native must remain rejected at SQLite CHECK level
+    let native_res = sqlx::query(
+        "INSERT INTO authorization_grants(actor, workspace_id, scope, expires_at)
+         VALUES ('studio-broker', 'ws_1', 'execute_native', ?)",
+    )
+    .bind(9_999_999_999_999i64)
+    .execute(store.pool_handle())
+    .await;
+    assert!(
+        native_res.is_err(),
+        "execute_native must not be active in 0008"
+    );
 
     store.close().await;
     let _ = std::fs::remove_file(db_path);
