@@ -19,6 +19,10 @@ pub enum Scope {
     /// Stage B restricted external runtime scope (reviewed synthetic .NET and
     /// Node.js workers only; never arbitrary user scripts or native CorelDRAW).
     ExecuteRuntime,
+    /// Stage F1 controlled C# workspace compilation scope.
+    BuildWorkspace,
+    /// Stage F2 external DAP debugger scope (inactive until Stage F2 approval).
+    DebugExternal,
 }
 
 impl Scope {
@@ -28,6 +32,8 @@ impl Scope {
             Scope::WorkbenchWrite => "workbench_write",
             Scope::ExecuteMock => "execute_mock",
             Scope::ExecuteRuntime => "execute_runtime",
+            Scope::BuildWorkspace => "build_workspace",
+            Scope::DebugExternal => "debug_external",
         }
     }
 }

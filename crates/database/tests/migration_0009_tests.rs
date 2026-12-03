@@ -156,7 +156,7 @@ fn upgrade_0008_to_0009_preserves_schema_counts_sequences_and_rows() {
             .filter(|p| {
                 p.file_name()
                     .and_then(|n| n.to_str())
-                    .is_some_and(|s| s.ends_with(".sql") && !s.starts_with("0009"))
+                    .is_some_and(|s| s.ends_with(".sql") && !s.starts_with("0009") && !s.starts_with("0010"))
             })
             .collect();
         migs.sort();

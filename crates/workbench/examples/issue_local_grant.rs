@@ -27,6 +27,7 @@ fn main() {
         "workbench_write" => Scope::WorkbenchWrite,
         "execute_mock" => Scope::ExecuteMock,
         "execute_runtime" => Scope::ExecuteRuntime,
+        "build_workspace" => Scope::BuildWorkspace,
         other => panic!("unsupported grant scope: {other}"),
     };
 

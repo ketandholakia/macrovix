@@ -311,9 +311,9 @@ try {
   const hasHang = afterRestart.data?.recentRuns?.some((r) => r.executionId === "se_hang" && r.recoveryRequired === true);
   assertCheck(Boolean(hasHang), "Python execution history and UNKNOWN recovery state persist across restart");
 
-  // 15. Verify exact 39-entry ACL in capabilities/main.json
+  // 15. Verify exact 42-entry ACL in capabilities/main.json (Stage F1)
   const acl = JSON.parse(await readFile(path.join(root, "apps", "studio", "src-tauri", "capabilities", "main.json"), "utf8"));
-  assertCheck(Array.isArray(acl.permissions) && acl.permissions.length === 39, "capabilities/main.json ACL remains exact 39 entries");
+  assertCheck(Array.isArray(acl.permissions) && acl.permissions.length === 42, "capabilities/main.json ACL remains exact 42 entries");
 } finally {
   await closeStudioWindow(w1, true);
 }

@@ -1,0 +1,14 @@
+[[permission]]
+identifier = "allow-build-workspace-preview"
+description = "Allow read-only controlled C# workspace build preview"
+commands.allow = ["build_workspace_preview"]
+
+[[permission]]
+identifier = "allow-build-workspace-run"
+description = "Allow controlled C# workspace build execution"
+commands.allow = ["build_workspace_run"]
+
+[[permission]]
+identifier = "allow-build-workspace-cancel"
+description = "Allow cancellation of an owned active C# workspace build"
+commands.allow = ["build_workspace_cancel"]

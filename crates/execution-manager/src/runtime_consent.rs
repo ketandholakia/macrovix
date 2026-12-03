@@ -1877,8 +1877,8 @@ impl StagedWorkspacePython {
     }
 }
 
-/// Stage F feature gate: C# workspace build remains inactive until Stage F authorization.
-pub const CSHARP_WORKSPACE_BUILD_ENABLED: bool = false;
+/// Stage F1 feature gate: controlled C# workspace compilation.
+pub const CSHARP_WORKSPACE_BUILD_ENABLED: bool = true;
 
 /// Stage F feature gate: external DAP debugging remains inactive until Stage F authorization.
 pub const EXTERNAL_DEBUGGER_ENABLED: bool = false;

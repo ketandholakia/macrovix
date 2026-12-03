@@ -279,9 +279,9 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
       )}
 
       {tab === "build" && (
-        <div aria-label="C# Workspace Build (Stage F Gated)">
+        <div aria-label="C# Workspace Build (Stage F1)">
           <div role="note" className="external-runtime-disclosure">
-            <p><strong>Controlled C# Build — Inactive (Requires Stage F Approval)</strong></p>
+            <p><strong>Controlled C# Build — Stage F1 (<code>build_workspace</code> grant)</strong></p>
             <p>Target Framework: <code>net10.0</code> (Console Exe, <code>--no-restore</code>, isolated MSBuild)</p>
             <p>Generated Project Disclosure: <code>&lt;Project Sdk=&quot;Microsoft.NET.Sdk&quot;&gt;</code> with explicit <code>&lt;Compile Include=&quot;...&quot; /&gt;</code> only.</p>
           </div>
@@ -293,10 +293,47 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
             Confirm single-use build preview (separate from execution authorization)
           </label>
           <div className="explorer-actions">
-            <button type="button" disabled title="CSHARP_WORKSPACE_BUILD_ENABLED = false">Build (Disabled)</button>
-            <button type="button" disabled>Cancel Build</button>
+            <button
+              type="button"
+              disabled={!projectId || !buildConfirmed}
+              onClick={async () => {
+                setBackendError("");
+                try {
+                  const inv = (window as unknown as { __TAURI_INTERNALS__?: { invoke: (c: string, a: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__?.invoke;
+                  if (!inv || !projectId) return;
+                  const bid = `build_${Date.now()}`;
+                  const prev = (await inv("build_workspace_preview", {
+                    request: {
+                      projectId,
+                      buildId: bid,
+                      assemblyName: "WorkspaceApp",
+                      targetFramework: "net10.0",
+                      sourceRelPaths: buildSources.split(",").map((s) => s.trim()).filter(Boolean),
+                      timeoutMs: 20000,
+                    },
+                  })) as { previewId: string };
+                  const res = (await inv("build_workspace_run", {
+                    request: {
+                      projectId,
+                      buildId: bid,
+                      previewId: prev.previewId,
+                      operatorConfirmed: true,
+                    },
+                  })) as { lifecycle: string; outputManifest?: { dllPath: string; dllSha256: string } };
+                  if (res.outputManifest?.dllPath) {
+                    setEntryPoint(res.outputManifest.dllPath);
+                  }
+                } catch (err) {
+                  setBackendError(String(err));
+                }
+              }}
+            >
+              Build (Controlled C#)
+            </button>
+            <button type="button" onClick={() => { setRuntime("dotnet"); setTab("run"); }}>
+              Prepare Execution (execute_runtime)
+            </button>
           </div>
-          <p>Diagnostics: <span>0 errors, 0 warnings</span> | Output Artifact Fingerprint: <code>pending Stage F</code></p>
           <p>Post-build execution requires separate <code>execute_runtime</code> approval.</p>
         </div>
       )}

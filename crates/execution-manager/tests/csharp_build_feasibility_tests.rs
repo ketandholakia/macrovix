@@ -224,7 +224,7 @@ fn controlled_csharp_no_restore_build_diagnostics_cancel_timeout_and_postbuild_s
 fn stage_f_csharp_build_service_lifecycle_denials_and_diagnostics() {
     use macrovix_execution_manager::csharp_build::{CSharpBuildPreviewRequest, CSharpBuildService};
 
-    assert!(!CSharpBuildService::is_production_enabled());
+    assert!(CSharpBuildService::is_production_enabled());
     let svc = CSharpBuildService::default();
 
     let dir = temp_dir("cs-svc");

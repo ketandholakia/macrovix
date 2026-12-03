@@ -12,6 +12,7 @@ use std::time::SystemTime;
 use tauri::{Manager, State, Url, WebviewWindowBuilder};
 use tokio::sync::Mutex;
 
+mod build_commands;
 mod execution_commands;
 mod git_commands;
 mod git_mutation_commands;
@@ -365,6 +366,9 @@ fn main() {
             visual_commands::workflow_validate,
             visual_commands::workflow_simulate,
             execution_commands::execution_run,
+            build_commands::build_workspace_preview,
+            build_commands::build_workspace_run,
+            build_commands::build_workspace_cancel,
             execution_commands::execution_cancel,
             execution_commands::execution_status,
             execution_commands::debug_session_start,
@@ -453,6 +457,9 @@ mod security_tests {
             permissions,
             [
                 "allow-batch-run",
+                "allow-build-workspace-cancel",
+                "allow-build-workspace-preview",
+                "allow-build-workspace-run",
                 "allow-connect-mock",
                 "allow-debug-session-start",
                 "allow-debug-session-step",
@@ -645,6 +652,9 @@ mod security_tests {
             "workflow_validate",
             "workflow_simulate",
             "execution_run",
+            "build_workspace_preview",
+            "build_workspace_run",
+            "build_workspace_cancel",
             "execution_cancel",
             "execution_status",
             "debug_session_start",
@@ -738,7 +748,7 @@ mod security_tests {
             assert!(main.contains(&format!("git_mutation_commands::{command}")));
         }
         assert!(!build.contains(r#""git_file_history""#));
-        assert_eq!(capabilities["permissions"].as_array().unwrap().len(), 39);
+        assert_eq!(capabilities["permissions"].as_array().unwrap().len(), 42);
     }
 
     /// The registry admission gate as wired into `connect_mock`: a mock report stays
