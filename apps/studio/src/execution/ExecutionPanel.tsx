@@ -30,6 +30,7 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
   const [tab, setTab] = useState<"run" | "debug" | "batch">("run");
   const [runtime, setRuntime] = useState<RuntimeKind>("mock");
   const [entryPoint, setEntryPoint] = useState<string>("Main.Run");
+  const [externalConfirmed, setExternalConfirmed] = useState<boolean>(false);
   const [execState, setExecState] = useState(() => createInitialExecutionState());
   const [debugStatus, setDebugStatus] = useState<DebugSessionStatus | null>(null);
   const [collisionPolicy, setCollisionPolicy] = useState<BatchCollisionPolicy>("fail");
@@ -37,10 +38,15 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
   const [backendError, setBackendError] = useState<string>("");
 
   const selectedDescriptor = RUNTIME_CATALOG.find((r) => r.kind === runtime);
+  const isRestrictedExternal = runtime === "dotnet" || runtime === "javascript";
   const latestRun = execState.history[0];
 
   async function handleRun() {
     setBackendError("");
+    if (isRestrictedExternal && !externalConfirmed) {
+      setBackendError("Explicit execution-specific confirmation is required before external worker dispatch.");
+      return;
+    }
     if (projectId) {
       try {
         const res = (await invokeExecutionRun({
@@ -178,11 +184,44 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
 
       {tab === "run" && (
         <div>
+          {isRestrictedExternal && (
+            <div role="note" className="external-runtime-disclosure">
+              <p><strong>Restricted external runtime — qualified synthetic workers only.</strong></p>
+              <p>
+                Runtime: <code>{runtime === "dotnet" ? ".NET 10.0.15" : "Node v26.13.1"}</code> |
+                Artifact: <code>{runtime === "dotnet" ? "MacroVix.SyntheticWorker.dll" : "synthetic-node-worker.mjs"}</code>
+              </p>
+              <p>Artifact SHA-256: <code>{selectedDescriptor?.provenance}</code></p>
+              <p>
+                Dependency Manifest: <code>{runtime === "dotnet" ? "runtimeconfig.json + deps.json (locked)" : "Node built-ins only (no external deps)"}</code>
+              </p>
+              <p>
+                Workspace: <code>studio-local</code> | Project: <code>{projectId ?? "(none)"}</code> |
+                Context: <code>prof_mock</code> | Consent Expiry: <code>60s single-use</code> |
+                Args: <code>{"{}"}</code>
+              </p>
+              <p role="alert">
+                <strong>Warning:</strong> Windows Job Object containment manages process lifecycle only and is <strong>not</strong> a security sandbox.
+              </p>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={externalConfirmed}
+                  onChange={(e) => setExternalConfirmed(e.currentTarget.checked)}
+                />
+                Confirm single-use execution of this reviewed synthetic worker
+              </label>
+            </div>
+          )}
           <label>Entry Point
             <input type="text" value={entryPoint} onChange={(e) => setEntryPoint(e.currentTarget.value)} />
           </label>
-          <button type="button" onClick={() => void handleRun()}>
-            Execute (Mock)
+          <button
+            type="button"
+            disabled={isRestrictedExternal && !externalConfirmed}
+            onClick={() => void handleRun()}
+          >
+            {isRestrictedExternal ? "Execute (Restricted External)" : "Execute (Mock)"}
           </button>
           {latestRun && (
             <div>

@@ -145,6 +145,11 @@ fn artifact_bound_consent_enforces_bindings_immutable_staging_and_replay() {
             .is_err(),
         "staged artifact must reject concurrent write/substitution"
     );
+    let renamed_parent = dir.join("staged_renamed");
+    assert!(
+        std::fs::rename(&staging, &renamed_parent).is_err(),
+        "parent staging directory rename/substitution must be blocked while staged handle is held"
+    );
 
     // Duplicate execution ID & replay refusal
     assert_eq!(

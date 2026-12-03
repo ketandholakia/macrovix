@@ -26,6 +26,7 @@ fn main() {
     let scope = match scope_arg.as_str() {
         "workbench_write" => Scope::WorkbenchWrite,
         "execute_mock" => Scope::ExecuteMock,
+        "execute_runtime" => Scope::ExecuteRuntime,
         other => panic!("unsupported grant scope: {other}"),
     };
 

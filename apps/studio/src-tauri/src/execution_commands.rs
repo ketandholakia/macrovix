@@ -12,23 +12,33 @@
 //! and native CorelDRAW execution remain inactive and are refused before dispatch.
 
 use crate::{BROKER_ACTOR, Studio, WORKSPACE};
-use macrovix_database::execution::{BatchItemPersistence, NewExecutionRun, now_unix_ms};
+use macrovix_database::execution::{
+    BatchItemPersistence, NewExecutionRun, NewRuntimeConsent, RuntimeConsentConsumeRequest,
+    now_unix_ms,
+};
+use macrovix_database::sqlx;
 use macrovix_execution_manager::ExecutionManager;
 use macrovix_execution_manager::batch::run_mock_batch;
+use macrovix_execution_manager::external_worker::{
+    ContainedWorker, EXPECTED_DOTNET_EXE, EXPECTED_DOTNET_SHA256, EXPECTED_NODE_EXE,
+    EXPECTED_NODE_SHA256, sha256_hex_file,
+};
 use macrovix_execution_manager::mock_dap::MockDebugAdapter;
+use macrovix_execution_manager::runtime_consent::StagedArtifact;
 use macrovix_execution_manager::state::ExecutionAuthContext;
 use macrovix_platform_core::WorkspaceTrust;
 use macrovix_protocol::execution::{
     BatchRunRequest, BatchRunResult, BreakpointSpec, DebugSessionStartRequest, DebugSessionStatus,
     DebugStepRequest, ExecutionCancelRequest, ExecutionCancelResult, ExecutionRequest,
-    ExecutionResult,
+    ExecutionResult, LogLine,
 };
 use macrovix_security::Scope;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 use tauri::State;
 
 #[derive(Debug, Default)]
@@ -45,6 +55,8 @@ pub struct StageAExecutionRunInput {
     #[serde(flatten)]
     pub request: ExecutionRequest,
     pub operator_confirmed: bool,
+    #[serde(default)]
+    pub consent_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -155,12 +167,95 @@ async fn authorize_mock_execution(
     ))
 }
 
+const EXPECTED_DOTNET_WORKER_SHA256: &str =
+    "5AFEE2B69A204504B1E4CEE3ABDBE5572726CC063F0AC74FD7DC1A5E32BC68D1";
+const EXPECTED_NODE_WORKER_SHA256: &str =
+    "03CADCEE7218CFEA39BD3A9FA19C056E24D861E17BBB56266DEBB773456284B0";
+
+pub(crate) fn protocol_runtime_to_db(protocol_rt: &str) -> Result<&'static str, &'static str> {
+    match protocol_rt {
+        "mock" => Ok("mock"),
+        "dotnet" => Ok("dotnet"),
+        "javascript" => Ok("nodejs"),
+        "python" => Err("Python runtime execution is disabled in Stage B."),
+        "vba" | "native" => Err("Native CorelDRAW / VBA execution is blocked in Stage B."),
+        _ => Err("Unsupported runtime identifier."),
+    }
+}
+
+fn repo_root_for_allowlisted_workers() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .and_then(|p| p.parent())
+        .expect("repo root")
+        .to_path_buf()
+}
+
+fn resolve_allowlisted_worker(
+    db_runtime: &str,
+) -> Result<
+    (
+        &'static str,
+        &'static str,
+        PathBuf,
+        &'static str,
+        Vec<PathBuf>,
+    ),
+    &'static str,
+> {
+    let root = repo_root_for_allowlisted_workers();
+    match db_runtime {
+        "dotnet" => {
+            let dll = root.join(
+                r"native\src\MacroVix.SyntheticWorker\bin\Debug\net10.0\MacroVix.SyntheticWorker.dll",
+            );
+            let rc = root.join(
+                r"native\src\MacroVix.SyntheticWorker\bin\Debug\net10.0\MacroVix.SyntheticWorker.runtimeconfig.json",
+            );
+            let deps = root.join(
+                r"native\src\MacroVix.SyntheticWorker\bin\Debug\net10.0\MacroVix.SyntheticWorker.deps.json",
+            );
+            Ok((
+                EXPECTED_DOTNET_EXE,
+                EXPECTED_DOTNET_SHA256,
+                dll,
+                EXPECTED_DOTNET_WORKER_SHA256,
+                vec![rc, deps],
+            ))
+        }
+        "nodejs" => {
+            let script = root.join(r"tools\workers\synthetic-node-worker.mjs");
+            Ok((
+                EXPECTED_NODE_EXE,
+                EXPECTED_NODE_SHA256,
+                script,
+                EXPECTED_NODE_WORKER_SHA256,
+                Vec::new(),
+            ))
+        }
+        _ => Err("Runtime is not allowlisted for Stage B external execution."),
+    }
+}
+
+fn validate_allowlisted_action(entry_point: &str) -> Result<&'static str, &'static str> {
+    match entry_point {
+        "identify" => Ok("identify"),
+        "execute" => Ok("execute"),
+        "fail" => Ok("fail"),
+        "sleep" => Ok("sleep"),
+        "spawnDescendant" => Ok("spawnDescendant"),
+        _ => Err("Arbitrary scripts or unallowlisted entry points are refused in Stage B."),
+    }
+}
+
 pub(crate) async fn execution_run_inner(
     studio: &Studio,
     input: StageAExecutionRunInput,
 ) -> Result<ExecutionResult, &'static str> {
-    if input.request.runtime != "mock" {
-        return Err("Stage A production execution is restricted to runtime = 'mock'.");
+    let db_runtime = protocol_runtime_to_db(&input.request.runtime)?;
+    if db_runtime != "mock" {
+        return execution_run_external_stage_b(studio, input, db_runtime).await;
     }
     let (grant_id, auth) = authorize_mock_execution(
         studio,
@@ -244,6 +339,350 @@ pub(crate) async fn execution_run_inner(
         .map_err(|_| "Could not persist execution outcome.")?;
 
     Ok(result)
+}
+
+async fn execution_run_external_stage_b(
+    studio: &Studio,
+    input: StageAExecutionRunInput,
+    db_runtime: &'static str,
+) -> Result<ExecutionResult, &'static str> {
+    if !input.operator_confirmed {
+        return Err("Explicit operator confirmation is required for external runtime execution.");
+    }
+    if input.request.project_id.trim().is_empty() || input.request.project_id.len() > 64 {
+        return Err("Invalid project identifier.");
+    }
+    if input.request.timeout_ms == 0 || input.request.timeout_ms > 30_000 {
+        return Err("External runtime timeoutMs must be between 1 and 30000.");
+    }
+    let action = validate_allowlisted_action(&input.request.entry_point)?;
+
+    if !studio
+        .workbench_services
+        .lock()
+        .await
+        .contains_key(&input.request.project_id)
+    {
+        return Err("Project is not registered in the current workspace.");
+    }
+    let known = studio
+        .store
+        .workspace_known(WORKSPACE)
+        .await
+        .map_err(|_| "Workspace state is unavailable.")?;
+    if !known {
+        return Err("Workspace is not registered.");
+    }
+    let trust = studio
+        .store
+        .trust(WORKSPACE)
+        .await
+        .map_err(|_| "Workspace state is unavailable.")?;
+    if trust != WorkspaceTrust::Trusted {
+        return Err("Restricted workspaces cannot run external runtime commands.");
+    }
+
+    let now_sys = SystemTime::now();
+    let Some((grant_id, _grant)) = studio
+        .store
+        .active_grant_with_id(BROKER_ACTOR, WORKSPACE, Scope::ExecuteRuntime, now_sys)
+        .await
+        .map_err(|_| "Execution authorization is unavailable.")?
+    else {
+        return Err("A live, unexpired execute_runtime grant is required.");
+    };
+
+    let (exe_str, exe_sha, artifact_path, expected_art_sha, dep_paths) =
+        resolve_allowlisted_worker(db_runtime)?;
+    let exe_path = PathBuf::from(exe_str);
+    let actual_exe_sha =
+        sha256_hex_file(&exe_path).map_err(|_| "Runtime executable verification failed.")?;
+    if !actual_exe_sha.eq_ignore_ascii_case(exe_sha) {
+        return Err("Runtime executable SHA-256 mismatch.");
+    }
+
+    let staging_dir = std::env::temp_dir().join("macrovix-stageb-staging");
+    let dep_refs: Vec<&Path> = dep_paths.iter().map(PathBuf::as_path).collect();
+    let consent_id = input
+        .consent_id
+        .clone()
+        .unwrap_or_else(|| format!("consent_{}", input.request.execution_id));
+
+    let staged = StagedArtifact::stage_verified_with_dependencies(
+        &artifact_path,
+        &dep_refs,
+        &staging_dir,
+        &consent_id,
+        expected_art_sha,
+    )
+    .map_err(|_| "Artifact staging or dependency verification failed.")?;
+
+    let now_ms = now_unix_ms();
+    if input.consent_id.is_none() {
+        studio
+            .store
+            .issue_runtime_consent(NewRuntimeConsent {
+                consent_id: &consent_id,
+                actor: BROKER_ACTOR,
+                workspace_id: WORKSPACE,
+                project_id: &input.request.project_id,
+                grant_id,
+                runtime: db_runtime,
+                executable_sha256: exe_sha,
+                artifact_sha256: &staged.sha256,
+                dependency_manifest_sha256: &staged.dependency_manifest_sha256,
+                artifact_path: &artifact_path.to_string_lossy(),
+                canonical_arguments: &input.request.arguments_summary,
+                context_id: &input.request.permission_profile_id,
+                issued_at: now_ms,
+                expires_at: now_ms + 60_000,
+            })
+            .await
+            .map_err(|_| "Could not issue backend runtime consent.")?;
+    }
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    let generation = {
+        let mut state = studio.execution_state.lock().await;
+        state.generation_counter += 1;
+        state
+            .cancel_tokens
+            .insert(input.request.execution_id.clone(), Arc::clone(&cancel));
+        state.generation_counter
+    };
+
+    if let Err(e) = studio
+        .store
+        .consume_consent_and_persist_dispatch_intent(RuntimeConsentConsumeRequest {
+            execution_id: &input.request.execution_id,
+            consent_id: &consent_id,
+            actor: BROKER_ACTOR,
+            workspace_id: WORKSPACE,
+            project_id: &input.request.project_id,
+            runtime: db_runtime,
+            executable_sha256: exe_sha,
+            artifact_sha256: &staged.sha256,
+            dependency_manifest_sha256: &staged.dependency_manifest_sha256,
+            artifact_path: &artifact_path.to_string_lossy(),
+            canonical_arguments: &input.request.arguments_summary,
+            context_id: &input.request.permission_profile_id,
+            staged_artifact_sha256: &staged.sha256,
+            session_id: &input.request.session_id,
+            generation,
+            now_epoch_ms: now_ms,
+        })
+        .await
+    {
+        studio
+            .execution_state
+            .lock()
+            .await
+            .cancel_tokens
+            .remove(&input.request.execution_id);
+        let _ = e;
+        return Err(
+            "Runtime consent missing, expired, revoked, mismatched, consumed, or recovery-blocked.",
+        );
+    }
+
+    let launch_path = if db_runtime == "nodejs" {
+        staged.staged_path.clone()
+    } else {
+        artifact_path.clone()
+    };
+    let cmd_line = format!("\"{}\" \"{}\"", exe_path.display(), launch_path.display());
+    let work_dir = staging_dir.clone();
+    let exec_id = input.request.execution_id.clone();
+    let timeout_ms = input.request.timeout_ms;
+    let staged_sha = staged.sha256.clone();
+    let cancel_bg = Arc::clone(&cancel);
+
+    let worker_res = tokio::task::spawn_blocking(move || {
+        let mut worker = match ContainedWorker::spawn_verified(
+            &exe_path,
+            exe_sha,
+            &launch_path,
+            Some(&staged_sha),
+            &cmd_line,
+            &work_dir,
+            8,
+            256 * 1024 * 1024,
+        ) {
+            Ok(w) => w,
+            Err(err) => return Err(format!("PRE_LAUNCH_FAIL:{err}")),
+        };
+
+        let frame = serde_json::json!({
+            "protocolVersion": "1.0",
+            "requestId": format!("req_{exec_id}"),
+            "executionId": exec_id,
+            "generation": generation,
+            "op": action,
+            "durationMs": timeout_ms.saturating_add(2000),
+        });
+        if let Err(err) = worker.send_line(&frame.to_string()) {
+            let _ = worker.terminate_and_prove_quiescence(1, Duration::from_secs(2));
+            return Ok((false, true, "IO_WRITE_ERROR".to_string(), err));
+        }
+
+        let start = std::time::Instant::now();
+        let deadline = Duration::from_millis(u64::from(timeout_ms));
+        while start.elapsed() < deadline {
+            if cancel_bg.load(Ordering::Acquire) {
+                let _ = worker.terminate_and_prove_quiescence(1, Duration::from_secs(2));
+                return Ok((
+                    false,
+                    true,
+                    "EXECUTION_CANCELLED".to_string(),
+                    "External worker cancelled; Job Object terminated.".to_string(),
+                ));
+            }
+            if action != "sleep" && action != "spawnDescendant" {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
+        if (action == "sleep" || action == "spawnDescendant") && start.elapsed() >= deadline {
+            let _ = worker.terminate_and_prove_quiescence(1, Duration::from_secs(2));
+            return Ok((
+                false,
+                true,
+                "EXECUTION_TIMEOUT".to_string(),
+                "External worker timed out; Job Object terminated.".to_string(),
+            ));
+        }
+
+        match worker.read_json_line() {
+            Ok(reply) => {
+                let ok = reply["ok"].as_bool().unwrap_or(false);
+                let err_code = reply["errorCode"].as_str().unwrap_or("").to_string();
+                let err_msg = reply["errorMessage"].as_str().unwrap_or("").to_string();
+                let _ = worker.terminate_and_prove_quiescence(1, Duration::from_secs(2));
+                Ok((ok, false, err_code, err_msg))
+            }
+            Err(err) => {
+                let _ = worker.terminate_and_prove_quiescence(1, Duration::from_secs(2));
+                Ok((false, true, "PROTOCOL_ERROR".to_string(), err))
+            }
+        }
+    })
+    .await
+    .map_err(|_| "External worker task panicked.")?;
+
+    studio
+        .execution_state
+        .lock()
+        .await
+        .cancel_tokens
+        .remove(&input.request.execution_id);
+
+    let staged_cleanup_path = staged.staged_path.clone();
+    drop(staged);
+    let _ = std::fs::remove_file(&staged_cleanup_path);
+
+    let (lifecycle, rpc_outcome, recovery_required, error_code, error_message, raw_logs) =
+        match worker_res {
+            Err(pre_err) => (
+                "failed".to_string(),
+                "NOT_DISPATCHED".to_string(),
+                false,
+                "SPAWN_FAILED".to_string(),
+                pre_err,
+                vec!["ContainedWorker failed before launch; consent remains consumed.".to_string()],
+            ),
+            Ok((true, false, _, _)) => (
+                "completed".to_string(),
+                "SUCCEEDED".to_string(),
+                false,
+                String::new(),
+                String::new(),
+                vec![format!(
+                    "Contained {db_runtime} worker completed '{action}'."
+                )],
+            ),
+            Ok((false, false, code, msg)) => (
+                "failed".to_string(),
+                "FAILED".to_string(),
+                false,
+                if code.is_empty() {
+                    "WORKER_FAILED".to_string()
+                } else {
+                    code
+                },
+                msg.clone(),
+                vec![format!("Contained {db_runtime} worker failed: {msg}")],
+            ),
+            Ok((_, true, code, msg)) => (
+                "unknown".to_string(),
+                "UNKNOWN".to_string(),
+                true,
+                code,
+                msg.clone(),
+                vec![format!(
+                    "Contained {db_runtime} worker entered UNKNOWN: {msg}"
+                )],
+            ),
+        };
+
+    if recovery_required {
+        sqlx::query(
+            "UPDATE execution_runs
+             SET lifecycle = 'unknown', rpc_outcome = 'UNKNOWN', recovery_required = 1,
+                 error_code = ?, error_message = ?, updated_at = ?
+             WHERE execution_id = ?",
+        )
+        .bind(&error_code)
+        .bind(&error_message)
+        .bind(now_unix_ms())
+        .bind(&input.request.execution_id)
+        .execute(studio.store.pool_handle())
+        .await
+        .map_err(|_| "Could not persist UNKNOWN recovery state.")?;
+    } else {
+        studio
+            .store
+            .finalize_execution_run_with_logs(
+                &input.request.execution_id,
+                WORKSPACE,
+                BROKER_ACTOR,
+                generation,
+                &lifecycle,
+                &rpc_outcome,
+                false,
+                &rpc_outcome,
+                &error_code,
+                &error_message,
+                &raw_logs,
+                now_unix_ms(),
+            )
+            .await
+            .map_err(|_| "Could not persist execution outcome.")?;
+    }
+
+    let log_len = raw_logs.len() as u32;
+    Ok(ExecutionResult {
+        execution_id: input.request.execution_id,
+        session_id: input.request.session_id,
+        runtime: input.request.runtime,
+        lifecycle,
+        rpc_outcome,
+        provenance: format!("restricted-stage-b-{db_runtime}"),
+        log_line_count: log_len,
+        log_truncated: false,
+        logs: raw_logs
+            .into_iter()
+            .enumerate()
+            .map(|(i, text)| LogLine {
+                sequence: (i + 1) as u32,
+                text,
+            })
+            .collect(),
+        diagnostics: Vec::new(),
+        recovery_required,
+        error_code,
+        error_message,
+    })
 }
 
 pub(crate) async fn execution_cancel_inner(
@@ -546,6 +985,7 @@ mod tests {
                     arguments_summary: "{}".into(),
                 },
                 operator_confirmed: true,
+                consent_id: None,
             };
 
             // Restricted workspace refused

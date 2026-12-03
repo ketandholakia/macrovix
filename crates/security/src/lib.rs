@@ -16,6 +16,9 @@ pub enum Scope {
     /// Stage A mock execution scope (offline/simulated only; zero native or
     /// external worker reachability).
     ExecuteMock,
+    /// Stage B restricted external runtime scope (reviewed synthetic .NET and
+    /// Node.js workers only; never arbitrary user scripts or native CorelDRAW).
+    ExecuteRuntime,
 }
 
 impl Scope {
@@ -24,6 +27,7 @@ impl Scope {
             Scope::ConnectReadOnly => "connect_read_only",
             Scope::WorkbenchWrite => "workbench_write",
             Scope::ExecuteMock => "execute_mock",
+            Scope::ExecuteRuntime => "execute_runtime",
         }
     }
 }

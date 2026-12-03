@@ -276,6 +276,20 @@ async fn fresh_0008_concurrent_independent_connections_replay_expiry_and_safety(
             .is_err()
     );
 
+    // Workspace and project deletion must NOT remove consumed consent or unresolved recovery evidence
+    assert!(
+        sqlx::query("DELETE FROM projects WHERE id = 'proj_c' AND workspace_id = 'ws_c'")
+            .execute(store.pool_handle())
+            .await
+            .is_err()
+    );
+    assert!(
+        sqlx::query("DELETE FROM workspaces WHERE id = 'ws_c'")
+            .execute(store.pool_handle())
+            .await
+            .is_err()
+    );
+
     // Revocation and expiration checks
     store
         .issue_runtime_consent(NewRuntimeConsent {
