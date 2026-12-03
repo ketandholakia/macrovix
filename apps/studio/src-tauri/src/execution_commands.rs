@@ -26,8 +26,9 @@ use macrovix_execution_manager::external_worker::{
 use macrovix_execution_manager::limits::BoundedLogBuffer;
 use macrovix_execution_manager::mock_dap::MockDebugAdapter;
 use macrovix_execution_manager::runtime_consent::{
-    StagedArtifact, StagedPrebuiltDotnet, StagedWorkspaceScript, analyze_mjs_dependency_closure,
-    analyze_prebuilt_dotnet_closure,
+    EXPECTED_PYTHON_313_16_SHA256, PYTHON_WORKSPACE_EXECUTION_ENABLED, StagedArtifact,
+    StagedPrebuiltDotnet, StagedWorkspacePython, StagedWorkspaceScript,
+    analyze_mjs_dependency_closure, analyze_prebuilt_dotnet_closure, analyze_py_dependency_closure,
 };
 use macrovix_execution_manager::state::ExecutionAuthContext;
 use macrovix_platform_core::WorkspaceTrust;
@@ -219,10 +220,30 @@ pub(crate) fn protocol_runtime_to_db(protocol_rt: &str) -> Result<&'static str, 
         "mock" => Ok("mock"),
         "dotnet" => Ok("dotnet"),
         "javascript" => Ok("nodejs"),
-        "python" => Err("Python runtime execution is disabled in Stage B."),
-        "vba" | "native" => Err("Native CorelDRAW / VBA execution is blocked in Stage B."),
+        "python" => {
+            if PYTHON_WORKSPACE_EXECUTION_ENABLED {
+                Ok("python")
+            } else {
+                Err("Python runtime execution is disabled.")
+            }
+        }
+        "vba" | "native" => Err("Native CorelDRAW / VBA execution is blocked."),
         _ => Err("Unsupported runtime identifier."),
     }
+}
+
+fn installed_python_exe() -> Result<PathBuf, &'static str> {
+    let local_app_data =
+        std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA environment variable missing.")?;
+    let p = PathBuf::from(local_app_data)
+        .join("MacroVix")
+        .join("tools")
+        .join("python-3.13.16-x64")
+        .join("python.exe");
+    if !p.is_file() {
+        return Err("Qualified Python 3.13.16 x64 executable is not installed.");
+    }
+    Ok(p)
 }
 
 fn repo_root_for_allowlisted_workers() -> PathBuf {
@@ -659,6 +680,43 @@ async fn build_authoritative_execution_preview(
             issued_at_epoch_ms,
             consent_expires_at_epoch_ms,
         }
+    } else if db_runtime == "python" && PYTHON_WORKSPACE_EXECUTION_ENABLED {
+        let _args = parse_workspace_script_args(&request.arguments_summary)?;
+        let exe_path = installed_python_exe()?;
+        let actual_exe_sha =
+            sha256_hex_file(&exe_path).map_err(|_| "Runtime executable verification failed.")?;
+        if !actual_exe_sha.eq_ignore_ascii_case(EXPECTED_PYTHON_313_16_SHA256) {
+            return Err("Python executable SHA-256 mismatch.");
+        }
+        let closure = analyze_py_dependency_closure(&project_root, &request.entry_point)?;
+        let working_directory = std::env::temp_dir()
+            .join("macrovix-staged-python")
+            .join(&request.execution_id)
+            .to_string_lossy()
+            .to_string();
+        AuthoritativeExecutionPreview {
+            preview_id,
+            preview_digest: String::new(),
+            actor: BROKER_ACTOR.to_string(),
+            workspace_id: WORKSPACE.to_string(),
+            project_id: request.project_id.clone(),
+            execution_id: request.execution_id.clone(),
+            runtime: "python".to_string(),
+            execution_mode: "workspacePython".to_string(),
+            executable_path: exe_path.to_string_lossy().to_string(),
+            executable_sha256: actual_exe_sha,
+            artifact_path: closure.entry_rel_path,
+            artifact_sha256: closure.entry_sha256,
+            source_revision: closure.source_revision,
+            dependency_manifest_sha256: closure.dependency_manifest_sha256,
+            dependency_paths: closure.dependency_rel_paths,
+            canonical_arguments: request.arguments_summary.clone(),
+            execution_context_id: request.permission_profile_id.clone(),
+            working_directory,
+            timeout_ms: request.timeout_ms,
+            issued_at_epoch_ms,
+            consent_expires_at_epoch_ms,
+        }
     } else {
         return Err("Unsupported runtime for workspace execution preview.");
     };
@@ -771,6 +829,16 @@ async fn execution_run_external_stage_b(
 
     if stored_preview.execution_mode == "workspaceNodeJs" {
         return execution_run_workspace_nodejs(
+            studio,
+            input,
+            grant_id,
+            &project_root,
+            stored_preview.consent_expires_at_epoch_ms,
+        )
+        .await;
+    }
+    if stored_preview.execution_mode == "workspacePython" && PYTHON_WORKSPACE_EXECUTION_ENABLED {
+        return execution_run_workspace_python(
             studio,
             input,
             grant_id,
@@ -1367,6 +1435,278 @@ async fn execution_run_workspace_nodejs(
     })
 }
 
+async fn execution_run_workspace_python(
+    studio: &Studio,
+    input: StageAExecutionRunInput,
+    grant_id: i64,
+    project_root: &Path,
+    consent_expires_at: i64,
+) -> Result<ExecutionResult, &'static str> {
+    if !PYTHON_WORKSPACE_EXECUTION_ENABLED {
+        return Err("Python workspace execution is disabled.");
+    }
+    let args = parse_workspace_script_args(&input.request.arguments_summary)?;
+    let closure = analyze_py_dependency_closure(project_root, &input.request.entry_point)?;
+    let exe_path = installed_python_exe()?;
+    let actual_exe_sha =
+        sha256_hex_file(&exe_path).map_err(|_| "Runtime executable verification failed.")?;
+    if !actual_exe_sha.eq_ignore_ascii_case(EXPECTED_PYTHON_313_16_SHA256) {
+        return Err("Python executable SHA-256 mismatch.");
+    }
+
+    let staging_root = std::env::temp_dir()
+        .join("macrovix-staged-python")
+        .join(&input.request.execution_id);
+    if staging_root.exists() {
+        StagedWorkspaceScript::cleanup_staged_root(&staging_root);
+    }
+
+    let staged = StagedWorkspacePython::stage_verified(&closure, Some(&exe_path), &staging_root)
+        .map_err(|_| "Python workspace staging or dependency verification failed.")?;
+
+    let consent_id = input
+        .consent_id
+        .clone()
+        .unwrap_or_else(|| format!("consent_{}", input.request.execution_id));
+    let now_ms = now_unix_ms();
+    if input.consent_id.is_none() {
+        studio
+            .store
+            .issue_runtime_consent(NewRuntimeConsent {
+                consent_id: &consent_id,
+                actor: BROKER_ACTOR,
+                workspace_id: WORKSPACE,
+                project_id: &input.request.project_id,
+                grant_id,
+                runtime: "python",
+                executable_sha256: EXPECTED_PYTHON_313_16_SHA256,
+                artifact_sha256: &staged.entry_sha256,
+                dependency_manifest_sha256: &staged.dependency_manifest_sha256,
+                artifact_path: &closure.entry_rel_path,
+                canonical_arguments: &input.request.arguments_summary,
+                context_id: &input.request.permission_profile_id,
+                issued_at: now_ms,
+                expires_at: consent_expires_at,
+            })
+            .await
+            .map_err(|_| "Could not issue backend runtime consent.")?;
+    }
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    let generation = {
+        let mut state = studio.execution_state.lock().await;
+        state.generation_counter += 1;
+        state
+            .cancel_tokens
+            .insert(input.request.execution_id.clone(), Arc::clone(&cancel));
+        state.generation_counter
+    };
+
+    if let Err(e) = studio
+        .store
+        .consume_consent_and_persist_dispatch_intent(RuntimeConsentConsumeRequest {
+            execution_id: &input.request.execution_id,
+            consent_id: &consent_id,
+            actor: BROKER_ACTOR,
+            workspace_id: WORKSPACE,
+            project_id: &input.request.project_id,
+            runtime: "python",
+            executable_sha256: EXPECTED_PYTHON_313_16_SHA256,
+            artifact_sha256: &staged.entry_sha256,
+            dependency_manifest_sha256: &staged.dependency_manifest_sha256,
+            artifact_path: &closure.entry_rel_path,
+            canonical_arguments: &input.request.arguments_summary,
+            context_id: &input.request.permission_profile_id,
+            staged_artifact_sha256: &staged.entry_sha256,
+            session_id: &input.request.session_id,
+            generation,
+            now_epoch_ms: now_ms,
+        })
+        .await
+    {
+        studio
+            .execution_state
+            .lock()
+            .await
+            .cancel_tokens
+            .remove(&input.request.execution_id);
+        drop(staged);
+        StagedWorkspaceScript::cleanup_staged_root(&staging_root);
+        let _ = e;
+        return Err(
+            "Runtime consent missing, expired, revoked, mismatched, consumed, or recovery-blocked.",
+        );
+    }
+
+    // -E: ignore PYTHON* env vars; -s: no user site-packages; -S: no site.py; -B: no .pyc writes
+    let mut cmd_line = format!(
+        "\"{}\" -E -s -S -B \"{}\"",
+        exe_path.display(),
+        staged.staged_entry_path.display()
+    );
+    if !args.is_empty() {
+        for arg in &args {
+            cmd_line.push(' ');
+            cmd_line.push_str(&quote_windows_arg(arg));
+        }
+    }
+
+    let work_dir = staged.staged_root.clone();
+    let launch_path = staged.staged_entry_path.clone();
+    let staged_sha = staged.entry_sha256.clone();
+    let timeout_ms = input.request.timeout_ms;
+    let cancel_bg = Arc::clone(&cancel);
+    let spawn_counter = Arc::clone(
+        &studio
+            .execution_state
+            .lock()
+            .await
+            .external_worker_spawn_attempts,
+    );
+
+    let worker_res = tokio::task::spawn_blocking(move || {
+        spawn_counter.fetch_add(1, Ordering::AcqRel);
+        let worker = ContainedWorker::spawn_verified(
+            &exe_path,
+            EXPECTED_PYTHON_313_16_SHA256,
+            &launch_path,
+            Some(&staged_sha),
+            &cmd_line,
+            &work_dir,
+            8,
+            256 * 1024 * 1024,
+        )?;
+        Ok::<_, String>(
+            worker
+                .wait_and_collect_output(Duration::from_millis(u64::from(timeout_ms)), &cancel_bg),
+        )
+    })
+    .await
+    .map_err(|_| "Workspace Python script task panicked.")?;
+
+    studio
+        .execution_state
+        .lock()
+        .await
+        .cancel_tokens
+        .remove(&input.request.execution_id);
+
+    drop(staged);
+    StagedWorkspaceScript::cleanup_staged_root(&staging_root);
+
+    let mut log_buf = BoundedLogBuffer::default();
+    let (lifecycle, rpc_outcome, recovery_required, error_code, error_message) = match worker_res {
+        Err(pre_err) => {
+            log_buf.push("Workspace Python script failed before launch; consent remains consumed.");
+            (
+                "failed".to_string(),
+                "NOT_DISPATCHED".to_string(),
+                false,
+                "SPAWN_FAILED".to_string(),
+                pre_err,
+            )
+        }
+        Ok(outcome) => {
+            for line in outcome.stdout_lines {
+                log_buf.push(&line);
+            }
+            for line in outcome.stderr_lines {
+                log_buf.push(&format!("[stderr] {line}"));
+            }
+            if outcome.cancelled {
+                (
+                    "unknown".to_string(),
+                    "UNKNOWN".to_string(),
+                    true,
+                    "CANCELLED_UNKNOWN".to_string(),
+                    "Workspace Python script cancelled; Job Object terminated.".to_string(),
+                )
+            } else if outcome.timed_out || !outcome.witness.quiescence_proven {
+                (
+                    "unknown".to_string(),
+                    "UNKNOWN".to_string(),
+                    true,
+                    "EXECUTION_TIMEOUT".to_string(),
+                    "Workspace Python script timed out; Job Object terminated.".to_string(),
+                )
+            } else if outcome.exit_code == Some(0) {
+                (
+                    "completed".to_string(),
+                    "SUCCEEDED".to_string(),
+                    false,
+                    String::new(),
+                    String::new(),
+                )
+            } else {
+                let code_num = outcome.exit_code.unwrap_or(1);
+                (
+                    "failed".to_string(),
+                    "FAILED".to_string(),
+                    false,
+                    "WORKER_NONZERO_EXIT".to_string(),
+                    format!("Workspace Python script exited with code {code_num}."),
+                )
+            }
+        }
+    };
+
+    let logs = log_buf.lines().to_vec();
+    let raw_logs: Vec<String> = logs.iter().map(|l| l.text.clone()).collect();
+    let log_truncated = log_buf.truncated();
+    let log_len = logs.len() as u32;
+
+    if recovery_required {
+        sqlx::query(
+            "UPDATE execution_runs
+             SET lifecycle = 'unknown', rpc_outcome = 'UNKNOWN', recovery_required = 1,
+                 error_code = ?, error_message = ?, updated_at = ?
+             WHERE execution_id = ?",
+        )
+        .bind(&error_code)
+        .bind(&error_message)
+        .bind(now_unix_ms())
+        .bind(&input.request.execution_id)
+        .execute(studio.store.pool_handle())
+        .await
+        .map_err(|_| "Could not persist UNKNOWN recovery state.")?;
+    } else {
+        studio
+            .store
+            .finalize_execution_run_with_logs(
+                &input.request.execution_id,
+                WORKSPACE,
+                BROKER_ACTOR,
+                generation,
+                &lifecycle,
+                &rpc_outcome,
+                false,
+                &rpc_outcome,
+                &error_code,
+                &error_message,
+                &raw_logs,
+                now_unix_ms(),
+            )
+            .await
+            .map_err(|_| "Could not persist workspace Python script execution outcome.")?;
+    }
+
+    Ok(ExecutionResult {
+        execution_id: input.request.execution_id,
+        session_id: input.request.session_id,
+        runtime: input.request.runtime,
+        lifecycle,
+        rpc_outcome,
+        provenance: "controlled-stage-e-python-workspace".to_string(),
+        log_line_count: log_len,
+        log_truncated,
+        logs,
+        diagnostics: Vec::new(),
+        recovery_required,
+        error_code,
+        error_message,
+    })
+}
+
 async fn execution_run_workspace_dotnet(
     studio: &Studio,
     input: StageAExecutionRunInput,
@@ -1694,9 +2034,10 @@ pub(crate) async fn execution_status_inner(
         let db_runtime = match preview_req.runtime.as_str() {
             "dotnet" => "dotnet",
             "nodejs" | "javascript" => "nodejs",
+            "python" if PYTHON_WORKSPACE_EXECUTION_ENABLED => "python",
             _ => {
                 return Err(
-                    "Authoritative execution preview is only supported for allowlisted dotnet or nodejs workers.",
+                    "Authoritative execution preview is only supported for allowlisted dotnet, nodejs, or python workers.",
                 );
             }
         };
@@ -2956,6 +3297,314 @@ mod tests {
                     .load(Ordering::Acquire),
                 1
             );
+
+            drop(studio);
+            let _ = std::fs::remove_dir_all(dir);
+        });
+    }
+
+    #[test]
+    fn stage_e_python_workspace_execution_and_zero_spawn_denials() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let (studio, dir, proj_id) = disposable_studio("stagee_py").await;
+            let project_root = {
+                let services = studio.workbench_services.lock().await;
+                services
+                    .get(&proj_id)
+                    .unwrap()
+                    .workspace_root()
+                    .to_path_buf()
+            };
+            std::fs::create_dir_all(project_root.join("src")).unwrap();
+            std::fs::write(
+                project_root.join("src/helper.py"),
+                "import math\ndef compute(n):\n    return math.factorial(n)\n",
+            )
+            .unwrap();
+            std::fs::write(
+                project_root.join("src/main.py"),
+                "import json, sys, helper\nprint(json.dumps({'flags': [sys.flags.ignore_environment, sys.flags.no_user_site, sys.flags.no_site, sys.flags.dont_write_bytecode], 'site': any('site-packages' in p for p in sys.path), 'val': helper.compute(5), 'args': sys.argv[1:]}))\n",
+            )
+            .unwrap();
+            std::fs::write(
+                project_root.join("src/bad_import.py"),
+                "import requests\nprint('blocked')\n",
+            )
+            .unwrap();
+            std::fs::write(
+                project_root.join("src/fail.py"),
+                "import sys\nprint('failing', file=sys.stderr)\nsys.exit(7)\n",
+            )
+            .unwrap();
+            std::fs::write(
+                project_root.join("src/hang.py"),
+                "import time\ntime.sleep(30)\n",
+            )
+            .unwrap();
+
+            // 1. Restricted workspace -> preview & run both refused, zero spawns
+            let req_ok = ExecutionRequest {
+                schema_version: 1,
+                execution_id: "se_py_1".into(),
+                project_id: proj_id.clone(),
+                session_id: "sess_se".into(),
+                runtime: "python".into(),
+                entry_point: "src/main.py".into(),
+                timeout_ms: 5_000,
+                permission_profile_id: "prof_se".into(),
+                arguments_summary: "[\"alpha\",\"beta\"]".into(),
+            };
+            assert!(
+                execution_status_inner(
+                    &studio,
+                    StageAExecutionStatusInput {
+                        project_id: proj_id.clone(),
+                        preview_request: Some(req_ok.clone()),
+                    },
+                )
+                .await
+                .is_err()
+            );
+            assert!(
+                execution_run_inner(
+                    &studio,
+                    StageAExecutionRunInput {
+                        request: req_ok.clone(),
+                        operator_confirmed: true,
+                        consent_id: None,
+                        approved_preview_id: Some("fake-preview".into()),
+                        approved_preview_digest: Some("0".repeat(64)),
+                        approved_preview_expires_at_epoch_ms: None,
+                    },
+                )
+                .await
+                .is_err()
+            );
+
+            // Trust workspace & issue grant
+            studio
+                .store
+                .set_trust(WORKSPACE, WorkspaceTrust::Trusted)
+                .await
+                .unwrap();
+            let future = SystemTime::now() + Duration::from_secs(600);
+            studio
+                .store
+                .issue_grant(BROKER_ACTOR, WORKSPACE, Scope::ExecuteRuntime, future)
+                .await
+                .unwrap();
+
+            // 2. Traversal & external package import rejected before preview
+            let mut req_trav = req_ok.clone();
+            req_trav.entry_point = "../escape.py".into();
+            assert!(
+                execution_status_inner(
+                    &studio,
+                    StageAExecutionStatusInput {
+                        project_id: proj_id.clone(),
+                        preview_request: Some(req_trav),
+                    },
+                )
+                .await
+                .is_err()
+            );
+            let mut req_bad_imp = req_ok.clone();
+            req_bad_imp.entry_point = "src/bad_import.py".into();
+            assert!(
+                execution_status_inner(
+                    &studio,
+                    StageAExecutionStatusInput {
+                        project_id: proj_id.clone(),
+                        preview_request: Some(req_bad_imp),
+                    },
+                )
+                .await
+                .is_err()
+            );
+
+            // 3. Tampered dependency after preview -> zero spawns
+            let prev_tamper = execution_status_inner(
+                &studio,
+                StageAExecutionStatusInput {
+                    project_id: proj_id.clone(),
+                    preview_request: Some(req_ok.clone()),
+                },
+            )
+            .await
+            .unwrap()
+            .preview
+            .unwrap();
+            let orig_helper = std::fs::read_to_string(project_root.join("src/helper.py")).unwrap();
+            std::fs::write(
+                project_root.join("src/helper.py"),
+                format!("{orig_helper}# tampered\n"),
+            )
+            .unwrap();
+            assert!(
+                execution_run_inner(
+                    &studio,
+                    StageAExecutionRunInput {
+                        request: req_ok.clone(),
+                        operator_confirmed: true,
+                        consent_id: None,
+                        approved_preview_id: Some(prev_tamper.preview_id),
+                        approved_preview_digest: Some(prev_tamper.preview_digest),
+                        approved_preview_expires_at_epoch_ms: None,
+                    },
+                )
+                .await
+                .is_err()
+            );
+            std::fs::write(project_root.join("src/helper.py"), orig_helper).unwrap();
+            assert_eq!(
+                studio
+                    .execution_state
+                    .lock()
+                    .await
+                    .external_worker_spawn_attempts
+                    .load(Ordering::Acquire),
+                0
+            );
+
+            // 4. Valid Python workspace execution
+            let prev_ok = execution_status_inner(
+                &studio,
+                StageAExecutionStatusInput {
+                    project_id: proj_id.clone(),
+                    preview_request: Some(req_ok.clone()),
+                },
+            )
+            .await
+            .unwrap()
+            .preview
+            .unwrap();
+            let res_ok = execution_run_inner(
+                &studio,
+                StageAExecutionRunInput {
+                    request: req_ok.clone(),
+                    operator_confirmed: true,
+                    consent_id: None,
+                    approved_preview_id: Some(prev_ok.preview_id.clone()),
+                    approved_preview_digest: Some(prev_ok.preview_digest.clone()),
+                    approved_preview_expires_at_epoch_ms: None,
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(res_ok.lifecycle, "completed");
+            assert_eq!(res_ok.rpc_outcome, "SUCCEEDED");
+            assert_eq!(res_ok.provenance, "controlled-stage-e-python-workspace");
+            let combined = res_ok
+                .logs
+                .iter()
+                .map(|l| l.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(combined.contains("\"flags\": [1, 1, 1, 1]"), "{combined}");
+            assert!(combined.contains("\"site\": false"), "{combined}");
+            assert!(combined.contains("\"val\": 120"), "{combined}");
+            assert!(combined.contains("\"args\": [\"alpha\", \"beta\"]"), "{combined}");
+            assert!(!project_root.join("src/__pycache__").exists());
+
+            // 5. Replay same preview -> refused
+            assert!(
+                execution_run_inner(
+                    &studio,
+                    StageAExecutionRunInput {
+                        request: req_ok,
+                        operator_confirmed: true,
+                        consent_id: None,
+                        approved_preview_id: Some(prev_ok.preview_id),
+                        approved_preview_digest: Some(prev_ok.preview_digest),
+                        approved_preview_expires_at_epoch_ms: None,
+                    },
+                )
+                .await
+                .is_err()
+            );
+
+            // 6. Non-zero exit -> failed / WORKER_NONZERO_EXIT
+            let req_fail = ExecutionRequest {
+                schema_version: 1,
+                execution_id: "se_py_fail".into(),
+                project_id: proj_id.clone(),
+                session_id: "sess_se".into(),
+                runtime: "python".into(),
+                entry_point: "src/fail.py".into(),
+                timeout_ms: 5_000,
+                permission_profile_id: "prof_se".into(),
+                arguments_summary: "[]".into(),
+            };
+            let prev_fail = execution_status_inner(
+                &studio,
+                StageAExecutionStatusInput {
+                    project_id: proj_id.clone(),
+                    preview_request: Some(req_fail.clone()),
+                },
+            )
+            .await
+            .unwrap()
+            .preview
+            .unwrap();
+            let res_fail = execution_run_inner(
+                &studio,
+                StageAExecutionRunInput {
+                    request: req_fail,
+                    operator_confirmed: true,
+                    consent_id: None,
+                    approved_preview_id: Some(prev_fail.preview_id),
+                    approved_preview_digest: Some(prev_fail.preview_digest),
+                    approved_preview_expires_at_epoch_ms: None,
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(res_fail.lifecycle, "failed");
+            assert_eq!(res_fail.error_code, "WORKER_NONZERO_EXIT");
+
+            // 7. Timeout -> unknown / UNKNOWN / recoveryRequired
+            let req_hang = ExecutionRequest {
+                schema_version: 1,
+                execution_id: "se_py_hang".into(),
+                project_id: proj_id.clone(),
+                session_id: "sess_se".into(),
+                runtime: "python".into(),
+                entry_point: "src/hang.py".into(),
+                timeout_ms: 400,
+                permission_profile_id: "prof_se".into(),
+                arguments_summary: "[]".into(),
+            };
+            let prev_hang = execution_status_inner(
+                &studio,
+                StageAExecutionStatusInput {
+                    project_id: proj_id.clone(),
+                    preview_request: Some(req_hang.clone()),
+                },
+            )
+            .await
+            .unwrap()
+            .preview
+            .unwrap();
+            let res_hang = execution_run_inner(
+                &studio,
+                StageAExecutionRunInput {
+                    request: req_hang,
+                    operator_confirmed: true,
+                    consent_id: None,
+                    approved_preview_id: Some(prev_hang.preview_id),
+                    approved_preview_digest: Some(prev_hang.preview_digest),
+                    approved_preview_expires_at_epoch_ms: None,
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(res_hang.lifecycle, "unknown");
+            assert_eq!(res_hang.rpc_outcome, "UNKNOWN");
+            assert!(res_hang.recovery_required);
 
             drop(studio);
             let _ = std::fs::remove_dir_all(dir);

@@ -40,9 +40,9 @@ export const RUNTIME_CATALOG: readonly RuntimeDescriptor[] = [
   {
     id: "python-worker",
     kind: "python",
-    displayName: "Python Worker (Disabled — Requires T5-05 Approval)",
-    provenance: "unapproved",
-    capabilityState: "unsupported",
+    displayName: "Python 3.13.16 Workspace Worker (Restricted Stage E)",
+    provenance: "31FE10B4ED82A2F960AF0EF9931F46A4B84FF286F8B6FFD9DEE098CF4F10F17F",
+    capabilityState: "verified",
     supportsDebug: false,
     supportsBatch: false,
   },

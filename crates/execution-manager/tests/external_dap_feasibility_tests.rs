@@ -492,3 +492,39 @@ fn qualifies_debugpy_full_dap_lifecycle_stepping_variables_and_cleanup() {
     dap.terminate();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn external_debugger_remains_inactive_and_resists_cross_session_hijack() {
+    use macrovix_execution_manager::runtime_consent::EXTERNAL_DEBUGGER_ENABLED;
+    const {
+        assert!(!EXTERNAL_DEBUGGER_ENABLED);
+    }
+
+    let local_app_data = std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA");
+    let venv_py =
+        PathBuf::from(&local_app_data).join(r"MacroVix\tools\debugpy-venv\Scripts\python.exe");
+    assert!(venv_py.exists());
+
+    let dir = temp_dir("debugpy-sec");
+    let mut cmd = Command::new(&venv_py);
+    cmd.args(["-m", "debugpy.adapter"]).current_dir(&dir);
+    let mut dap = DapStdioSession::spawn(&mut cmd, "owner-session-1");
+    let init_seq = dap.send_request(
+        "initialize",
+        serde_json::json!({
+            "adapterID": "debugpy",
+            "linesStartAt1": true,
+            "columnsStartAt1": true,
+            "pathFormat": "path"
+        }),
+    );
+    assert!(dap.wait_for_response(init_seq).is_ok());
+
+    dap.active_frame_ids.insert(42);
+    assert!(dap.validate_frame_access("attacker-session", 42).is_err());
+    assert!(dap.validate_frame_access("owner-session-1", 43).is_err());
+    assert!(dap.validate_frame_access("owner-session-1", 42).is_ok());
+
+    dap.terminate();
+    let _ = std::fs::remove_dir_all(&dir);
+}

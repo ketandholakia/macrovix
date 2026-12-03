@@ -1,6 +1,6 @@
 # Session handoff
 
-**Current status:** Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)); **Phase 5 IN PROGRESS (Stage A `33 -> 39` ACL + Stage B `23/23` + Stage C workspace `.mjs` `22/22` + Stage D prebuilt `.NET` `12/12` + Stage E prep: inactive `0009` `1/1`, gated Python workspace `2/2`, C# build guard `2/2`, full `debugpy`/`netcoredbg` DAP `3/3`, [STAGE_E_ACTIVATION_PROPOSALS.md](proposals/STAGE_E_ACTIVATION_PROPOSALS.md), [PHASE_05_COMPLETION_MATRIX.md](PHASE_05_COMPLETION_MATRIX.md); `NQ-03b` `UNKNOWN` preserved; stopped at migration `0009` & Stage E activation gate)**. Active production ACL is **39** (`main` window only).
+**Current status:** Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)); **Phase 5 IN PROGRESS (Stage A `33 -> 39` ACL + Stage B `23/23` + Stage C workspace `.mjs` `22/22` + Stage D prebuilt `.NET` `12/12` + Stage E migration `0009` & Python `3.13.16` workspace execution `22/22` + Stage F inactive gates `3/3` / `4/4`, [STAGE_F_IMPLEMENTATION_PROPOSALS.md](proposals/STAGE_F_IMPLEMENTATION_PROPOSALS.md), [PHASE_05_COMPLETION_MATRIX.md](PHASE_05_COMPLETION_MATRIX.md); `NQ-03b` `UNKNOWN` preserved; stopped at Stage F activation gate)**. Active production ACL is **39** (`main` window only).
 
 ## Agent transition record (2026-12-02)
 

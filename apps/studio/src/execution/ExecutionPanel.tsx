@@ -70,7 +70,8 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
   const [backendError, setBackendError] = useState<string>("");
 
   const selectedDescriptor = RUNTIME_CATALOG.find((r) => r.kind === runtime);
-  const isRestrictedExternal = runtime === "dotnet" || runtime === "javascript";
+  const isRestrictedExternal =
+    runtime === "dotnet" || runtime === "javascript" || runtime === "python";
   const latestRun = execState.history[0];
 
   const refreshAuthoritativePreview = useCallback(async () => {
@@ -289,7 +290,9 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
                         ? "Workspace JavaScript (.mjs closure)"
                         : authoritativePreview.executionMode === "workspacePrebuiltDotNet"
                           ? "Workspace Prebuilt .NET (.dll closure)"
-                          : "Synthetic Worker (allowlisted)"}
+                          : authoritativePreview.executionMode === "workspacePython"
+                            ? "Workspace Python (.py closure)"
+                            : "Synthetic Worker (allowlisted)"}
                     </strong>{" "}
                     | Preview ID: <code>{authoritativePreview.previewId}</code>
                   </p>

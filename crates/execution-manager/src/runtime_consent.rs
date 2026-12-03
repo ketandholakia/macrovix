@@ -1473,9 +1473,27 @@ impl StagedPrebuiltDotnet {
     }
 }
 
-pub const PYTHON_WORKSPACE_EXECUTION_ENABLED: bool = false;
+pub const PYTHON_WORKSPACE_EXECUTION_ENABLED: bool = true;
 pub const EXPECTED_PYTHON_313_16_SHA256: &str =
     "31FE10B4ED82A2F960AF0EF9931F46A4B84FF286F8B6FFD9DEE098CF4F10F17F";
+pub const EXPECTED_PYTHON_RUNTIME_DLLS: &[(&str, &str)] = &[
+    (
+        "python313.dll",
+        "3B29BF9FF39BED8F660F5B935F19657F7CE7F145009851741B11364F6EBCB862",
+    ),
+    (
+        "python3.dll",
+        "A1A32B2475675E784D9B34D33D3A8F3E4AFAA563DA1FEB784B0DD69FC4D8F9DC",
+    ),
+    (
+        "vcruntime140.dll",
+        "D1F4225DF2CD877DBF130D5668A021DCE3F94118455FF5EC952061C30AFC9CE7",
+    ),
+    (
+        "vcruntime140_1.dll",
+        "A7146C08F89FE5B04541AB507CDB59FF7B44534D4BA3C668A426C6450A03434E",
+    ),
+];
 
 const MAX_PYTHON_CLOSURE_FILES: usize = 32;
 const MAX_PYTHON_CLOSURE_BYTES: usize = 2 * 1024 * 1024;
@@ -1751,6 +1769,7 @@ pub struct StagedWorkspacePython {
     _file_locks: Vec<File>,
     _dir_locks: Vec<File>,
     _runtime_exe_lock: Option<File>,
+    _runtime_dll_locks: Vec<File>,
 }
 
 impl StagedWorkspacePython {
@@ -1820,11 +1839,26 @@ impl StagedWorkspacePython {
         }
         dir_locks.extend(lock_ancestor_directories(&canonical_root));
 
+        let mut runtime_dll_locks = Vec::new();
         let runtime_exe_lock = match runtime_exe_path {
             Some(exe) => {
                 reject_reparse_ancestors(exe)?;
                 reject_hard_links(exe)?;
-                Some(open_share_read_lock(exe)?)
+                let exe_lock = open_share_read_lock(exe)?;
+                if let Some(py_dir) = exe.parent() {
+                    for (dll_name, expected_sha) in EXPECTED_PYTHON_RUNTIME_DLLS {
+                        let dll_path = py_dir.join(dll_name);
+                        reject_reparse_ancestors(&dll_path)?;
+                        reject_hard_links(&dll_path)?;
+                        let actual = sha256_hex_file(&dll_path)
+                            .map_err(|_| ConsentError::ArtifactReadFailed)?;
+                        if !actual.eq_ignore_ascii_case(expected_sha) {
+                            return Err(ConsentError::ArtifactDigestChanged);
+                        }
+                        runtime_dll_locks.push(open_share_read_lock(&dll_path)?);
+                    }
+                }
+                Some(exe_lock)
             }
             None => None,
         };
@@ -1838,6 +1872,100 @@ impl StagedWorkspacePython {
             _file_locks: file_locks,
             _dir_locks: dir_locks,
             _runtime_exe_lock: runtime_exe_lock,
+            _runtime_dll_locks: runtime_dll_locks,
         })
     }
+}
+
+/// Stage F feature gate: C# workspace build remains inactive until Stage F authorization.
+pub const CSHARP_WORKSPACE_BUILD_ENABLED: bool = false;
+
+/// Stage F feature gate: external DAP debugging remains inactive until Stage F authorization.
+pub const EXTERNAL_DEBUGGER_ENABLED: bool = false;
+
+/// Generate a backend-controlled minimal SDK `.csproj` for an approved `.cs` file list.
+pub fn generate_restricted_sdk_csproj(
+    assembly_name: &str,
+    cs_rel_paths: &[&str],
+) -> Result<String, &'static str> {
+    if assembly_name.is_empty()
+        || !assembly_name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+    {
+        return Err("Invalid C# assembly name.");
+    }
+    if cs_rel_paths.is_empty() {
+        return Err("At least one .cs source file is required.");
+    }
+    let mut compile_items = String::new();
+    for rel in cs_rel_paths {
+        let norm = rel.replace('\\', "/");
+        if norm.starts_with('/')
+            || norm.contains("..")
+            || norm.contains('<')
+            || norm.contains('>')
+            || norm.contains('"')
+            || norm.contains('&')
+            || !norm.ends_with(".cs")
+        {
+            return Err("Invalid C# source relative path.");
+        }
+        compile_items.push_str(&format!("    <Compile Include=\"{}\" />\n", norm));
+    }
+    Ok(format!(
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n\
+  <PropertyGroup>\n\
+    <OutputType>Exe</OutputType>\n\
+    <TargetFramework>net10.0</TargetFramework>\n\
+    <AssemblyName>{assembly_name}</AssemblyName>\n\
+    <ImplicitUsings>disable</ImplicitUsings>\n\
+    <Nullable>enable</Nullable>\n\
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>\n\
+    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>\n\
+  </PropertyGroup>\n\
+  <ItemGroup>\n\
+{compile_items}  </ItemGroup>\n\
+</Project>\n"
+    ))
+}
+
+/// Validate a restricted SDK `.csproj` and surrounding project directory against unsafe MSBuild constructs.
+pub fn validate_restricted_sdk_csproj_text(
+    project_dir: &Path,
+    csproj_text: &str,
+) -> Result<(), &'static str> {
+    for forbidden in [
+        "Directory.Build.props",
+        "Directory.Build.targets",
+        "NuGet.Config",
+        "nuget.config",
+    ] {
+        if project_dir.join(forbidden).exists() {
+            return Err(
+                "Inherited Directory.Build.props/targets or NuGet.Config is not permitted.",
+            );
+        }
+    }
+    let lower = csproj_text.to_ascii_lowercase();
+    if !lower.contains("<project sdk=\"microsoft.net.sdk\"") {
+        return Err("Only explicit Microsoft.NET.Sdk projects are supported.");
+    }
+    for banned in [
+        "<import",
+        "<usingtask",
+        "<analyzer",
+        "<packagereference",
+        "<projectreference",
+        "<exec",
+        "<prebuildevent",
+        "<postbuildevent",
+        "<msbuild",
+        "<additionalprobingpaths",
+    ] {
+        if lower.contains(banned) {
+            return Err("Restricted C# build rejected unsafe MSBuild element.");
+        }
+    }
+    Ok(())
 }

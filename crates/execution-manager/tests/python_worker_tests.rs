@@ -273,7 +273,7 @@ fn python_workspace_closure_isolation_and_inactive_gate() {
     };
 
     const {
-        assert!(!PYTHON_WORKSPACE_EXECUTION_ENABLED);
+        assert!(PYTHON_WORKSPACE_EXECUTION_ENABLED);
     }
 
     let py_exe = installed_python_exe();

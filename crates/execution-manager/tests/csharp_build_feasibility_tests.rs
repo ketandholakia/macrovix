@@ -310,3 +310,32 @@ fn rejects_unsafe_msbuild_imports_tasks_analyzers_packages_and_directory_props_t
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn csharp_workspace_build_remains_inactive_and_validates_generated_csproj() {
+    use macrovix_execution_manager::runtime_consent::{
+        CSHARP_WORKSPACE_BUILD_ENABLED, generate_restricted_sdk_csproj,
+        validate_restricted_sdk_csproj_text,
+    };
+    const {
+        assert!(!CSHARP_WORKSPACE_BUILD_ENABLED);
+    }
+
+    let dir = temp_dir("csproj-gen");
+    std::fs::create_dir_all(&dir).unwrap();
+    let csproj = generate_restricted_sdk_csproj("SafeApp", &["src/Program.cs", "src/Util.cs"])
+        .expect("valid csproj generation");
+    assert!(validate_restricted_sdk_csproj_text(&dir, &csproj).is_ok());
+
+    assert!(generate_restricted_sdk_csproj("Bad;Name", &["Program.cs"]).is_err());
+    assert!(generate_restricted_sdk_csproj("SafeApp", &["../Escape.cs"]).is_err());
+    assert!(generate_restricted_sdk_csproj("SafeApp", &["src/Bad.txt"]).is_err());
+    assert!(
+        validate_restricted_sdk_csproj_text(
+            &dir,
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><PackageReference Include=\"Evil\" /></ItemGroup></Project>"
+        )
+        .is_err()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
