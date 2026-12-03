@@ -264,3 +264,75 @@ fn qualifies_python_313_synthetic_worker_protocol_containment_and_durable_recove
     drop(staged);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn python_workspace_closure_isolation_and_inactive_gate() {
+    use macrovix_execution_manager::runtime_consent::{
+        PYTHON_WORKSPACE_EXECUTION_ENABLED, StagedWorkspacePython, StagedWorkspaceScript,
+        analyze_py_dependency_closure,
+    };
+
+    const {
+        assert!(!PYTHON_WORKSPACE_EXECUTION_ENABLED);
+    }
+
+    let py_exe = installed_python_exe();
+    let dir = temp_dir("ws-py");
+    let ws = dir.join("ws");
+    let staging = dir.join("staged");
+    std::fs::create_dir_all(ws.join("src")).unwrap();
+    std::fs::write(
+        ws.join("src/helper.py"),
+        b"def greet(x):\n    return f'pyws:{x}'\n",
+    )
+    .unwrap();
+    std::fs::write(
+        ws.join("src/main.py"),
+        b"import sys, json\nfrom helper import greet\nprint(json.dumps({'msg': greet(sys.argv[1]), 'dont_write_bytecode': sys.dont_write_bytecode, 'no_user_site': sys.flags.no_user_site, 'ignore_env': sys.flags.ignore_environment}))\n",
+    )
+    .unwrap();
+    std::fs::write(ws.join("src/bad_pkg.py"), b"import requests\n").unwrap();
+    std::fs::write(ws.join("src/bad_dyn.py"), b"import importlib\n").unwrap();
+
+    // Unsupported third-party & dynamic imports rejected
+    assert!(analyze_py_dependency_closure(&ws, "src/bad_pkg.py").is_err());
+    assert!(analyze_py_dependency_closure(&ws, "src/bad_dyn.py").is_err());
+    assert!(analyze_py_dependency_closure(&ws, "../outside.py").is_err());
+
+    // Supported local closure + isolated `-E -s -B` execution
+    let closure = analyze_py_dependency_closure(&ws, "src/main.py").expect("analyze py closure");
+    assert_eq!(
+        closure.dependency_rel_paths,
+        vec!["src/helper.py".to_string()]
+    );
+
+    let staged = StagedWorkspacePython::stage_verified(&closure, Some(&py_exe), &staging)
+        .expect("stage py closure");
+    let cmd = format!(
+        "\"{}\" -E -s -B \"{}\" alpha",
+        py_exe.display(),
+        staged.staged_entry_path.display()
+    );
+    let mut w = ContainedWorker::spawn_verified(
+        &py_exe,
+        EXPECTED_PYTHON_313_16_SHA256,
+        &staged.staged_entry_path,
+        Some(&staged.entry_sha256),
+        &cmd,
+        &staged.staged_root,
+        8,
+        256 * 1024 * 1024,
+    )
+    .expect("spawn isolated python workspace script");
+    let reply = w.read_json_line().expect("read py json output");
+    assert_eq!(reply["msg"], serde_json::json!("pyws:alpha"));
+    assert_eq!(reply["dont_write_bytecode"], serde_json::json!(true));
+    assert_eq!(reply["no_user_site"], serde_json::json!(1));
+    assert_eq!(reply["ignore_env"], serde_json::json!(1));
+    let term = w.terminate_and_prove_quiescence(1, Duration::from_secs(3));
+    assert!(term.quiescence_proven);
+
+    drop(staged);
+    StagedWorkspaceScript::cleanup_staged_root(&staging);
+    let _ = std::fs::remove_dir_all(&dir);
+}

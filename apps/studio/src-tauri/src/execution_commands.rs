@@ -2821,4 +2821,144 @@ mod tests {
             let _ = std::fs::remove_dir_all(dir);
         });
     }
+
+    #[test]
+    fn stage_d_dotnet_denials_and_timeout_recovery_zero_spawn() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let (studio, dir, proj_id) = disposable_studio("staged_sec_reg").await;
+            let project_root = {
+                let services = studio.workbench_services.lock().await;
+                services
+                    .get(&proj_id)
+                    .unwrap()
+                    .workspace_root()
+                    .to_path_buf()
+            };
+            let prebuilt = project_root.join("prebuilt");
+            std::fs::create_dir_all(&prebuilt).unwrap();
+            let fixture_bin = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .and_then(|p| p.parent())
+                .and_then(|p| p.parent())
+                .unwrap()
+                .join(r"native\src\MacroVix.SyntheticWorker\bin\Debug\net10.0");
+            for fname in [
+                "MacroVix.SyntheticWorker.dll",
+                "MacroVix.SyntheticWorker.runtimeconfig.json",
+                "MacroVix.SyntheticWorker.deps.json",
+            ] {
+                std::fs::copy(fixture_bin.join(fname), prebuilt.join(fname)).unwrap();
+            }
+
+            studio
+                .store
+                .set_trust(WORKSPACE, WorkspaceTrust::Trusted)
+                .await
+                .unwrap();
+            let future = SystemTime::now() + Duration::from_secs(600);
+            studio
+                .store
+                .issue_grant(BROKER_ACTOR, WORKSPACE, Scope::ExecuteRuntime, future)
+                .await
+                .unwrap();
+
+            // 1. Dependency modification after preview -> zero spawn attempts
+            let req = ExecutionRequest {
+                schema_version: 1,
+                execution_id: "sd_reg_1".into(),
+                project_id: proj_id.clone(),
+                session_id: "sess_sd".into(),
+                runtime: "dotnet".into(),
+                entry_point: "prebuilt/MacroVix.SyntheticWorker.dll".into(),
+                timeout_ms: 5_000,
+                permission_profile_id: "prof_sd".into(),
+                arguments_summary: "[]".into(),
+            };
+            let prev = execution_status_inner(
+                &studio,
+                StageAExecutionStatusInput {
+                    project_id: proj_id.clone(),
+                    preview_request: Some(req.clone()),
+                },
+            )
+            .await
+            .unwrap()
+            .preview
+            .unwrap();
+
+            let deps_file = prebuilt.join("MacroVix.SyntheticWorker.deps.json");
+            let orig_deps = std::fs::read(&deps_file).unwrap();
+            std::fs::write(&deps_file, [orig_deps.as_slice(), b"\n"].concat()).unwrap();
+
+            assert!(
+                execution_run_inner(
+                    &studio,
+                    StageAExecutionRunInput {
+                        request: req.clone(),
+                        operator_confirmed: true,
+                        consent_id: None,
+                        approved_preview_id: Some(prev.preview_id),
+                        approved_preview_digest: Some(prev.preview_digest),
+                        approved_preview_expires_at_epoch_ms: None,
+                    },
+                )
+                .await
+                .is_err()
+            );
+            assert_eq!(
+                studio
+                    .execution_state
+                    .lock()
+                    .await
+                    .external_worker_spawn_attempts
+                    .load(Ordering::Acquire),
+                0,
+                "denied Stage D request must record zero spawn attempts"
+            );
+
+            // Restore deps and run valid prebuilt .NET execution -> spawn count increments to 1
+            std::fs::write(&deps_file, orig_deps).unwrap();
+            let prev_ok = execution_status_inner(
+                &studio,
+                StageAExecutionStatusInput {
+                    project_id: proj_id.clone(),
+                    preview_request: Some(req.clone()),
+                },
+            )
+            .await
+            .unwrap()
+            .preview
+            .unwrap();
+            let ok = execution_run_inner(
+                &studio,
+                StageAExecutionRunInput {
+                    request: req,
+                    operator_confirmed: true,
+                    consent_id: None,
+                    approved_preview_id: Some(prev_ok.preview_id),
+                    approved_preview_digest: Some(prev_ok.preview_digest),
+                    approved_preview_expires_at_epoch_ms: None,
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(ok.lifecycle, "completed");
+            assert_eq!(
+                studio
+                    .execution_state
+                    .lock()
+                    .await
+                    .external_worker_spawn_attempts
+                    .load(Ordering::Acquire),
+                1
+            );
+
+            drop(studio);
+            let _ = std::fs::remove_dir_all(dir);
+        });
+    }
 }

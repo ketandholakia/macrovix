@@ -219,3 +219,94 @@ fn controlled_csharp_no_restore_build_diagnostics_cancel_timeout_and_postbuild_s
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn validate_restricted_sdk_csproj(
+    project_dir: &Path,
+    csproj_path: &Path,
+) -> Result<(), &'static str> {
+    // Reject inherited Directory.Build.props / Directory.Build.targets / NuGet.Config inside project_dir
+    for forbidden in [
+        "Directory.Build.props",
+        "Directory.Build.targets",
+        "NuGet.Config",
+        "nuget.config",
+    ] {
+        if project_dir.join(forbidden).exists() {
+            return Err(
+                "Inherited Directory.Build.props/targets or NuGet.Config is not permitted.",
+            );
+        }
+    }
+    let text = std::fs::read_to_string(csproj_path).map_err(|_| "Could not read .csproj")?;
+    let lower = text.to_ascii_lowercase();
+    if !lower.contains("<project sdk=\"microsoft.net.sdk\"") {
+        return Err("Only explicit Microsoft.NET.Sdk projects are supported.");
+    }
+    for banned in [
+        "<import",
+        "<usingtask",
+        "<analyzer",
+        "<packagereference",
+        "<projectreference",
+        "<exec",
+        "initialtargets",
+        "defaulttargets",
+    ] {
+        if lower.contains(banned) {
+            return Err(
+                "Unsupported MSBuild element (<Import>/<UsingTask>/<Analyzer>/<PackageReference>/<Exec>) rejected.",
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn rejects_unsafe_msbuild_imports_tasks_analyzers_packages_and_directory_props_targets() {
+    let dir = temp_dir("cs-sec");
+    let proj_dir = dir.join("proj");
+    std::fs::create_dir_all(&proj_dir).unwrap();
+    let csproj = proj_dir.join("Safe.csproj");
+    std::fs::write(
+        &csproj,
+        "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>",
+    )
+    .unwrap();
+    assert!(validate_restricted_sdk_csproj(&proj_dir, &csproj).is_ok());
+
+    for bad_xml in [
+        "<Project Sdk=\"Microsoft.NET.Sdk\"><Import Project=\"evil.targets\" /></Project>",
+        "<Project Sdk=\"Microsoft.NET.Sdk\"><UsingTask TaskName=\"Evil\" AssemblyFile=\"evil.dll\" /></Project>",
+        "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><Analyzer Include=\"gen.dll\" /></ItemGroup></Project>",
+        "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><PackageReference Include=\"Newtonsoft.Json\" Version=\"13.0.3\" /></ItemGroup></Project>",
+        "<Project Sdk=\"Microsoft.NET.Sdk\"><Target Name=\"T\"><Exec Command=\"whoami\" /></Target></Project>",
+    ] {
+        std::fs::write(&csproj, bad_xml).unwrap();
+        assert!(
+            validate_restricted_sdk_csproj(&proj_dir, &csproj).is_err(),
+            "expected rejection for: {bad_xml}"
+        );
+    }
+
+    // Restore safe csproj, then test Directory.Build.props / Directory.Build.targets / NuGet.Config rejection
+    std::fs::write(
+        &csproj,
+        "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>",
+    )
+    .unwrap();
+    for inherited in [
+        "Directory.Build.props",
+        "Directory.Build.targets",
+        "NuGet.Config",
+    ] {
+        let p = proj_dir.join(inherited);
+        std::fs::write(&p, "<Project />").unwrap();
+        assert!(
+            validate_restricted_sdk_csproj(&proj_dir, &csproj).is_err(),
+            "expected rejection for {inherited}"
+        );
+        let _ = std::fs::remove_file(&p);
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

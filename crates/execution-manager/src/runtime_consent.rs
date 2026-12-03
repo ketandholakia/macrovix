@@ -1472,3 +1472,372 @@ impl StagedPrebuiltDotnet {
         })
     }
 }
+
+pub const PYTHON_WORKSPACE_EXECUTION_ENABLED: bool = false;
+pub const EXPECTED_PYTHON_313_16_SHA256: &str =
+    "31FE10B4ED82A2F960AF0EF9931F46A4B84FF286F8B6FFD9DEE098CF4F10F17F";
+
+const MAX_PYTHON_CLOSURE_FILES: usize = 32;
+const MAX_PYTHON_CLOSURE_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PythonWorkspaceModule {
+    pub rel_path: String,
+    pub abs_path: PathBuf,
+    pub sha256: String,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PythonWorkspaceClosure {
+    pub entry_rel_path: String,
+    pub entry_sha256: String,
+    pub dependency_manifest_sha256: String,
+    pub source_revision: String,
+    pub dependency_rel_paths: Vec<String>,
+    pub modules: Vec<PythonWorkspaceModule>,
+}
+
+pub fn normalize_workspace_rel_py(rel: &str) -> Result<String, &'static str> {
+    let trimmed = rel.trim().replace('\\', "/");
+    if trimmed.is_empty()
+        || trimmed.starts_with('/')
+        || trimmed.contains(':')
+        || trimmed.contains('\0')
+    {
+        return Err("Entry path must be a workspace-relative .py path.");
+    }
+    let mut parts = Vec::new();
+    for seg in trimmed.split('/') {
+        if seg.is_empty()
+            || seg == "."
+            || seg == ".."
+            || seg.eq_ignore_ascii_case("site-packages")
+            || seg.eq_ignore_ascii_case("__pycache__")
+        {
+            return Err("Unsafe or unsupported path segment in workspace .py path.");
+        }
+        parts.push(seg);
+    }
+    let normalized = parts.join("/");
+    if !normalized.to_ascii_lowercase().ends_with(".py") {
+        return Err("Only explicit .py entry files are supported.");
+    }
+    Ok(normalized)
+}
+
+fn is_allowed_python_stdlib(top_pkg: &str) -> bool {
+    matches!(
+        top_pkg,
+        "abc"
+            | "argparse"
+            | "array"
+            | "base64"
+            | "bisect"
+            | "collections"
+            | "contextlib"
+            | "copy"
+            | "csv"
+            | "dataclasses"
+            | "datetime"
+            | "decimal"
+            | "enum"
+            | "errno"
+            | "fractions"
+            | "functools"
+            | "hashlib"
+            | "heapq"
+            | "hmac"
+            | "io"
+            | "itertools"
+            | "json"
+            | "logging"
+            | "math"
+            | "numbers"
+            | "operator"
+            | "os"
+            | "pathlib"
+            | "platform"
+            | "random"
+            | "re"
+            | "shutil"
+            | "signal"
+            | "statistics"
+            | "string"
+            | "struct"
+            | "subprocess"
+            | "sys"
+            | "tempfile"
+            | "textwrap"
+            | "threading"
+            | "time"
+            | "typing"
+            | "uuid"
+            | "zlib"
+    )
+}
+
+pub fn analyze_py_dependency_closure(
+    project_root: &Path,
+    entry_rel: &str,
+) -> Result<PythonWorkspaceClosure, &'static str> {
+    if !project_root.is_absolute() {
+        return Err("Project root must be an absolute path.");
+    }
+    reject_reparse_ancestors(project_root).map_err(|_| "Unsafe reparse point in project root.")?;
+    let canonical_root =
+        std::fs::canonicalize(project_root).map_err(|_| "Project root does not exist.")?;
+
+    let normalized_entry = normalize_workspace_rel_py(entry_rel)?;
+    let mut visited: BTreeMap<String, PythonWorkspaceModule> = BTreeMap::new();
+    let mut queue = vec![normalized_entry.clone()];
+    let mut total_bytes = 0usize;
+
+    while let Some(rel) = queue.pop() {
+        if visited.contains_key(&rel) {
+            continue;
+        }
+        if visited.len() >= MAX_PYTHON_CLOSURE_FILES {
+            return Err("Python workspace closure exceeds maximum module count (32).");
+        }
+        let abs = canonical_root.join(rel.replace('/', "\\"));
+        let (canonical_file, bytes, sha256) =
+            read_verified_regular_file(&canonical_root, &abs, &mut total_bytes)?;
+        if total_bytes > MAX_PYTHON_CLOSURE_BYTES {
+            return Err("Python workspace closure exceeds maximum total size (2 MiB).");
+        }
+        let text = std::str::from_utf8(&bytes)
+            .map_err(|_| "Python workspace file must be valid UTF-8.")?;
+
+        let imports = extract_supported_py_imports(text)?;
+        for imp in imports {
+            if let Some(local_rel) = resolve_local_py_import(&canonical_root, &rel, &imp)?
+                && !visited.contains_key(&local_rel)
+            {
+                queue.push(local_rel);
+            }
+        }
+        visited.insert(
+            rel.clone(),
+            PythonWorkspaceModule {
+                rel_path: rel,
+                abs_path: canonical_file,
+                sha256,
+                bytes,
+            },
+        );
+    }
+
+    let entry = visited
+        .get(&normalized_entry)
+        .ok_or("Entry .py module missing from closure.")?;
+    let entry_sha256 = entry.sha256.clone();
+
+    let mut dep_rel_paths = Vec::new();
+    let mut manifest_material = String::new();
+    for (rel, m) in &visited {
+        if rel != &normalized_entry {
+            dep_rel_paths.push(rel.clone());
+        }
+        manifest_material.push_str(&format!("{rel}={}\n", m.sha256));
+    }
+    let dependency_manifest_sha256 = sha256_hex_bytes(manifest_material.as_bytes());
+    let source_revision = sha256_hex_bytes(
+        format!("entry={entry_sha256}\nmanifest={dependency_manifest_sha256}\n").as_bytes(),
+    );
+
+    Ok(PythonWorkspaceClosure {
+        entry_rel_path: normalized_entry,
+        entry_sha256,
+        dependency_manifest_sha256,
+        source_revision,
+        dependency_rel_paths: dep_rel_paths,
+        modules: visited.into_values().collect(),
+    })
+}
+
+fn extract_supported_py_imports(src: &str) -> Result<Vec<String>, &'static str> {
+    let mut imports = Vec::new();
+    for raw_line in src.lines() {
+        let line = raw_line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.contains("__import__(")
+            || line.contains("importlib")
+            || line.contains("ctypes")
+            || line.contains("cffi")
+        {
+            return Err(
+                "Dynamic module loading or native FFI (importlib/__import__/ctypes/cffi) is not supported.",
+            );
+        }
+        if let Some(rest) = line.strip_prefix("import ") {
+            for item in rest.split(',') {
+                let mod_name = item.trim().split(" as ").next().unwrap_or("").trim();
+                if !mod_name.is_empty() {
+                    imports.push(mod_name.to_string());
+                }
+            }
+        } else if let Some(rest) = line.strip_prefix("from ")
+            && let Some((mod_part, _)) = rest.split_once(" import ")
+        {
+            let mod_name = mod_part.trim();
+            if !mod_name.is_empty() {
+                imports.push(mod_name.to_string());
+            }
+        }
+    }
+    Ok(imports)
+}
+
+fn resolve_local_py_import(
+    canonical_root: &Path,
+    from_rel: &str,
+    imp: &str,
+) -> Result<Option<String>, &'static str> {
+    if imp.starts_with('.') {
+        let dots = imp.bytes().take_while(|&b| b == b'.').count();
+        let rest = &imp[dots..];
+        let mut stack: Vec<&str> = from_rel.split('/').collect();
+        for _ in 0..dots {
+            if stack.pop().is_none() {
+                return Err("Relative Python import escapes project root.");
+            }
+        }
+        if !rest.is_empty() {
+            for seg in rest.split('.') {
+                if seg.is_empty() {
+                    return Err("Invalid relative Python import syntax.");
+                }
+                stack.push(seg);
+            }
+        }
+        let rel_py = format!("{}.py", stack.join("/"));
+        let candidate = canonical_root.join(rel_py.replace('/', "\\"));
+        if candidate.is_file() {
+            return Ok(Some(rel_py));
+        }
+        return Err("Relative Python module dependency does not exist.");
+    }
+
+    let top = imp.split('.').next().unwrap_or("");
+    let mod_rel = format!("{}.py", imp.replace('.', "/"));
+    // Check sibling/subdirectory relative to the importing script's directory first (`sys.path[0]`).
+    if let Some(parent_rel) = from_rel.rsplit_once('/').map(|(d, _)| d) {
+        let sibling_rel = format!("{parent_rel}/{mod_rel}");
+        if canonical_root
+            .join(sibling_rel.replace('/', "\\"))
+            .is_file()
+        {
+            return Ok(Some(sibling_rel));
+        }
+    }
+    if canonical_root.join(mod_rel.replace('/', "\\")).is_file() {
+        return Ok(Some(mod_rel));
+    }
+    if is_allowed_python_stdlib(top) {
+        return Ok(None);
+    }
+    Err("Unsupported third-party or unapproved Python import.")
+}
+
+pub struct StagedWorkspacePython {
+    pub staged_root: PathBuf,
+    pub staged_entry_path: PathBuf,
+    pub entry_sha256: String,
+    pub dependency_manifest_sha256: String,
+    pub source_revision: String,
+    _file_locks: Vec<File>,
+    _dir_locks: Vec<File>,
+    _runtime_exe_lock: Option<File>,
+}
+
+impl StagedWorkspacePython {
+    pub fn stage_verified(
+        closure: &PythonWorkspaceClosure,
+        runtime_exe_path: Option<&Path>,
+        staging_root: &Path,
+    ) -> Result<Self, ConsentError> {
+        if !staging_root.is_absolute() {
+            return Err(ConsentError::StagingFailed);
+        }
+        reject_reparse_ancestors(staging_root)?;
+        std::fs::create_dir_all(staging_root).map_err(|_| ConsentError::StagingFailed)?;
+        reject_reparse_ancestors(staging_root)?;
+        let canonical_root =
+            std::fs::canonicalize(staging_root).map_err(|_| ConsentError::StagingFailed)?;
+
+        let mut file_locks = Vec::with_capacity(closure.modules.len());
+        let mut dir_set: BTreeSet<PathBuf> = BTreeSet::new();
+        dir_set.insert(canonical_root.clone());
+
+        for module in &closure.modules {
+            let live_sha =
+                sha256_hex_file(&module.abs_path).map_err(|_| ConsentError::ArtifactReadFailed)?;
+            if !live_sha.eq_ignore_ascii_case(&module.sha256) {
+                return Err(ConsentError::ArtifactDigestChanged);
+            }
+            reject_reparse_ancestors(&module.abs_path)?;
+            reject_hard_links(&module.abs_path)?;
+
+            let target = canonical_root.join(module.rel_path.replace('/', "\\"));
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).map_err(|_| ConsentError::StagingFailed)?;
+                reject_reparse_ancestors(parent)?;
+                dir_set.insert(parent.to_path_buf());
+            }
+            {
+                let mut out = OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .open(&target)
+                    .map_err(|_| ConsentError::StagingFailed)?;
+                out.write_all(&module.bytes)
+                    .map_err(|_| ConsentError::StagingFailed)?;
+                out.sync_all().map_err(|_| ConsentError::StagingFailed)?;
+            }
+            let mut perms = std::fs::metadata(&target)
+                .map_err(|_| ConsentError::StagingFailed)?
+                .permissions();
+            perms.set_readonly(true);
+            std::fs::set_permissions(&target, perms).map_err(|_| ConsentError::StagingFailed)?;
+
+            reject_reparse_ancestors(&target)?;
+            reject_hard_links(&target)?;
+            let lock = open_share_read_lock(&target)?;
+            let staged_sha =
+                sha256_hex_file(&target).map_err(|_| ConsentError::ArtifactReadFailed)?;
+            if !staged_sha.eq_ignore_ascii_case(&module.sha256) {
+                return Err(ConsentError::ArtifactDigestChanged);
+            }
+            file_locks.push(lock);
+        }
+
+        let mut dir_locks = Vec::new();
+        for d in dir_set {
+            dir_locks.push(open_directory_no_delete_lock(&d)?);
+        }
+        dir_locks.extend(lock_ancestor_directories(&canonical_root));
+
+        let runtime_exe_lock = match runtime_exe_path {
+            Some(exe) => {
+                reject_reparse_ancestors(exe)?;
+                reject_hard_links(exe)?;
+                Some(open_share_read_lock(exe)?)
+            }
+            None => None,
+        };
+
+        Ok(Self {
+            staged_entry_path: canonical_root.join(closure.entry_rel_path.replace('/', "\\")),
+            staged_root: canonical_root,
+            entry_sha256: closure.entry_sha256.clone(),
+            dependency_manifest_sha256: closure.dependency_manifest_sha256.clone(),
+            source_revision: closure.source_revision.clone(),
+            _file_locks: file_locks,
+            _dir_locks: dir_locks,
+            _runtime_exe_lock: runtime_exe_lock,
+        })
+    }
+}

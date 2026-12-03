@@ -370,3 +370,125 @@ fn qualifies_debugpy_stdio_dap_and_job_object_adapter_crash_handling() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn qualifies_debugpy_full_dap_lifecycle_stepping_variables_and_cleanup() {
+    let local_app_data = std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA");
+    let venv_py =
+        PathBuf::from(&local_app_data).join(r"MacroVix\tools\debugpy-venv\Scripts\python.exe");
+    assert!(venv_py.exists(), "debugpy venv python.exe must exist");
+
+    let dir = temp_dir("debugpy-full");
+    let script = dir.join("app.py");
+    std::fs::write(
+        &script,
+        "def helper(x):\n    y = x + 10\n    return y\na = 5\nb = helper(a)\nprint(b)\n",
+    )
+    .unwrap();
+
+    let mut cmd = Command::new(&venv_py);
+    cmd.args(["-m", "debugpy.adapter"]).current_dir(&dir);
+    let mut dap = DapStdioSession::spawn(&mut cmd, "dap-py-full");
+
+    // 1. Initialize
+    let init_seq = dap.send_request(
+        "initialize",
+        serde_json::json!({
+            "adapterID": "debugpy",
+            "linesStartAt1": true,
+            "columnsStartAt1": true,
+            "pathFormat": "path"
+        }),
+    );
+    let init_resp = dap.wait_for_response(init_seq).unwrap();
+    assert_eq!(init_resp["success"], serde_json::json!(true));
+
+    // 2. Launch (Wait: debugpy.adapter sends 'initialized' event after 'launch' starts!)
+    let launch_seq = dap.send_request(
+        "launch",
+        serde_json::json!({
+            "name": "PyDapApp",
+            "type": "python",
+            "request": "launch",
+            "program": script.to_string_lossy(),
+            "cwd": dir.to_string_lossy(),
+            "console": "internalConsole",
+            "stopOnEntry": true,
+            "justMyCode": true
+        }),
+    );
+    let _ = dap.wait_for_event("initialized").unwrap();
+
+    // 3. setBreakpoints (line 5: b = helper(a)) + configurationDone
+    let bp_seq = dap.send_request(
+        "setBreakpoints",
+        serde_json::json!({
+            "source": { "path": script.to_string_lossy() },
+            "breakpoints": [{ "line": 5 }]
+        }),
+    );
+    let bp_resp = dap.wait_for_response(bp_seq).unwrap();
+    assert_eq!(bp_resp["success"], serde_json::json!(true));
+
+    let cfg_seq = dap.send_request("configurationDone", serde_json::json!({}));
+    let _ = dap.wait_for_response(cfg_seq).unwrap();
+    let _ = dap.wait_for_response(launch_seq).unwrap();
+
+    // 4. Stopped at entry -> continue to breakpoint line 5
+    let stopped_entry = dap.wait_for_event("stopped").unwrap();
+    let tid = stopped_entry["body"]["threadId"].as_i64().unwrap_or(1);
+    let cont_seq = dap.send_request("continue", serde_json::json!({ "threadId": tid }));
+    let _ = dap.wait_for_response(cont_seq).unwrap();
+
+    let stopped_bp = dap.wait_for_event("stopped").unwrap();
+    let tid = stopped_bp["body"]["threadId"].as_i64().unwrap_or(tid);
+
+    // 5. stackTrace -> scopes -> variables -> stale reference checks
+    let st_seq = dap.send_request("stackTrace", serde_json::json!({ "threadId": tid }));
+    let st_resp = dap.wait_for_response(st_seq).unwrap();
+    let frames = st_resp["body"]["stackFrames"].as_array().unwrap();
+    assert!(!frames.is_empty());
+    let frame_id = frames[0]["id"].as_i64().unwrap();
+    dap.active_frame_ids.insert(frame_id);
+
+    assert!(
+        dap.validate_frame_access("wrong-session", frame_id)
+            .is_err()
+    );
+    assert!(dap.validate_frame_access("dap-py-full", 999_999).is_err());
+    assert!(dap.validate_frame_access("dap-py-full", frame_id).is_ok());
+
+    let sc_seq = dap.send_request("scopes", serde_json::json!({ "frameId": frame_id }));
+    let sc_resp = dap.wait_for_response(sc_seq).unwrap();
+    let scopes = sc_resp["body"]["scopes"].as_array().unwrap();
+    assert!(!scopes.is_empty());
+    let var_ref = scopes[0]["variablesReference"].as_i64().unwrap();
+    let var_seq = dap.send_request(
+        "variables",
+        serde_json::json!({ "variablesReference": var_ref }),
+    );
+    let var_resp = dap.wait_for_response(var_seq).unwrap();
+    assert_eq!(var_resp["success"], serde_json::json!(true));
+
+    // 6. stepIn -> next -> stepOut
+    let si_seq = dap.send_request("stepIn", serde_json::json!({ "threadId": tid }));
+    let _ = dap.wait_for_response(si_seq).unwrap();
+    let _ = dap.wait_for_event("stopped").unwrap();
+    let next_seq = dap.send_request("next", serde_json::json!({ "threadId": tid }));
+    let _ = dap.wait_for_response(next_seq).unwrap();
+    let _ = dap.wait_for_event("stopped").unwrap();
+    let so_seq = dap.send_request("stepOut", serde_json::json!({ "threadId": tid }));
+    let _ = dap.wait_for_response(so_seq).unwrap();
+    let _ = dap.wait_for_event("stopped").unwrap();
+
+    // 7. Terminate & Disconnect
+    let term_seq = dap.send_request("terminate", serde_json::json!({}));
+    let _ = dap.wait_for_response(term_seq);
+    let disc_seq = dap.send_request(
+        "disconnect",
+        serde_json::json!({ "terminateDebuggee": true }),
+    );
+    let _ = dap.wait_for_response(disc_seq);
+    dap.terminate();
+    let _ = std::fs::remove_dir_all(&dir);
+}
