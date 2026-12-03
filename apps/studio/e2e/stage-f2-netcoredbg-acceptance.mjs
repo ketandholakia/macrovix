@@ -199,9 +199,9 @@ try {
   });
   assertCheck(disc.ok && disc.data.lifecycle === "terminated", "netcoredbg session disconnected and terminated");
 
-  // 8. Exact 44-entry ACL
+  // 8. Exact 45-entry ACL
   const acl = JSON.parse(await readFile(path.join(root, "apps", "studio", "src-tauri", "capabilities", "main.json"), "utf8"));
-  assertCheck(Array.isArray(acl.permissions) && acl.permissions.length === 44, "capabilities/main.json ACL is exact 44 entries");
+  assertCheck(Array.isArray(acl.permissions) && acl.permissions.length === 45, "capabilities/main.json ACL is exact 45 entries");
 } finally {
   await closeStudioWindow(w1);
 }
