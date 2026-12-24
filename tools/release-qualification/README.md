@@ -2,8 +2,8 @@
 
 Rewritten on 2026-12-24 from the F1 acceptance scripts, replacing the F1-R6
 handover scripts that were only kept in a Temp directory.
-**Not yet run against a Studio executable.** Treat a first failure as possibly
-a script defect.
+Both acceptance scripts passed against the 19 Dec release package on 2026-12-24
+(section 12 of the F1-R6 report).
 
 | Script | What it does | Expected last line |
 | --- | --- | --- |

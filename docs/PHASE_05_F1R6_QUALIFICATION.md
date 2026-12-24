@@ -1,6 +1,7 @@
 # Phase 5 — Stage F1-R6 Final Test Isolation & Packaged Release Qualification
 
 - **Status:** **F1-R6 CONDITIONAL PASS &mdash; OPERATOR TESTING REQUIRED.** Regression stabilization, full requalification, package regeneration with established provenance and extraction validation are complete in the coding-agent environment. The packaged desktop acceptance and the packaged watchdog negatives are **PENDING OPERATOR EXECUTION** (section 7): a release build uses a fixed application data directory by design, so they cannot run in isolation here. Exact commands are in section 10.
+- **Update 2026-12-24:** packaged desktop acceptance and packaged watchdog negatives **PASSED** (section 12). The status above, and sections 7, 10 and 11, record the position on 2026-12-19. F1 is still not signed off: exact-commit clean-checkout verification is pending.
 - **Date:** 2026-12-19
 - **Base Git HEAD:** `afb41ee807a8fb4024e6cfee50bf812eb2386f0b` (dirty working tree; no `git add`, commit, reset, clean or push was performed)
 - **Operator decisions for this stage:** (1) remediate the `BUILD_STATE` test-isolation race before final release qualification — approved; (2) proceed with packaged-release qualification after regression stabilization, with independent executable and distributable fingerprints — approved; (3) checkpoint commit, push, F1 sign-off, Phase 5 completion, F2/F3 implementation — not authorized.
@@ -230,3 +231,30 @@ If `%LOCALAPPDATA%\com.macrovix.studio` does not exist yet, skip step 2 and dele
 
 ## 11. Outcome
 **F1-R6 CONDITIONAL PASS &mdash; OPERATOR TESTING REQUIRED.**
+
+## 12. Packaged Qualification Results (2026-12-24)
+Run by the operator on the Windows host `RL1`, which is not the machine that built the package, from branch `f1-qualification-scripts` at `db393af`, with the scripts in `tools/release-qualification/`.
+
+| Check | Result |
+| --- | --- |
+| Archive SHA-256 against section 5 | match (the run aborts otherwise) |
+| `stage-f1-recovery-acceptance.self-test.mjs` | `PASS` 8/8 (the two `RECOVERY ACCEPTANCE FAILED` blocks it prints are its deliberate failures) |
+| `release-acceptance.mjs` | `PASS packaged release acceptance (37 checks).` |
+| `negative-watchdog.mjs` | `PASS packaged watchdog negative qualification (17 checks).` |
+| Watchdog images observed | 7 processes, all SHA-256 `63E7840B51ABB65DA888143F1E40D7DBC282A8CE2397CEFF1B4C59AC829085D8`; the listed paths were in the extracted package directory |
+| Studio images observed | 7 processes, all SHA-256 `DB60F6234070462008C7820C11B74A049991C7DD22968541161972E2873E43CE` |
+
+**Durable rows** (monitor record):
+- Crash run: `unknown`, compile quiescence from `watchdog_job_object` with 0 active processes, resolved on `job_object_quiescence_witness`; the following fresh build `completed`.
+- Missing watchdog: `failed`, no recovery required.
+- Tampered watchdog: `unknown`, resolved on `pre_spawn_no_worker_dispatched`.
+
+**Differences from sections 7 and 10:**
+- The original handover scripts were unavailable. The rewritten negative script has 17 checks, not 18; the originals were not compared.
+- `%LOCALAPPDATA%\com.macrovix.studio` did not exist on `RL1`, so there was no backup or restore; it was deleted after the run.
+- Node 26.15.1 instead of the pinned 26.13.1. .NET SDK 10.0.404, `dotnet.exe` matching the pinned SHA-256.
+- The grant helper was the existing `target\debug\examples\issue_local_grant.exe` of 2026-12-19; it was not rebuilt.
+
+**Evidence** (git-ignored, local only): `smoke-artifacts/f1r6-packaged-20261224/` holds `monitor_summary.json` (SHA-256 `FCC5B9A90AC9D52F672BD343CC5BEFE7314A2150BCB903A3C66D9DC966283295`) and `recovery-blocked.png`. The console output was not saved to a file.
+
+**Still open:** clean-checkout verification of the exact commit, then the operator's F1 sign-off decision.
