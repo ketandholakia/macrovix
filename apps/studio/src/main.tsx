@@ -8,7 +8,7 @@ import {
 } from "./bridge";
 import { commandsForMenu, getCommand, searchCommands, type WorkbenchActions } from "./commands";
 import { MockWorkbenchAdapter } from "./mock-adapter";
-import { ProductionWorkbenchAdapter, type WorkbenchLayoutState } from "./workbench-api";
+import { ProductionWorkbenchAdapter, type CreatedProject, type WorkbenchLayoutState } from "./workbench-api";
 import { ModelRegistry, VBA_LANGUAGE_CONFIG, VBA_MONARCH_LANGUAGE } from "./editor";
 import { LanguageProviders } from "./language-providers";
 import type { RenameImpactResult } from "../../../packages/protocol/src/language.generated";
@@ -19,6 +19,7 @@ import { GitInspectionPanel } from "./git-panel";
 import { WorkflowDesignerPanel } from "./workflow-designer/WorkflowDesignerPanel";
 import type { MetadataState } from "./api-browser";
 import { RECORDED_NATIVE_BASELINE, nativeStatus } from "./native-status";
+import { createUniquelyNamedProject } from "./project-naming";
 import * as monaco from "monaco-editor";
 import "./styles.css";
 
@@ -160,12 +161,53 @@ function Workbench() {
     return entries;
   }
 
+  /** Drop every piece of state that belongs to the previous project. Documents
+   * are keyed by relative path, so anything left over (for example the model
+   * for src/main.bas) would be shown and saved as the new project's file. */
+  function resetProjectState() {
+    for (const cleanup of cleanupRef.current.values()) cleanup();
+    cleanupRef.current.clear();
+    for (const editor of editorRefs.current.values()) editor.dispose();
+    editorRefs.current.clear();
+    modelRegistry.disposeAll();
+    viewStatesRef.current.clear();
+    positionsRef.current.clear();
+    livePositionsRef.current.clear();
+    searchPreviewRef.current.clear();
+    setTabs([]);
+    setActiveTabKey(undefined);
+    setGroups([{ id: "g1", tabKeys: [] }]);
+    setActiveGroupId("g1");
+    setTree({});
+    setSearchResults([]);
+    setReplacementProgress(undefined);
+    setSymbolResults([]);
+    setSymbolGeneration(undefined);
+    setRenameImpact(undefined);
+    setRecoveryEntries([]);
+    setConflict(undefined);
+  }
+
   async function createProject() {
+    // Recovery buffers are only offered for the most recent project, so leaving
+    // unsaved documents behind would strand them.
+    if (tabs.some((tab) => tab.dirty)) {
+      setError("Save or close your unsaved documents before creating a new project.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
-      const name = "Untitled Project";
-      const created = await adapter.createProject(name);
+      const recent = adapter instanceof MockWorkbenchAdapter
+        ? []
+        : await adapter.recentProjects().catch(() => []);
+      const { name, created } = await createUniquelyNamedProject(
+        (candidate): Promise<CreatedProject | void> => adapter.createProject(candidate),
+        recent.map((project) => project.name),
+      );
+      // Reset before the next await so no pending persistence timer can write
+      // the previous project's tabs into the new project.
+      resetProjectState();
       if (created) languageProviders.attachProject(created.projectId);
       setProjectName(name);
       await loadChildren("");
