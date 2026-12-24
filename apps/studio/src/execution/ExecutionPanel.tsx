@@ -15,6 +15,56 @@ import {
   executionStatus as invokeExecutionStatus,
 } from "../bridge";
 
+interface BuildRecoverySummary {
+  buildId: string;
+  projectId: string;
+  historicalLifecycle: string;
+  errorMessage: string;
+  createdAt: number;
+  updatedAt: number;
+  witnessCount: number;
+  availableEvidenceSummary: string;
+  missingEvidenceSummary: string;
+  verificationStatus: string;
+  supportedNextAction: string;
+}
+
+interface BuildRunSummary {
+  buildId: string;
+  projectId: string;
+  assemblyName: string;
+  lifecycle: string;
+  recoveryRequired: boolean;
+  errorMessage: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+interface BuildWorkspaceStatus {
+  recoveryBlocked: boolean;
+  unresolvedRecovery: BuildRecoverySummary | null;
+  recentBuilds: BuildRunSummary[];
+  supportedNextAction: string;
+}
+
+interface BuildRecoveryResolutionResult {
+  buildId: string;
+  resolved: boolean;
+  historicalLifecycle: string;
+  evidenceKind: string;
+  evidenceDigest: string;
+  resolvedAt: number;
+}
+
+type BuildRecoveryPhase =
+  | "none"
+  | "required"
+  | "verifying"
+  | "insufficient_evidence"
+  | "verification_failed"
+  | "persistence_failed"
+  | "resolved";
+
 interface AuthoritativeExecutionPreview {
   previewId: string;
   previewDigest: string;
@@ -56,6 +106,12 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
   const [tab, setTab] = useState<"run" | "build" | "debug" | "batch">("run");
   const [buildSources, setBuildSources] = useState<string>("src/Program.cs");
   const [buildConfirmed, setBuildConfirmed] = useState<boolean>(false);
+  const [buildStatus, setBuildStatus] = useState<BuildWorkspaceStatus | null>(null);
+  const [buildRecoveryPhase, setBuildRecoveryPhase] = useState<BuildRecoveryPhase>("none");
+  const [buildRecoveryError, setBuildRecoveryError] = useState<string>("");
+  const [buildRecoveryResolved, setBuildRecoveryResolved] =
+    useState<BuildRecoveryResolutionResult | null>(null);
+  const [buildOutcomeSummary, setBuildOutcomeSummary] = useState<string>("");
   const [runtime, setRuntime] = useState<RuntimeKind>("mock");
   const [entryPoint, setEntryPoint] = useState<string>("Main.Run");
   const [argumentsSummary, setArgumentsSummary] = useState<string>("[]");
@@ -75,6 +131,43 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
   const isRestrictedExternal =
     runtime === "dotnet" || runtime === "javascript" || runtime === "python";
   const latestRun = execState.history[0];
+
+  const refreshBuildStatus = useCallback(async () => {
+    const inv = (
+      window as unknown as {
+        __TAURI_INTERNALS__?: { invoke: (c: string, a: unknown) => Promise<unknown> };
+      }
+    ).__TAURI_INTERNALS__?.invoke;
+    if (!inv || !projectId) {
+      return;
+    }
+    try {
+      const st = (await inv("build_workspace_status", {
+        request: { projectId },
+      })) as BuildWorkspaceStatus;
+      setBuildStatus(st);
+      if (st.recoveryBlocked && st.unresolvedRecovery) {
+        setBuildConfirmed(false);
+        setBuildRecoveryResolved(null);
+        setBuildRecoveryPhase(
+          st.unresolvedRecovery.verificationStatus === "insufficient_evidence" ||
+            st.unresolvedRecovery.verificationStatus === "process_still_active"
+            ? "insufficient_evidence"
+            : "required",
+        );
+      } else {
+        setBuildRecoveryPhase((prev) => (prev === "resolved" ? "resolved" : "none"));
+      }
+    } catch (err) {
+      setBuildRecoveryError(String(err));
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    if (tab === "build" && projectId) {
+      void refreshBuildStatus();
+    }
+  }, [tab, projectId, refreshBuildStatus]);
 
   const refreshAuthoritativePreview = useCallback(async () => {
     setExternalConfirmed(false);
@@ -282,22 +375,137 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
         <div aria-label="C# Workspace Build (Stage F1)">
           <div role="note" className="external-runtime-disclosure">
             <p><strong>Controlled C# Build — Stage F1 (<code>build_workspace</code> grant)</strong></p>
-            <p>Target Framework: <code>net10.0</code> (Console Exe, <code>--no-restore</code>, isolated MSBuild)</p>
+            <p>Target Framework: <code>net10.0</code> (Console Exe, isolated offline restore + <code>--no-restore</code>)</p>
             <p>Generated Project Disclosure: <code>&lt;Project Sdk=&quot;Microsoft.NET.Sdk&quot;&gt;</code> with explicit <code>&lt;Compile Include=&quot;...&quot; /&gt;</code> only.</p>
           </div>
+
+          {buildStatus?.recoveryBlocked && buildStatus.unresolvedRecovery && (
+            <div role="alert" aria-label="Build Recovery Required" className="recovery-banner">
+              <p>
+                <strong>Build Recovery Required</strong> —{" "}
+                <code>{buildStatus.unresolvedRecovery.buildId}</code> (historical outcome:{" "}
+                <code>{buildStatus.unresolvedRecovery.historicalLifecycle}</code>)
+              </p>
+              <p>
+                Reason: {buildStatus.unresolvedRecovery.errorMessage || "Interrupted or uncertain build outcome."}
+              </p>
+              <p>
+                Created: {new Date(buildStatus.unresolvedRecovery.createdAt).toISOString()} | Updated:{" "}
+                {new Date(buildStatus.unresolvedRecovery.updatedAt).toISOString()}
+              </p>
+              <p>
+                Available evidence: {buildStatus.unresolvedRecovery.availableEvidenceSummary} | Missing:{" "}
+                {buildStatus.unresolvedRecovery.missingEvidenceSummary}
+              </p>
+              <p>
+                Verification status: <code>{buildRecoveryPhase}</code> (
+                <code>{buildStatus.unresolvedRecovery.verificationStatus}</code>) —{" "}
+                <strong>
+                  {buildStatus.unresolvedRecovery.verificationStatus === "ready_for_verification"
+                    ? "Watchdog Quiescence Verified (ActiveProcesses=0)"
+                    : buildStatus.unresolvedRecovery.verificationStatus === "process_still_active"
+                      ? "Watchdog Quiescence Pending"
+                      : "Watchdog Quiescence Missing (Fail-Closed)"}
+                </strong>
+              </p>
+              {buildRecoveryError && <p role="alert">{buildRecoveryError}</p>}
+              <p>New build dispatches are blocked until backend process quiescence is verified and persisted.</p>
+              <button
+                type="button"
+                disabled={buildRecoveryPhase === "verifying"}
+                onClick={async () => {
+                  const inv = (
+                    window as unknown as {
+                      __TAURI_INTERNALS__?: {
+                        invoke: (c: string, a: unknown) => Promise<unknown>;
+                      };
+                    }
+                  ).__TAURI_INTERNALS__?.invoke;
+                  if (!inv || !projectId || !buildStatus.unresolvedRecovery) return;
+                  setBuildRecoveryPhase("verifying");
+                  setBuildRecoveryError("");
+                  try {
+                    const res = (await inv("build_workspace_resolve_recovery", {
+                      request: {
+                        projectId,
+                        buildId: buildStatus.unresolvedRecovery.buildId,
+                        operatorConfirmed: true,
+                      },
+                    })) as BuildRecoveryResolutionResult;
+                    setBuildRecoveryResolved(res);
+                    setBuildRecoveryPhase("resolved");
+                    setBuildConfirmed(false);
+                    await refreshBuildStatus();
+                  } catch (err) {
+                    const msg = String(err);
+                    setBuildRecoveryError(msg);
+                    if (msg.toLowerCase().includes("persist")) {
+                      setBuildRecoveryPhase("persistence_failed");
+                    } else if (
+                      msg.toLowerCase().includes("insufficient") ||
+                      msg.toLowerCase().includes("still active") ||
+                      msg.toLowerCase().includes("missing") ||
+                      msg.toLowerCase().includes("watchdog")
+                    ) {
+                      setBuildRecoveryPhase("insufficient_evidence");
+                    } else {
+                      setBuildRecoveryPhase("verification_failed");
+                    }
+                    await refreshBuildStatus();
+                  }
+                }}
+              >
+                {buildRecoveryPhase === "verifying"
+                  ? "Verifying Process Quiescence..."
+                  : "Verify and Resolve Recovery"}
+              </button>
+            </div>
+          )}
+
+          {buildRecoveryPhase === "resolved" && buildRecoveryResolved && (
+            <div role="status" aria-label="Build Recovery Resolved" className="external-runtime-disclosure">
+              <p>
+                <strong>Recovery Verified &amp; Resolved</strong> for{" "}
+                <code>{buildRecoveryResolved.buildId}</code> (historical outcome preserved as{" "}
+                <code>{buildRecoveryResolved.historicalLifecycle}</code>)
+              </p>
+              <p>
+                Evidence: <code>{buildRecoveryResolved.evidenceKind}</code> | Digest:{" "}
+                <code>{buildRecoveryResolved.evidenceDigest}</code>
+              </p>
+              <p>A fresh build preview and explicit authorization are required before starting a new build.</p>
+            </div>
+          )}
+
           <label>C# Source Files (comma-separated)
-            <input type="text" value={buildSources} onChange={(e) => setBuildSources(e.currentTarget.value)} />
+            <input
+              type="text"
+              disabled={Boolean(buildStatus?.recoveryBlocked) || buildRecoveryPhase === "verifying"}
+              value={buildSources}
+              onChange={(e) => setBuildSources(e.currentTarget.value)}
+            />
           </label>
           <label>
-            <input type="checkbox" checked={buildConfirmed} onChange={(e) => setBuildConfirmed(e.currentTarget.checked)} />
+            <input
+              type="checkbox"
+              disabled={Boolean(buildStatus?.recoveryBlocked) || buildRecoveryPhase === "verifying"}
+              checked={buildConfirmed}
+              onChange={(e) => setBuildConfirmed(e.currentTarget.checked)}
+            />
             Confirm single-use build preview (separate from execution authorization)
           </label>
           <div className="explorer-actions">
             <button
               type="button"
-              disabled={!projectId || !buildConfirmed}
+              disabled={
+                !projectId ||
+                !buildConfirmed ||
+                Boolean(buildStatus?.recoveryBlocked) ||
+                buildRecoveryPhase === "verifying"
+              }
               onClick={async () => {
                 setBackendError("");
+                setBuildOutcomeSummary("");
                 try {
                   const inv = (window as unknown as { __TAURI_INTERNALS__?: { invoke: (c: string, a: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__?.invoke;
                   if (!inv || !projectId) return;
@@ -319,21 +527,32 @@ export function ExecutionPanel({ projectId, onNavigateSource }: ExecutionPanelPr
                       previewId: prev.previewId,
                       operatorConfirmed: true,
                     },
-                  })) as { lifecycle: string; outputManifest?: { dllPath: string; dllSha256: string } };
-                  if (res.outputManifest?.dllPath) {
+                  })) as { lifecycle: string; recoveryRequired?: boolean; outputManifest?: { dllPath: string; dllSha256: string } };
+                  setBuildOutcomeSummary(`Build ${bid}: ${res.lifecycle}`);
+                  if (res.lifecycle === "completed" && res.outputManifest?.dllPath) {
                     setEntryPoint(res.outputManifest.dllPath);
                   }
+                  await refreshBuildStatus();
                 } catch (err) {
                   setBackendError(String(err));
+                  await refreshBuildStatus();
                 }
               }}
             >
               Build (Controlled C#)
             </button>
-            <button type="button" onClick={() => { setRuntime("dotnet"); setTab("run"); }}>
+            <button
+              type="button"
+              disabled={Boolean(buildStatus?.recoveryBlocked)}
+              onClick={() => { setRuntime("dotnet"); setTab("run"); }}
+            >
               Prepare Execution (execute_runtime)
             </button>
+            <button type="button" onClick={() => void refreshBuildStatus()}>
+              Refresh Build Status
+            </button>
           </div>
+          {buildOutcomeSummary && <p>{buildOutcomeSummary}</p>}
           <p>Post-build execution requires separate <code>execute_runtime</code> approval.</p>
         </div>
       )}

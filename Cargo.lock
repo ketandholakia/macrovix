@@ -1997,6 +1997,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "macrovix-job-watchdog"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+]
+
+[[package]]
 name = "macrovix-platform-core"
 version = "0.1.0"
 dependencies = [

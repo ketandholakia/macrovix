@@ -55,28 +55,29 @@
   "then": { "required": ["target"] },
   "additionalProperties": false,
   "$defs": {
+    "session": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "generation": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+      },
+      "required": ["id", "generation"],
+      "additionalProperties": false
+    },
     "handle": {
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1 },
-        "type": { "type": "string", "minLength": 1 },
-        "generation": { "type": "integer", "minimum": 1 }
+        "type": { "type": "string", "enum": ["document", "page", "layer", "shape"] },
+        "session": { "$ref": "#/$defs/session" }
       },
-      "required": ["id", "type", "generation"],
+      "required": ["id", "session", "type"],
       "additionalProperties": false
     },
     "artworkTarget": {
       "type": "object",
       "properties": {
-        "session": {
-          "type": "object",
-          "properties": {
-            "id": { "type": "string", "minLength": 1 },
-            "generation": { "type": "integer", "minimum": 1 }
-          },
-          "required": ["id", "generation"],
-          "additionalProperties": false
-        },
+        "session": { "$ref": "#/$defs/session" },
         "document": { "$ref": "#/$defs/handle" },
         "page": { "$ref": "#/$defs/handle" },
         "layer": { "$ref": "#/$defs/handle" }

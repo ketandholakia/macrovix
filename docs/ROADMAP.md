@@ -40,7 +40,7 @@ Exit gate: Validated visual automation — **satisfied**: 11/11 visual acceptanc
 Dependency: Phase 3 exit gate — **satisfied**.
 
 ## Phase 5 — Professional runtimes
-Status: **PLANNING** (authorized 2026-12-02; implementation not started). See [PHASE_05_PLAN.md](PHASE_05_PLAN.md).
+Status: **IN PROGRESS — NOT COMPLETE**. Stages A–E have prior restricted-runtime qualification evidence. Stage F1/F1-R/F1-C/F1-R5 controlled C# builds and Job Object watchdog recovery (`0012`, `0013`, `macrovix-job-watchdog.exe`, `build_workspace_status`, `build_workspace_resolve_recovery`, Build UI recovery) are implemented and verified in the coding-agent environment, with prior host qualification on the earlier build (`verify.ps1` exit 0, `21/21` F1 E2E, `16/16` recovery E2E) and standalone portable release packaging rebuilt for final host packaged qualification (NOT SIGNED OFF pending packaged release host E2E, checkpoint commit, and exact-commit clean-checkout qualification); F2/F3 dispatch remains disabled. The active main-window ACL has 47 entries ([ADR-045](adr/ADR-045.md) & [ADR-046](adr/ADR-046.md)). Native gates `NQ-03b`, `NQ-07`, `NQ-08`, and exact-final-commit clean-checkout verification remain open; ADR-044 is proposed/unapproved. See [PHASE_05_PLAN.md](PHASE_05_PLAN.md), [PHASE_05_COMPLETION_MATRIX.md](PHASE_05_COMPLETION_MATRIX.md), [PHASE_05_F1C_CLOSURE_EVIDENCE.md](PHASE_05_F1C_CLOSURE_EVIDENCE.md), and [PHASE_05_F1R5_WATCHDOG_VERIFICATION.md](PHASE_05_F1R5_WATCHDOG_VERIFICATION.md).
 Scope: Python/VB.NET/JS, DAP, batch, verified GMS.
 
 Exit gate: Runtime and debugger qualification.

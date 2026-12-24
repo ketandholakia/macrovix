@@ -1,5 +1,11 @@
 #![cfg(windows)]
 
+mod common;
+
+use common::{
+    ReadyFile, RemoveDirOnDrop, await_helper_ready, read_ready_file, spawn_helper,
+    try_await_helper_ready,
+};
 use macrovix_execution_manager::external_worker::{
     ContainedWorker, EXPECTED_DOTNET_EXE, EXPECTED_DOTNET_SHA256, EXPECTED_NODE_EXE,
     EXPECTED_NODE_SHA256, MAX_WORKER_FRAME_BYTES,
@@ -7,6 +13,16 @@ use macrovix_execution_manager::external_worker::{
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+/// Readiness budget for `worker_owner_helper.exe`. The unoptimized test-profile helper must
+/// verify the pinned executable hash before it can spawn its worker, which costs ~8.3 s of
+/// CPU for the 100 MB `node.exe`. Measured publication latency: 8.2-11.4 s on an idle host,
+/// ~10 s inside the concurrent Studio suite, 29.6 s with the helper sharing one core with two
+/// busy threads and 55.3 s with five. The previous 15 s budget left under 1.8x headroom and
+/// expired under concurrent regression load. 90 s keeps >= 1.6x headroom over the harshest
+/// observed contention (>= 7.9x over the idle worst case) while still bounding a hung
+/// helper; the wait ends as soon as readiness is published.
+const OWNER_HELPER_READY_TIMEOUT: Duration = Duration::from_secs(90);
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -32,7 +48,11 @@ fn temp_work_dir(tag: &str) -> PathBuf {
         .duration_since(std::time::SystemTime::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    d.push(format!("macrovix_ext_worker_{tag}_{nanos}"));
+    // Process id + nanosecond timestamp: unique across concurrently running test binaries.
+    d.push(format!(
+        "macrovix_ext_worker_{tag}_{}_{nanos}",
+        std::process::id()
+    ));
     std::fs::create_dir_all(&d).unwrap();
     d
 }
@@ -383,31 +403,35 @@ fn qualifies_abrupt_owner_process_termination_for_dotnet_and_nodejs() {
         ("javascript", node_worker_mjs()),
     ] {
         let dir = temp_work_dir(&format!("abrupt_{runtime}"));
+        // Declared first so panic unwinding removes the directory after every handle in it.
+        let _dir_cleanup = RemoveDirOnDrop(dir.clone());
         let ready_file = dir.join("ready.json");
         let late_target = dir.join("abrupt_late_write.txt");
 
-        let mut child = std::process::Command::new(&helper_exe)
-            .arg(runtime)
-            .arg(&artifact)
-            .arg(&dir)
-            .arg(&ready_file)
-            .arg(&late_target)
-            .spawn()
-            .expect("spawn worker_owner_helper");
-
-        let deadline = std::time::Instant::now() + Duration::from_secs(15);
-        while !ready_file.exists() && std::time::Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        assert!(
-            ready_file.exists(),
-            "helper did not signal ready for {runtime}"
+        let mut child = spawn_helper(
+            &helper_exe,
+            &[
+                Path::new(runtime),
+                &artifact,
+                &dir,
+                &ready_file,
+                &late_target,
+            ],
         );
-        let ready: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&ready_file).unwrap()).unwrap();
-        let helper_pid = ready["helperPid"].as_u64().unwrap() as u32;
+        let (ready, startup_elapsed) =
+            await_helper_ready(&mut child, &ready_file, OWNER_HELPER_READY_TIMEOUT);
+        assert_eq!(
+            ready["helperPid"].as_u64(),
+            Some(u64::from(child.id())),
+            "readiness must be published by the owner helper this test spawned"
+        );
         let worker_pid = ready["workerPid"].as_u64().unwrap() as u32;
         let descendant_pid = ready["descendantPid"].as_u64().unwrap() as u32;
+        let helper_pid = child.id();
+        eprintln!(
+            "[abrupt-owner {runtime}] owner helper ready after {startup_elapsed:?} \
+             (helper={helper_pid} worker={worker_pid} descendant={descendant_pid})"
+        );
 
         // Open and retain independent kernel handles BEFORE killing the owner helper
         let worker_handle = RetainedProcessHandle::retain(worker_pid).unwrap();
@@ -439,4 +463,96 @@ fn qualifies_abrupt_owner_process_termination_for_dotnet_and_nodejs() {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+#[test]
+fn readiness_file_reader_rejects_partial_publication() {
+    let dir = temp_work_dir("ready_partial");
+    let _dir_cleanup = RemoveDirOnDrop(dir.clone());
+    let ready_file = dir.join("ready.json");
+    assert!(matches!(read_ready_file(&ready_file), ReadyFile::Absent));
+    std::fs::write(&ready_file, "").unwrap();
+    assert!(matches!(
+        read_ready_file(&ready_file),
+        ReadyFile::Incomplete
+    ));
+    std::fs::write(&ready_file, "{\"helperPid\":12").unwrap();
+    assert!(matches!(
+        read_ready_file(&ready_file),
+        ReadyFile::Incomplete
+    ));
+    std::fs::write(&ready_file, "[1,2]").unwrap();
+    assert!(matches!(
+        read_ready_file(&ready_file),
+        ReadyFile::Incomplete
+    ));
+    std::fs::write(&ready_file, "{\"helperPid\":12}").unwrap();
+    assert!(matches!(
+        read_ready_file(&ready_file),
+        ReadyFile::Published(_)
+    ));
+}
+
+#[test]
+fn helper_premature_exit_is_reported_with_code_and_output() {
+    use macrovix_execution_manager::external_worker::is_process_alive;
+
+    let dir = temp_work_dir("ready_exit");
+    let _dir_cleanup = RemoveDirOnDrop(dir.clone());
+    let ready_file = dir.join("ready.json");
+    let helper_exe = repo_root().join(r"target\debug\examples\worker_owner_helper.exe");
+    assert!(helper_exe.is_file());
+    // An unsupported runtime makes the helper fail long before it publishes readiness.
+    let mut helper = spawn_helper(
+        &helper_exe,
+        &[Path::new("unsupported"), &dir, &dir, &ready_file, &dir],
+    );
+    let diagnostic =
+        try_await_helper_ready(&mut helper, &ready_file, OWNER_HELPER_READY_TIMEOUT).unwrap_err();
+    assert!(
+        diagnostic.contains("exited before publishing readiness"),
+        "{diagnostic}"
+    );
+    assert!(diagnostic.contains("exit code: 101"), "{diagnostic}");
+    assert!(
+        diagnostic.contains("unsupported runtime: unsupported"),
+        "{diagnostic}"
+    );
+    assert!(!ready_file.exists());
+    assert!(!is_process_alive(helper.id()));
+}
+
+#[test]
+fn helper_deadline_expiry_terminates_helper_and_reports_elapsed() {
+    use macrovix_execution_manager::external_worker::is_process_alive;
+
+    let dir = temp_work_dir("ready_deadline");
+    let _dir_cleanup = RemoveDirOnDrop(dir.clone());
+    let ready_file = dir.join("ready.json");
+    let helper_exe = repo_root().join(r"target\debug\examples\worker_owner_helper.exe");
+    let node_mjs = node_worker_mjs();
+    assert!(helper_exe.is_file() && node_mjs.exists());
+    let mut helper = spawn_helper(
+        &helper_exe,
+        &[
+            Path::new("javascript"),
+            &node_mjs,
+            &dir,
+            &ready_file,
+            &dir.join("late.txt"),
+        ],
+    );
+    // The helper cannot verify the 100 MB node.exe and publish within this budget.
+    let diagnostic =
+        try_await_helper_ready(&mut helper, &ready_file, Duration::from_millis(200)).unwrap_err();
+    assert!(
+        diagnostic.contains("did not publish readiness within 200ms"),
+        "{diagnostic}"
+    );
+    assert!(diagnostic.contains("has been terminated"), "{diagnostic}");
+    assert!(!ready_file.exists());
+    assert!(
+        !is_process_alive(helper.id()),
+        "an expired deadline must reap the helper"
+    );
 }

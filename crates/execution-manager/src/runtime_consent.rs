@@ -247,7 +247,7 @@ impl StagedArtifact {
     }
 }
 
-fn open_share_read_lock(path: &Path) -> Result<File, ConsentError> {
+pub(crate) fn open_share_read_lock(path: &Path) -> Result<File, ConsentError> {
     let mut read_opts = OpenOptions::new();
     read_opts.read(true);
     #[cfg(windows)]
@@ -260,7 +260,7 @@ fn open_share_read_lock(path: &Path) -> Result<File, ConsentError> {
         .map_err(|_| ConsentError::StagingFailed)
 }
 
-fn open_directory_no_delete_lock(dir: &Path) -> Result<File, ConsentError> {
+pub(crate) fn open_directory_no_delete_lock(dir: &Path) -> Result<File, ConsentError> {
     let mut opts = OpenOptions::new();
     opts.read(true);
     #[cfg(windows)]
@@ -274,7 +274,7 @@ fn open_directory_no_delete_lock(dir: &Path) -> Result<File, ConsentError> {
     opts.open(dir).map_err(|_| ConsentError::StagingFailed)
 }
 
-fn lock_ancestor_directories(path: &Path) -> Vec<File> {
+pub(crate) fn lock_ancestor_directories(path: &Path) -> Vec<File> {
     let mut locks = Vec::new();
     let mut cur = path.parent();
     while let Some(dir) = cur {
@@ -290,7 +290,7 @@ fn lock_ancestor_directories(path: &Path) -> Vec<File> {
     locks
 }
 
-fn reject_reparse_ancestors(path: &Path) -> Result<(), ConsentError> {
+pub(crate) fn reject_reparse_ancestors(path: &Path) -> Result<(), ConsentError> {
     let mut cur = PathBuf::new();
     for comp in path.components() {
         cur.push(comp);
@@ -313,7 +313,7 @@ fn reject_reparse_ancestors(path: &Path) -> Result<(), ConsentError> {
     Ok(())
 }
 
-fn reject_hard_links(path: &Path) -> Result<(), ConsentError> {
+pub(crate) fn reject_hard_links(path: &Path) -> Result<(), ConsentError> {
     #[cfg(windows)]
     {
         #[repr(C)]
@@ -1075,7 +1075,7 @@ pub fn normalize_workspace_rel_dll(rel: &str) -> Result<String, &'static str> {
     Ok(normalized)
 }
 
-fn read_verified_regular_file(
+pub(crate) fn read_verified_regular_file(
     canonical_root: &Path,
     abs: &Path,
     total_bytes: &mut usize,
@@ -1883,12 +1883,130 @@ pub const CSHARP_WORKSPACE_BUILD_ENABLED: bool = true;
 /// Stage F feature gate: external DAP debugging remains inactive until Stage F authorization.
 pub const EXTERNAL_DEBUGGER_ENABLED: bool = false;
 
+/// Generate an unpredictable cryptographically random identifier with the given prefix.
+pub fn generate_unpredictable_token(prefix: &str, byte_len: usize) -> Result<String, &'static str> {
+    if byte_len == 0 || byte_len > 64 {
+        return Err("Invalid random token byte length.");
+    }
+    let mut buf = vec![0u8; byte_len];
+    #[cfg(windows)]
+    {
+        #[link(name = "bcrypt")]
+        unsafe extern "system" {
+            fn BCryptGenRandom(
+                hAlgorithm: *mut std::ffi::c_void,
+                pbBuffer: *mut u8,
+                cbBuffer: u32,
+                dwFlags: u32,
+            ) -> i32;
+        }
+        const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+        let status = unsafe {
+            BCryptGenRandom(
+                std::ptr::null_mut(),
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        };
+        if status != 0 {
+            return Err("Could not generate secure random identifier.");
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        return Err("Secure identifier generation requires Windows BCryptGenRandom.");
+    }
+    let mut out = String::with_capacity(prefix.len() + byte_len * 2);
+    out.push_str(prefix);
+    for b in buf {
+        out.push_str(&format!("{b:02x}"));
+    }
+    Ok(out)
+}
+
+fn is_windows_reserved_device_name(stem: &str) -> bool {
+    let base = stem.split('.').next().unwrap_or("").to_ascii_uppercase();
+    matches!(
+        base.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+/// Validate and normalize a workspace-relative C# source path.
+pub fn normalize_cs_rel_path(rel: &str) -> Result<String, &'static str> {
+    let trimmed = rel.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 260
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+        || trimmed.contains(':')
+        || trimmed.contains('\0')
+        || trimmed.contains('<')
+        || trimmed.contains('>')
+        || trimmed.contains('"')
+        || trimmed.contains('\'')
+        || trimmed.contains('&')
+        || trimmed.contains(';')
+        || trimmed
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '$' | '%' | '*' | '?'))
+    {
+        return Err("Invalid C# source relative path.");
+    }
+    let norm = trimmed.replace('\\', "/");
+    let mut parts = Vec::new();
+    for seg in norm.split('/') {
+        if seg.is_empty()
+            || seg == "."
+            || seg == ".."
+            || seg.ends_with('.')
+            || seg.ends_with(' ')
+            || is_windows_reserved_device_name(seg)
+        {
+            return Err("Invalid C# source relative path.");
+        }
+        parts.push(seg);
+    }
+    let normalized = parts.join("/");
+    if !normalized.to_ascii_lowercase().ends_with(".cs") {
+        return Err("Invalid C# source relative path.");
+    }
+    Ok(normalized)
+}
+
 /// Generate a backend-controlled minimal SDK `.csproj` for an approved `.cs` file list.
 pub fn generate_restricted_sdk_csproj(
     assembly_name: &str,
     cs_rel_paths: &[&str],
 ) -> Result<String, &'static str> {
     if assembly_name.is_empty()
+        || assembly_name.len() > 64
+        || assembly_name.starts_with('.')
+        || assembly_name.ends_with('.')
+        || assembly_name.contains("..")
+        || is_windows_reserved_device_name(assembly_name)
         || !assembly_name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
@@ -1898,18 +2016,15 @@ pub fn generate_restricted_sdk_csproj(
     if cs_rel_paths.is_empty() {
         return Err("At least one .cs source file is required.");
     }
+    if cs_rel_paths.len() > 64 {
+        return Err("Too many C# source files (max 64).");
+    }
+    let mut seen = BTreeSet::new();
     let mut compile_items = String::new();
     for rel in cs_rel_paths {
-        let norm = rel.replace('\\', "/");
-        if norm.starts_with('/')
-            || norm.contains("..")
-            || norm.contains('<')
-            || norm.contains('>')
-            || norm.contains('"')
-            || norm.contains('&')
-            || !norm.ends_with(".cs")
-        {
-            return Err("Invalid C# source relative path.");
+        let norm = normalize_cs_rel_path(rel)?;
+        if !seen.insert(norm.to_ascii_lowercase()) {
+            return Err("Duplicate C# source relative path.");
         }
         compile_items.push_str(&format!("    <Compile Include=\"{}\" />\n", norm));
     }
@@ -1938,12 +2053,14 @@ pub fn validate_restricted_sdk_csproj_text(
     for forbidden in [
         "Directory.Build.props",
         "Directory.Build.targets",
+        "Directory.Packages.props",
         "NuGet.Config",
         "nuget.config",
+        "global.json",
     ] {
         if project_dir.join(forbidden).exists() {
             return Err(
-                "Inherited Directory.Build.props/targets or NuGet.Config is not permitted.",
+                "Inherited Directory.Build.props/targets, Directory.Packages.props, global.json, or NuGet.Config is not permitted.",
             );
         }
     }
@@ -1956,12 +2073,18 @@ pub fn validate_restricted_sdk_csproj_text(
         "<usingtask",
         "<analyzer",
         "<packagereference",
+        "<packagedownload",
         "<projectreference",
+        "<reference",
         "<exec",
         "<prebuildevent",
         "<postbuildevent",
         "<msbuild",
+        "<target ",
+        "<target>",
         "<additionalprobingpaths",
+        "<restoresources",
+        "<restoreadditionalprojectsources",
     ] {
         if lower.contains(banned) {
             return Err("Restricted C# build rejected unsafe MSBuild element.");
