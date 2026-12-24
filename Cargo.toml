@@ -1,6 +1,6 @@
 [workspace]
-members = ["crates/protocol", "crates/platform-core", "crates/security", "crates/database", "crates/ipc-client", "crates/workbench", "crates/vba-language", "crates/workflow-engine", "crates/execution-manager", "apps/studio/src-tauri"]
-default-members = ["crates/protocol", "crates/platform-core", "crates/security", "crates/database", "crates/ipc-client", "crates/workbench", "crates/vba-language", "crates/workflow-engine", "crates/execution-manager"]
+members = ["crates/protocol", "crates/platform-core", "crates/security", "crates/database", "crates/ipc-client", "crates/workbench", "crates/vba-language", "crates/workflow-engine", "crates/execution-manager", "crates/job-watchdog", "apps/studio/src-tauri"]
+default-members = ["crates/protocol", "crates/platform-core", "crates/security", "crates/database", "crates/ipc-client", "crates/workbench", "crates/vba-language", "crates/workflow-engine", "crates/execution-manager", "crates/job-watchdog"]
 resolver = "3"
 
 [workspace.package]

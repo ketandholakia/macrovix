@@ -14,6 +14,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+mod common;
+
+use common::{RemoveDirOnDrop, await_helper_ready, spawn_helper};
+
 const EXPECTED_PYTHON_313_16_SHA256: &str =
     "31FE10B4ED82A2F960AF0EF9931F46A4B84FF286F8B6FFD9DEE098CF4F10F17F";
 
@@ -61,6 +65,8 @@ fn qualifies_python_313_synthetic_worker_protocol_containment_and_durable_recove
     );
 
     let dir = temp_dir("qual");
+    // Declared first so panic unwinding removes the directory after every handle in it.
+    let _dir_cleanup = RemoveDirOnDrop(dir.clone());
     let staging = dir.join("staging");
     let worker_py = repo_root().join(r"tests\fixtures\python-synthetic-worker\worker.py");
     let worker_sha = sha256_hex_file(&worker_py).expect("worker.py sha");
@@ -233,28 +239,28 @@ fn qualifies_python_313_synthetic_worker_protocol_containment_and_durable_recove
     if helper.exists() {
         let ready_file = dir.join("owner_ready.json");
         let late_target = dir.join("late_write.txt");
-        let mut owner = std::process::Command::new(&helper)
-            .arg("python")
-            .arg(&staged.staged_path)
-            .arg(&dir)
-            .arg(&ready_file)
-            .arg(&late_target)
-            .spawn()
-            .expect("spawn owner helper");
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        let mut json_txt = String::new();
-        while std::time::Instant::now() < deadline {
-            if let Ok(t) = std::fs::read_to_string(&ready_file)
-                && !t.trim().is_empty()
-            {
-                json_txt = t;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        let v: serde_json::Value = serde_json::from_str(&json_txt).unwrap();
+        let mut owner = spawn_helper(
+            &helper,
+            &[
+                std::path::Path::new("python"),
+                &staged.staged_path,
+                &dir,
+                &ready_file,
+                &late_target,
+            ],
+        );
+        let (v, startup_elapsed) =
+            await_helper_ready(&mut owner, &ready_file, Duration::from_secs(5));
+        assert_eq!(
+            v["helperPid"].as_u64(),
+            Some(u64::from(owner.id())),
+            "readiness must be published by the owner helper this test spawned"
+        );
         let w_pid = v["workerPid"].as_u64().unwrap() as u32;
         let w_ret = RetainedProcessHandle::retain(w_pid).unwrap();
+        eprintln!(
+            "[python abrupt-owner] owner helper ready after {startup_elapsed:?} (worker={w_pid})"
+        );
         let _ = owner.kill();
         let _ = owner.wait();
         let _exit = w_ret.wait_signalled(Duration::from_secs(3)).unwrap();

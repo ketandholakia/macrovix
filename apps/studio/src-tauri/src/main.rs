@@ -297,10 +297,14 @@ fn main() {
                     })?;
             tauri::async_runtime::block_on(store.ensure_workspace(WORKSPACE, &directory))
                 .map_err(|_| std::io::Error::other("Could not register the local workspace."))?;
-            let _ =
-                tauri::async_runtime::block_on(store.reconcile_interrupted_runs_on_startup(
+            tauri::async_runtime::block_on(
+                store.reconcile_interrupted_runs_on_startup(
                     macrovix_database::execution::now_unix_ms(),
-                ));
+                ),
+            )
+            .map_err(|_| {
+                std::io::Error::other("Could not reconcile interrupted execution and build runs.")
+            })?;
             app.manage(Studio {
                 store,
                 data_directory: directory.clone(),
@@ -370,6 +374,8 @@ fn main() {
             build_commands::build_workspace_preview,
             build_commands::build_workspace_run,
             build_commands::build_workspace_cancel,
+            build_commands::build_workspace_status,
+            build_commands::build_workspace_resolve_recovery,
             debug_commands::debug_external_start,
             debug_commands::debug_external_command,
             execution_commands::batch_external_run,
@@ -464,7 +470,9 @@ mod security_tests {
                 "allow-batch-run",
                 "allow-build-workspace-cancel",
                 "allow-build-workspace-preview",
+                "allow-build-workspace-resolve-recovery",
                 "allow-build-workspace-run",
+                "allow-build-workspace-status",
                 "allow-connect-mock",
                 "allow-debug-external-command",
                 "allow-debug-external-start",
@@ -662,6 +670,8 @@ mod security_tests {
             "build_workspace_preview",
             "build_workspace_run",
             "build_workspace_cancel",
+            "build_workspace_status",
+            "build_workspace_resolve_recovery",
             "execution_cancel",
             "execution_status",
             "debug_session_start",
@@ -755,7 +765,7 @@ mod security_tests {
             assert!(main.contains(&format!("git_mutation_commands::{command}")));
         }
         assert!(!build.contains(r#""git_file_history""#));
-        assert_eq!(capabilities["permissions"].as_array().unwrap().len(), 45);
+        assert_eq!(capabilities["permissions"].as_array().unwrap().len(), 47);
     }
 
     /// The registry admission gate as wired into `connect_mock`: a mock report stays

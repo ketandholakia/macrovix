@@ -2,7 +2,9 @@
 
 Official repository: <https://github.com/ketandholakia/macrovix.git> (`origin`, branch `main`).
 
-Phases 0–4 are COMPLETE ([ADR-031](docs/adr/ADR-031.md), [ADR-034](docs/adr/ADR-034.md), [ADR-036](docs/adr/ADR-036.md), [ADR-039](docs/adr/ADR-039.md), [ADR-040](docs/adr/ADR-040.md)). Phase 5 (Professional runtimes and debugging) is in **PLANNING**. Start with [AGENTS.md](AGENTS.md), the [architecture](docs/ARCHITECTURE.md), and the [roadmap](docs/ROADMAP.md). Native evidence is scoped to the [Phase 0 baseline](docs/adr/ADR-031.md).
+Phases 0–4 are COMPLETE ([ADR-031](docs/adr/ADR-031.md), [ADR-034](docs/adr/ADR-034.md), [ADR-036](docs/adr/ADR-036.md), [ADR-039](docs/adr/ADR-039.md), [ADR-040](docs/adr/ADR-040.md)). Phase 5 (Professional runtimes and debugging) is **IN PROGRESS** (Stage A–E restricted external runtimes qualified; Stage F1 controlled C# build hardened at service/command-path level pending interactive real-window E2E; Stage F2/F3 disabled; `NQ-03b`/`NQ-07`/`NQ-08` open; [ADR-044](docs/adr/ADR-044.md) proposed/unapproved). Start with [AGENTS.md](AGENTS.md), the [architecture](docs/ARCHITECTURE.md), and the [roadmap](docs/ROADMAP.md). Native evidence is scoped to the [Phase 0 baseline](docs/adr/ADR-031.md).
+
+Current F1 evidence and remaining host/recovery blockers are recorded in [Stage F1 verification](docs/PHASE_05_F1_VERIFICATION.md). The rebuilt debug window smoke passes, while desktop acceptance is blocked by loopback/CDP access; actual crash/restart and operator recovery clearance remain unqualified. F1 is not signed off.
 
 Phase 0: [progress](docs/PROGRESS.md), [approved plan and conditions](docs/PHASE_00_PLAN.md), [checklist](docs/PHASE_00_CHECKLIST.md), and [evidence](docs/PHASE_00_EVIDENCE.md).
 

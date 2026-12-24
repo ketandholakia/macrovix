@@ -1,6 +1,6 @@
 # Phase 5 — Professional runtimes and debugging implementation plan
 
-Status: **IN PROGRESS** (`T5-01`..`T5-04`, `T5-06`, `T5-07` offline/mock complete; stopped at `T5-05` external runtime, `T5-08` native qualification, and `T5-09` permission-review gates). Active production ACL remains **33**.
+Status: **IN PROGRESS — original Phase 5 NOT COMPLETE**. The accepted repository state includes qualified Stage A–E restricted external-runtime behavior (exact active ACL: **45**). Stage F1 controlled C# build dispatch is enabled but qualification is incomplete. Stage F2 netcoredbg and Stage F3 external-batch dispatch are disabled pending production-path hardening and qualification. `NQ-03b` remains `UNKNOWN` with `recoveryRequired=true`; `NQ-07` and `NQ-08` remain blocked. Final exact-commit clean-checkout and operator-owned interactive desktop verification remain required.
 
 Authoritative scope: [prompts/phase-05.md](../prompts/phase-05.md) (`Python/VB.NET/JS, DAP, batch, verified GMS`; acceptance = runtime and debugger qualification) reconciled against [EXECUTION_ENGINE.md](EXECUTION_ENGINE.md), [DEBUGGER_SPEC.md](DEBUGGER_SPEC.md), [COREL_BRIDGE_SPEC.md](COREL_BRIDGE_SPEC.md), [COMPATIBILITY_MATRIX.md](COMPATIBILITY_MATRIX.md), [SECURITY_MODEL.md](SECURITY_MODEL.md), [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md), [BACKLOG.md](BACKLOG.md) (`MVX-0011`, `MVX-0018`..`MVX-0021`, `MVX-0035`..`MVX-0041`, `MVX-0043`, `MVX-0045`), [execution.schema.json](../contracts/execution.schema.json), and [artwork-target.schema.json](../contracts/artwork-target.schema.json).
 
@@ -16,7 +16,7 @@ Deliver brokered, capability-gated execution, debugging, batch automation, and v
 
 Hard boundaries preserved throughout Phase 5:
 
-- **Active ACL remains `33`** during planning; no new command registration or permission expansion without a separate reviewed permission diff.
+- The current active ACL is exactly **45** entries, main-window only. ACL presence does not imply a production command is enabled; Stage F2 and F3 handlers fail closed. Preserve this exact list unless separately authorized.
 - **No CorelDRAW activation, VBA execution, or GMS modification** during planning or offline/mock milestones.
 - **Static API metadata (`728` types / `5,212` members) never authorizes native execution.**
 - **No automatic retry of `UNKNOWN` or unconfirmed mutating native calls.**
@@ -65,7 +65,7 @@ flowchart TD
 
 - **Dependencies**: Zero new dependencies for `T5-01`..`T5-04` (`crates/execution-manager` uses existing workspace crates). External runtime/DAP adapters (`netcoredbg`, `debugpy`, Node inspector) are out-of-process, optional, and require separate license/supply-chain approval before bundling or pinning.
 - **Database**: Existing `0001_foundation.sql` already includes `execution_runs` and `execution_logs`; any schema additions (`batch_runs`, `callable_registry`) require a separately approved `0007_execution_runtime.sql` migration.
-- **Commands & ACL**: Active ACL remains **33**. Proposed `T5-09` commands (`execution_run`, `execution_cancel`, `execution_status`, `debug_session_start`, `debug_session_step`, `batch_run`, `gms_inspect`) require a separate permission-diff review package before `T5-09`.
+- **Commands & ACL**: Active ACL is exactly **47** entries, main-window only (`capabilities/main.json`, [ADR-045](adr/ADR-045.md)). ACL membership does not enable a dispatch path; Stage F2 (`netcoredbg`) and Stage F3 (`external_batch`) handlers fail closed at production gates, and `gms_inspect` / native execution remain inactive.
 
 ## 7. Sequenced task breakdown
 

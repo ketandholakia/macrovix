@@ -1,30 +1,30 @@
 # Stage F Implementation Proposals (Design & Inactive Gate Specification)
 
-**Status:** Proposal Only — Inactive until Stage F authorization  
-**ACL Status:** No production capability changes in Stage E (`capabilities/main.json` remains 39 entries)  
-**Database Status:** No migration `0010` created in Stage E
+**Status:** Historical proposal; implementation has advanced, but this document is not authorization or qualification evidence. Original Phase 5 remains IN PROGRESS and ADR-044 remains proposed/unapproved.
+
+**Current ACL:** Exactly 47 main-window permissions ([ADR-045](../adr/ADR-045.md)). ACL membership does not enable a dispatch path.
+
+**Current production gates:** F1 C# build dispatch is enabled but qualification incomplete; F2 netcoredbg and F3 external batch dispatch are explicitly disabled pending production-path hardening and qualification. debugpy, Node inspector, and native debugging remain disabled.
 
 ---
 
 ## 1. Controlled C# Workspace Build Proposal
 
-- **Feature Gate:** `CSHARP_WORKSPACE_BUILD_ENABLED = false` (`crates/execution-manager/src/runtime_consent.rs`)
-- **Authorization Scope:** Proposed `Scope::BuildWorkspace` (explicit, time-bounded, workspace-bound, separate from `Scope::ExecuteRuntime`)
-- **Backend-Generated Project Model:**
+- **Current Feature Gate:** `CSHARP_WORKSPACE_BUILD_ENABLED = true`; final command-path tests pass 3/3, lifecycle/feasibility tests pass 2/2, and a separate hard-link denial test fails at OS fixture creation. Rebuilt debug window smoke passes; updated real-window acceptance is blocked by loopback/CDP `EACCES`. Actual in-flight restart and a qualified operator recovery-clearance flow remain open; see [F1 verification](../PHASE_05_F1_VERIFICATION.md). F1 is not signed off.
+- **Authorization Scope:** `Scope::BuildWorkspace` (explicit, time-bounded, workspace-bound, separate from `Scope::ExecuteRuntime`)
+- **Backend-Generated Project & Staging Model:**
   - `generate_restricted_sdk_csproj(assembly_name, cs_rel_paths)` generates a minimal `<Project Sdk="Microsoft.NET.Sdk">` with `<EnableDefaultCompileItems>false</EnableDefaultCompileItems>` and `<RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>`.
-  - `validate_restricted_sdk_csproj_text(project_dir, csproj_text)` rejects `Directory.Build.props`, `Directory.Build.targets`, `NuGet.Config`, `<Import>`, `<UsingTask>`, `<Analyzer>`, `<PackageReference>`, `<ProjectReference>`, `<Exec>`, `<PreBuildEvent>`, `<PostBuildEvent>`, `<MSBuild>`, `<AdditionalProbingPaths>`.
-  - Build command invokes verified `dotnet.exe` (`5AFEE2B69A204504B1E4CEE3ABDBE5572726CC063F0AC74FD7DC1A5E32BC68D1`) with `--no-restore`, `DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1`, `DOTNET_CLI_TELEMETRY_OPTOUT=1`, Job Object containment, and post-build staging of the produced `.dll`, `.runtimeconfig.json`, and `.deps.json` before any `ExecuteRuntime` preview.
-- **Proposed Typed Tauri Commands (Inactive):**
-  - `build_workspace_preview`
-  - `build_workspace_run`
-- **Proposed ACL Addition (Requires Stage F Approval):**
-  - `allow-build-workspace-preview`, `allow-build-workspace-run` in `capabilities/main.json` (not added in Stage E).
+  - `validate_restricted_sdk_csproj_text(project_dir, csproj_text)` rejects `Directory.Build.props`, `Directory.Build.targets`, `Directory.Packages.props`, `NuGet.Config`, `global.json`, `<Import>`, `<UsingTask>`, `<Analyzer>`, `<PackageReference>`, `<PackageDownload>`, `<ProjectReference>`, `<Reference>`, `<Exec>`, `<PreBuildEvent>`, `<PostBuildEvent>`, `<MSBuild>`, `<Target>`, `<AdditionalProbingPaths>`, `<RestoreSources>`.
+  - Staging uses backend-generated unpredictable `csb_prev_*` / `csb_stg_*` identifiers (`BCryptGenRandom`), reparse/hardlink/prefix/traversal checks, `FILE_SHARE_READ` + no-delete directory locks, and containment-verified cleanup (`safe_cleanup_build_staging`).
+  - Build command invokes verified `dotnet.exe` inside Job Object containment for controlled offline asset preparation (`dotnet restore --configfile ...` with `<packageSources><clear /></packageSources>`, empty `NUGET_PACKAGES`, isolated `USERPROFILE`/`APPDATA`/`LOCALAPPDATA`) followed by `dotnet build --no-restore`, durable `build_runs` outcome recording, startup reconciliation, and recovery blocking.
+- **Typed Tauri Commands (Active in 45-entry ACL):**
+  - `build_workspace_preview`, `build_workspace_run`, `build_workspace_cancel`
 
 ---
 
 ## 2. External Debugger Proposal (`debugpy` & `netcoredbg`)
 
-- **Feature Gate:** `EXTERNAL_DEBUGGER_ENABLED = false` (`crates/execution-manager/src/runtime_consent.rs`)
+- **Current Production Gate:** `NETCOREDBG_DEBUGGER_ENABLED = false`; `EXTERNAL_DEBUGGER_ENABLED = false`; debugpy remains false. The production Tauri DAP handler has no qualified bounded request deadline, durable command/session recovery, or demonstrated process-tree containment. Do not use stdio feasibility as proof of command-path qualification.
 - **Authorization Scope:** Proposed `Scope::DebugExternal` (separate from `Scope::ExecuteRuntime` and `Scope::BuildWorkspace`)
 - **Tooling Provenance & Disclosures:**
   - `debugpy 1.8.22` in `%LOCALAPPDATA%\MacroVix\tools\debugpy-venv\Scripts\python.exe` (`21BBA1950703B0E1EBCC93909BDDF26FF168BB50241A1D511C4C427850C7C005`) over stdio DAP (`-m debugpy.adapter`), loopback-only internal attach, session-ownership checks on every `frameId`/`variablesReference`, Job Object termination on disconnect/timeout.
@@ -38,6 +38,8 @@
 ---
 
 ## 3. External Batch Execution Plan
+
+**Current Production Gate:** `EXTERNAL_BATCH_ENABLED = false`. The current Tauri handler's sequential per-item execution does not establish durable batch/item linkage, atomic per-item artifact-bound batch consent, shared global concurrency, or restart recovery. Do not use the in-memory service model or previous real-window happy-path script as qualification evidence.
 
 - **Scope & Persistence:** Reuse `batch_runs` / `batch_items` with explicit per-item authoritative preview IDs and single-use `runtime_consents` rows; no wildcard or multi-item implicit consent.
 - **Collision & Failure Policy:** Support `fail`, `skip`, and `stop` policies; isolate each item in its own per-execution staging directory and Job Object; halt batch immediately on `UNKNOWN` / `recoveryRequired = true` or cancelled state.

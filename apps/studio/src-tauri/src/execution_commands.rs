@@ -2393,8 +2393,10 @@ pub async fn batch_external_run(
     })
 }
 
+// The module is crate-visible so `build_commands` tests can reuse the owner-helper
+// readiness helpers instead of divergent copies.
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use macrovix_platform_core::CapabilityRegistry;
     use macrovix_protocol::CreateProjectRequest;
@@ -2411,7 +2413,11 @@ mod tests {
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        dir.push(format!("macrovix_exec_cmd_{tag}_{nanos}"));
+        // Process id + nanosecond timestamp: unique across concurrently running test binaries.
+        dir.push(format!(
+            "macrovix_exec_cmd_{tag}_{}_{nanos}",
+            std::process::id()
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         let store = macrovix_database::Store::open(&dir.join("studio.sqlite3"))
             .await
@@ -2449,6 +2455,385 @@ mod tests {
             execution_state: Mutex::new(ExecutionHostState::default()),
         };
         (studio, dir, proj_id)
+    }
+
+    /// Fresh disposable directory whose name carries the process id and a nanosecond
+    /// timestamp, so concurrently running test binaries cannot collide on it.
+    fn disposable_test_dir(name_prefix: &str) -> std::path::PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("{name_prefix}_{}_{}", std::process::id(), nanos));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Resources a disposable test owns and that must be released even if the test panics.
+    #[derive(Clone, Default)]
+    pub(crate) struct TestResources(std::rc::Rc<std::cell::RefCell<ResourceList>>);
+
+    #[derive(Default)]
+    struct ResourceList {
+        dirs: Vec<PathBuf>,
+        pools: Vec<sqlx::SqlitePool>,
+    }
+
+    impl TestResources {
+        /// Registers a directory for removal when the test ends.
+        pub(crate) fn own_dir(&self, dir: PathBuf) {
+            self.0.borrow_mut().dirs.push(dir);
+        }
+
+        /// Registers a SQLite pool for closure when the test ends. sqlx only closes
+        /// connections through `Pool::close().await`; a pool dropped during unwinding leaves
+        /// `studio.sqlite3` open for the rest of the process, which keeps its directory
+        /// undeletable on Windows.
+        pub(crate) fn own_pool(&self, pool: &sqlx::SqlitePool) {
+            self.0.borrow_mut().pools.push(pool.clone());
+        }
+    }
+
+    /// Runs an async test body on a current-thread runtime and releases everything the body
+    /// registered even when it panics: pools are closed, directories are removed, and only
+    /// then is the panic resumed so the harness still reports the failure.
+    pub(crate) fn run_disposable_test<F, Fut>(body: F)
+    where
+        F: FnOnce(TestResources) -> Fut,
+        Fut: std::future::Future<Output = ()>,
+    {
+        let resources = TestResources::default();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            rt.block_on(body(resources.clone()));
+        }));
+        let resource_list = std::mem::take(&mut *resources.0.borrow_mut());
+        let ResourceList { dirs, pools } = resource_list;
+        rt.block_on(async {
+            for pool in &pools {
+                pool.close().await;
+            }
+        });
+        for dir in &dirs {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        if let Err(payload) = outcome {
+            std::panic::resume_unwind(payload);
+        }
+    }
+
+    /// Readiness budget for `worker_owner_helper.exe`. The unoptimized test-profile helper
+    /// must verify the pinned executable hash before it can spawn its worker, which costs
+    /// ~8.3 s of CPU for the 100 MB `node.exe`. Measured publication latency: 8.2-11.4 s on
+    /// an idle host, ~10 s inside the concurrent Studio suite, 29.6 s with the helper sharing
+    /// one core with two busy threads and 55.3 s with five. The previous 15 s budget left
+    /// under 1.8x headroom and expired under concurrent regression load. 90 s keeps >= 1.6x
+    /// headroom over the harshest observed contention (>= 7.9x over the idle worst case)
+    /// while still bounding a hung helper; the wait ends as soon as readiness is published.
+    pub(crate) const OWNER_HELPER_READY_TIMEOUT: Duration = Duration::from_secs(90);
+
+    /// Owner helper process owned by a test. Dropping it without an explicit wait kills
+    /// the helper, so a failed assertion can never leak it or, through Job Object
+    /// `KILL_ON_JOB_CLOSE`, its worker and descendant processes.
+    pub(crate) struct OwnerHelperChild(pub(crate) std::process::Child);
+
+    impl std::ops::Deref for OwnerHelperChild {
+        type Target = std::process::Child;
+
+        fn deref(&self) -> &Self::Target {
+            &self.0
+        }
+    }
+
+    impl std::ops::DerefMut for OwnerHelperChild {
+        fn deref_mut(&mut self) -> &mut Self::Target {
+            &mut self.0
+        }
+    }
+
+    impl Drop for OwnerHelperChild {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// Spawns a test-only owner helper with captured stdio so that a premature exit can be
+    /// reported together with its exit code, stdout and stderr.
+    pub(crate) fn spawn_owner_helper(helper_exe: &Path, args: &[&Path]) -> OwnerHelperChild {
+        let mut command = std::process::Command::new(helper_exe);
+        for arg in args {
+            command.arg(arg);
+        }
+        OwnerHelperChild(
+            command
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .expect("spawn owner helper"),
+        )
+    }
+
+    enum ReadyFile {
+        Absent,
+        Incomplete,
+        Published(serde_json::Value),
+    }
+
+    /// Reads a readiness file without ever accepting a partial publication. Helpers publish
+    /// by atomic rename; anything that exists but is not yet a complete JSON object (or is
+    /// transiently unreadable) is treated as not ready.
+    fn read_ready_file(ready_file: &Path) -> ReadyFile {
+        let Ok(text) = std::fs::read_to_string(ready_file) else {
+            return ReadyFile::Absent;
+        };
+        match serde_json::from_str::<serde_json::Value>(&text) {
+            Ok(value) if value.is_object() => ReadyFile::Published(value),
+            _ => ReadyFile::Incomplete,
+        }
+    }
+
+    /// Drains the helper's captured stdout/stderr. Only called once the helper has exited
+    /// and its worker tree has been reaped, so every write end of both pipes is closed.
+    pub(crate) fn owner_helper_output(child: &mut OwnerHelperChild) -> (String, String) {
+        const CAP: u64 = 8_192;
+        let mut stdout = String::new();
+        let mut stderr = String::new();
+        if let Some(mut pipe) = child.stdout.take() {
+            let mut capped: Box<dyn std::io::Read> = Box::new(std::io::Read::take(&mut pipe, CAP));
+            let _ = capped.read_to_string(&mut stdout);
+        }
+        if let Some(mut pipe) = child.stderr.take() {
+            let mut capped: Box<dyn std::io::Read> = Box::new(std::io::Read::take(&mut pipe, CAP));
+            let _ = capped.read_to_string(&mut stderr);
+        }
+        (stdout, stderr)
+    }
+
+    /// Bounded readiness wait for a test-owned owner helper.
+    ///
+    /// Never reads the readiness file unconditionally: a premature helper exit is reported
+    /// with its exit code and captured output, an incomplete publication (helpers publish
+    /// by atomic rename) is tolerated until the deadline, and an expired deadline terminates
+    /// the helper and reports its exit state, output and the elapsed startup time. The
+    /// helper is always reaped before an error is returned, so nothing outlives the test.
+    pub(crate) async fn try_await_owner_helper_ready(
+        helper: &mut OwnerHelperChild,
+        ready_file: &Path,
+        timeout: Duration,
+    ) -> Result<(serde_json::Value, Duration), String> {
+        let started = std::time::Instant::now();
+        let mut incomplete_read = false;
+        loop {
+            if let Some(status) = helper.try_wait().expect("poll owner helper") {
+                let (stdout, stderr) = owner_helper_output(helper);
+                return Err(format!(
+                    "owner helper exited before publishing readiness after {:?}: {status}; \
+                     ready_file_present={}; stdout={stdout:?}; stderr={stderr:?}",
+                    started.elapsed(),
+                    ready_file.exists()
+                ));
+            }
+            match read_ready_file(ready_file) {
+                ReadyFile::Published(value) => return Ok((value, started.elapsed())),
+                ReadyFile::Incomplete => incomplete_read = true,
+                ReadyFile::Absent => {}
+            }
+            if started.elapsed() >= timeout {
+                let _ = helper.kill();
+                let status = helper.wait();
+                let (stdout, stderr) = owner_helper_output(helper);
+                return Err(format!(
+                    "owner helper did not publish readiness within {timeout:?} (elapsed {:?}); \
+                     it was still running and has been terminated: {status:?}; \
+                     ready_file_present={}; incomplete_read={incomplete_read}; \
+                     stdout={stdout:?}; stderr={stderr:?}",
+                    started.elapsed(),
+                    ready_file.exists()
+                ));
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+
+    /// [`try_await_owner_helper_ready`], failing the test with the readiness diagnostic.
+    pub(crate) async fn await_owner_helper_ready(
+        helper: &mut OwnerHelperChild,
+        ready_file: &Path,
+        timeout: Duration,
+    ) -> (serde_json::Value, Duration) {
+        try_await_owner_helper_ready(helper, ready_file, timeout)
+            .await
+            .unwrap_or_else(|diagnostic| panic!("{diagnostic}"))
+    }
+
+    /// Resolves the test-only `worker_owner_helper.exe` next to this crate's examples.
+    fn worker_owner_helper_exe() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join(r"target\debug\examples\worker_owner_helper.exe")
+    }
+
+    #[test]
+    fn readiness_file_reader_rejects_partial_publication() {
+        run_disposable_test(|res| async move {
+            let dir = disposable_test_dir("macrovix_exec_cmd_ready_partial");
+            res.own_dir(dir.clone());
+            let ready_file = dir.join("ready.json");
+            assert!(matches!(read_ready_file(&ready_file), ReadyFile::Absent));
+            std::fs::write(&ready_file, "").unwrap();
+            assert!(matches!(
+                read_ready_file(&ready_file),
+                ReadyFile::Incomplete
+            ));
+            std::fs::write(&ready_file, "{\"helperPid\":12").unwrap();
+            assert!(matches!(
+                read_ready_file(&ready_file),
+                ReadyFile::Incomplete
+            ));
+            std::fs::write(&ready_file, "[1,2]").unwrap();
+            assert!(matches!(
+                read_ready_file(&ready_file),
+                ReadyFile::Incomplete
+            ));
+            std::fs::write(&ready_file, "{\"helperPid\":12}").unwrap();
+            assert!(matches!(
+                read_ready_file(&ready_file),
+                ReadyFile::Published(_)
+            ));
+        });
+    }
+
+    #[test]
+    fn owner_helper_premature_exit_is_reported_with_code_and_output() {
+        use macrovix_execution_manager::external_worker::is_process_alive;
+
+        run_disposable_test(|res| async move {
+            let dir = disposable_test_dir("macrovix_exec_cmd_ready_exit");
+            res.own_dir(dir.clone());
+            let ready_file = dir.join("ready.json");
+            let helper_exe = worker_owner_helper_exe();
+            assert!(helper_exe.exists());
+            // An unsupported runtime makes the helper fail long before it publishes readiness.
+            let mut helper = spawn_owner_helper(
+                &helper_exe,
+                &[Path::new("unsupported"), &dir, &dir, &ready_file, &dir],
+            );
+            let diagnostic =
+                try_await_owner_helper_ready(&mut helper, &ready_file, OWNER_HELPER_READY_TIMEOUT)
+                    .await
+                    .unwrap_err();
+            assert!(
+                diagnostic.contains("exited before publishing readiness"),
+                "{diagnostic}"
+            );
+            assert!(diagnostic.contains("exit code: 101"), "{diagnostic}");
+            assert!(
+                diagnostic.contains("unsupported runtime: unsupported"),
+                "{diagnostic}"
+            );
+            assert!(!ready_file.exists());
+            assert!(!is_process_alive(helper.id()));
+        });
+    }
+
+    #[test]
+    fn owner_helper_deadline_expiry_terminates_helper_and_reports_elapsed() {
+        use macrovix_execution_manager::external_worker::is_process_alive;
+
+        run_disposable_test(|res| async move {
+            let dir = disposable_test_dir("macrovix_exec_cmd_ready_deadline");
+            res.own_dir(dir.clone());
+            let ready_file = dir.join("ready.json");
+            let helper_exe = worker_owner_helper_exe();
+            let node_mjs = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .join(r"tools\workers\synthetic-node-worker.mjs");
+            assert!(helper_exe.exists() && node_mjs.exists());
+            let mut helper = spawn_owner_helper(
+                &helper_exe,
+                &[
+                    Path::new("javascript"),
+                    &node_mjs,
+                    &dir,
+                    &ready_file,
+                    &dir.join("late.txt"),
+                ],
+            );
+            // The helper cannot verify the 100 MB node.exe and publish within this budget.
+            let diagnostic =
+                try_await_owner_helper_ready(&mut helper, &ready_file, Duration::from_millis(200))
+                    .await
+                    .unwrap_err();
+            assert!(
+                diagnostic.contains("did not publish readiness within 200ms"),
+                "{diagnostic}"
+            );
+            assert!(diagnostic.contains("has been terminated"), "{diagnostic}");
+            assert!(!ready_file.exists());
+            assert!(
+                !is_process_alive(helper.id()),
+                "an expired deadline must reap the helper"
+            );
+        });
+    }
+
+    #[test]
+    fn disposable_test_runner_releases_resources_when_the_body_panics() {
+        let observed_dir = std::rc::Rc::new(std::cell::RefCell::new(None::<PathBuf>));
+        let outcome = {
+            let observed_dir = observed_dir.clone();
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run_disposable_test(move |res| {
+                    let observed_dir = observed_dir.clone();
+                    async move {
+                        let dir = disposable_test_dir("macrovix_exec_cmd_runner_panics");
+                        res.own_dir(dir.clone());
+                        *observed_dir.borrow_mut() = Some(dir.clone());
+                        let store = macrovix_database::Store::open(&dir.join("studio.sqlite3"))
+                            .await
+                            .unwrap();
+                        res.own_pool(store.pool_handle());
+                        panic!("disposable test body failure");
+                    }
+                })
+            }))
+        };
+        let payload = outcome.expect_err("the runner must resume the body's panic");
+        assert_eq!(
+            payload.downcast_ref::<&str>(),
+            Some(&"disposable test body failure")
+        );
+        let dir = observed_dir.borrow().clone().expect("body ran");
+        assert!(
+            !dir.exists(),
+            "directory must be removed after a panicking body: {}",
+            dir.display()
+        );
+    }
+
+    /// Required non-zero process id from a readiness payload.
+    fn ready_pid(ready: &serde_json::Value, field: &str) -> u32 {
+        ready[field]
+            .as_u64()
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|pid| *pid > 0)
+            .unwrap_or_else(|| panic!("readiness JSON lacks a valid '{field}': {ready}"))
     }
 
     #[test]
@@ -2603,12 +2988,10 @@ mod tests {
         use macrovix_execution_manager::external_worker::{is_process_alive, sha256_hex_bytes};
         use std::path::Path;
 
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        rt.block_on(async {
+        run_disposable_test(|res| async move {
             let (studio, dir, proj_id) = disposable_studio("durable_recovery").await;
+            res.own_dir(dir.clone());
+            res.own_pool(studio.store.pool_handle());
             studio
                 .store
                 .set_trust(WORKSPACE, WorkspaceTrust::Trusted)
@@ -2665,28 +3048,36 @@ mod tests {
             let ready_file = work_dir.join("ready.json");
             let late_target = work_dir.join("late.txt");
 
-            let mut child = std::process::Command::new(&helper_exe)
-                .arg("dotnet")
-                .arg(&dotnet_dll)
-                .arg(&work_dir)
-                .arg(&ready_file)
-                .arg(&late_target)
-                .spawn()
-                .unwrap();
-
-            let deadline = std::time::Instant::now() + Duration::from_secs(15);
-            while !ready_file.exists() && std::time::Instant::now() < deadline {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-            let ready: serde_json::Value =
-                serde_json::from_str(&std::fs::read_to_string(&ready_file).unwrap()).unwrap();
-            let worker_pid = ready["workerPid"].as_u64().unwrap() as u32;
-            let descendant_pid = ready["descendantPid"].as_u64().unwrap() as u32;
+            let mut helper = spawn_owner_helper(
+                &helper_exe,
+                &[
+                    Path::new("dotnet"),
+                    &dotnet_dll,
+                    &work_dir,
+                    &ready_file,
+                    &late_target,
+                ],
+            );
+            let (ready, startup_elapsed) =
+                await_owner_helper_ready(&mut helper, &ready_file, OWNER_HELPER_READY_TIMEOUT)
+                    .await;
+            assert_eq!(
+                ready_pid(&ready, "helperPid"),
+                helper.id(),
+                "readiness must be published by the owner helper this test spawned"
+            );
+            let worker_pid = ready_pid(&ready, "workerPid");
+            let descendant_pid = ready_pid(&ready, "descendantPid");
             assert!(is_process_alive(worker_pid) && is_process_alive(descendant_pid));
+            eprintln!(
+                "[durable-recovery dotnet] owner helper ready after {startup_elapsed:?} \
+                 (helper={} worker={worker_pid} descendant={descendant_pid})",
+                helper.id()
+            );
 
             // 3. Abruptly kill owner helper and verify worker + descendant termination
-            child.kill().unwrap();
-            let _ = child.wait();
+            helper.kill().unwrap();
+            let _ = helper.wait();
             let kill_deadline = std::time::Instant::now() + Duration::from_secs(3);
             while (is_process_alive(worker_pid) || is_process_alive(descendant_pid))
                 && std::time::Instant::now() < kill_deadline
@@ -2699,6 +3090,7 @@ mod tests {
             let db_path = dir.join("studio.sqlite3");
             drop(studio);
             let restarted_store = macrovix_database::Store::open(&db_path).await.unwrap();
+            res.own_pool(restarted_store.pool_handle());
             let reconciled = restarted_store
                 .reconcile_interrupted_runs_on_startup(2000)
                 .await
@@ -2716,13 +3108,27 @@ mod tests {
             // 5. Fabricated / invalid recovery evidence refused
             assert!(
                 restarted_store
-                    .record_recovery_resolution(exec_id, WORKSPACE, BROKER_ACTOR, "", &"a".repeat(64), 2100)
+                    .record_recovery_resolution(
+                        exec_id,
+                        WORKSPACE,
+                        BROKER_ACTOR,
+                        "",
+                        &"a".repeat(64),
+                        2100
+                    )
                     .await
                     .is_err()
             );
             assert!(
                 restarted_store
-                    .record_recovery_resolution(exec_id, WORKSPACE, BROKER_ACTOR, "witness", "short", 2100)
+                    .record_recovery_resolution(
+                        exec_id,
+                        WORKSPACE,
+                        BROKER_ACTOR,
+                        "witness",
+                        "short",
+                        2100
+                    )
                     .await
                     .is_err()
             );
@@ -2752,7 +3158,6 @@ mod tests {
             );
 
             restarted_store.close().await;
-            let _ = std::fs::remove_dir_all(dir);
         });
     }
 
@@ -2761,12 +3166,10 @@ mod tests {
         use macrovix_execution_manager::external_worker::RetainedProcessHandle;
         use std::path::Path;
 
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        rt.block_on(async {
+        run_disposable_test(|res| async move {
             let (studio, dir, proj_id) = disposable_studio("nodejs_durable_recovery").await;
+            res.own_dir(dir.clone());
+            res.own_pool(studio.store.pool_handle());
             studio
                 .store
                 .set_trust(WORKSPACE, WorkspaceTrust::Trusted)
@@ -2821,23 +3224,31 @@ mod tests {
             let ready_file = work_dir.join("ready.json");
             let late_target = work_dir.join("late_node.txt");
 
-            let mut child = std::process::Command::new(&helper_exe)
-                .arg("javascript")
-                .arg(&node_mjs)
-                .arg(&work_dir)
-                .arg(&ready_file)
-                .arg(&late_target)
-                .spawn()
-                .unwrap();
-
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-            while !ready_file.exists() && std::time::Instant::now() < deadline {
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            }
-            let ready: serde_json::Value =
-                serde_json::from_str(&std::fs::read_to_string(&ready_file).unwrap()).unwrap();
-            let worker_pid = ready["workerPid"].as_u64().unwrap() as u32;
-            let descendant_pid = ready["descendantPid"].as_u64().unwrap() as u32;
+            let mut helper = spawn_owner_helper(
+                &helper_exe,
+                &[
+                    Path::new("javascript"),
+                    &node_mjs,
+                    &work_dir,
+                    &ready_file,
+                    &late_target,
+                ],
+            );
+            let (ready, startup_elapsed) =
+                await_owner_helper_ready(&mut helper, &ready_file, OWNER_HELPER_READY_TIMEOUT)
+                    .await;
+            assert_eq!(
+                ready_pid(&ready, "helperPid"),
+                helper.id(),
+                "readiness must be published by the owner helper this test spawned"
+            );
+            let worker_pid = ready_pid(&ready, "workerPid");
+            let descendant_pid = ready_pid(&ready, "descendantPid");
+            eprintln!(
+                "[nodejs-durable] owner helper ready after {startup_elapsed:?} \
+                 (helper={} worker={worker_pid} descendant={descendant_pid})",
+                helper.id()
+            );
 
             // Retain kernel handles before killing owner helper
             let worker_handle = RetainedProcessHandle::retain(worker_pid).unwrap();
@@ -2846,8 +3257,8 @@ mod tests {
             let desc_ctime = descendant_handle.creation_time_100ns;
 
             // 3. Abruptly kill owner helper and wait on retained handles
-            child.kill().unwrap();
-            let _ = child.wait();
+            helper.kill().unwrap();
+            let _ = helper.wait();
             let worker_exit = worker_handle
                 .wait_signalled(std::time::Duration::from_secs(3))
                 .expect("Node.js worker handle signalled");
@@ -2859,6 +3270,7 @@ mod tests {
             let db_path = dir.join("studio.sqlite3");
             drop(studio);
             let restarted = macrovix_database::Store::open(&db_path).await.unwrap();
+            res.own_pool(restarted.pool_handle());
             assert_eq!(
                 restarted
                     .reconcile_interrupted_runs_on_startup(2000)
@@ -2943,7 +3355,6 @@ mod tests {
             assert_eq!(runs[0].rpc_outcome, "UNKNOWN");
 
             restarted.close().await;
-            let _ = std::fs::remove_dir_all(dir);
         });
     }
 

@@ -451,8 +451,429 @@ impl Store {
         .await?
         .rows_affected();
 
+        let interrupted_builds = sqlx::query(
+            "UPDATE build_runs
+             SET lifecycle = 'unknown', recovery_required = 1,
+                 error_message = 'C# build was running when application terminated.',
+                 updated_at = ?
+             WHERE lifecycle = 'running'",
+        )
+        .bind(updated_at)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+
+        let queued_builds = sqlx::query(
+            "UPDATE build_runs
+             SET lifecycle = 'cancelled', recovery_required = 0,
+                 error_message = 'C# build had not been dispatched before restart.',
+                 updated_at = ?
+             WHERE lifecycle = 'queued'",
+        )
+        .bind(updated_at)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+
         tx.commit().await?;
-        Ok(interrupted_running + pre_dispatch)
+        Ok(interrupted_running + pre_dispatch + interrupted_builds + queued_builds)
+    }
+
+    pub async fn unresolved_build_recovery_runs(
+        &self,
+        workspace_id: &str,
+    ) -> Result<Vec<BuildRunRecord>, StoreError> {
+        let rows = sqlx::query_as::<_, BuildRunRecord>(
+            "SELECT build_id, actor, workspace_id, project_id, grant_id, consent_id,
+                    assembly_name, target_framework, source_revision, csproj_sha256,
+                    staging_dir_name, lifecycle, dll_sha256, runtimeconfig_sha256, deps_sha256,
+                    recovery_required, error_message, created_at, updated_at
+             FROM build_runs
+             WHERE workspace_id = ?
+               AND (
+                   recovery_required = 1
+                   OR (
+                       lifecycle = 'unknown'
+                       AND NOT EXISTS (
+                           SELECT 1 FROM build_recovery_resolutions r
+                           WHERE r.build_id = build_runs.build_id
+                       )
+                   )
+               )
+             ORDER BY created_at DESC",
+        )
+        .bind(workspace_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    pub async fn get_build_run(
+        &self,
+        build_id: &str,
+    ) -> Result<Option<BuildRunRecord>, StoreError> {
+        let row = sqlx::query_as::<_, BuildRunRecord>(
+            "SELECT build_id, actor, workspace_id, project_id, grant_id, consent_id,
+                    assembly_name, target_framework, source_revision, csproj_sha256,
+                    staging_dir_name, lifecycle, dll_sha256, runtimeconfig_sha256, deps_sha256,
+                    recovery_required, error_message, created_at, updated_at
+             FROM build_runs
+             WHERE build_id = ?",
+        )
+        .bind(build_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row)
+    }
+
+    pub async fn list_build_runs(
+        &self,
+        workspace_id: &str,
+        actor: &str,
+        limit: i64,
+    ) -> Result<Vec<BuildRunRecord>, StoreError> {
+        let capped = limit.clamp(1, MAX_DB_HISTORY_RUNS);
+        let rows = sqlx::query_as::<_, BuildRunRecord>(
+            "SELECT build_id, actor, workspace_id, project_id, grant_id, consent_id,
+                    assembly_name, target_framework, source_revision, csproj_sha256,
+                    staging_dir_name, lifecycle, dll_sha256, runtimeconfig_sha256, deps_sha256,
+                    recovery_required, error_message, created_at, updated_at
+             FROM build_runs
+             WHERE workspace_id = ? AND actor = ?
+             ORDER BY created_at DESC, rowid DESC
+             LIMIT ?",
+        )
+        .bind(workspace_id)
+        .bind(actor)
+        .bind(capped)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    pub async fn record_build_process_witness(
+        &self,
+        build_id: &str,
+        step: &str,
+        root_pid: u32,
+        creation_time_100ns: u64,
+        observed_at: i64,
+    ) -> Result<i64, StoreError> {
+        self.record_build_process_witness_with_containment(
+            build_id,
+            step,
+            root_pid,
+            creation_time_100ns,
+            None,
+            None,
+            None,
+            observed_at,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn record_build_process_witness_with_containment(
+        &self,
+        build_id: &str,
+        step: &str,
+        root_pid: u32,
+        creation_time_100ns: u64,
+        containment_instance_id: Option<&str>,
+        watchdog_pid: Option<u32>,
+        watchdog_creation_time_100ns: Option<u64>,
+        observed_at: i64,
+    ) -> Result<i64, StoreError> {
+        if root_pid == 0 || creation_time_100ns == 0 {
+            return Err(
+                "build process witness requires non-zero root_pid and creation_time_100ns".into(),
+            );
+        }
+        let id = sqlx::query(
+            "INSERT INTO build_process_witnesses(
+                build_id, step, root_pid, creation_time_100ns, containment_kind,
+                containment_instance_id, watchdog_pid, watchdog_creation_time_100ns, observed_at
+             ) VALUES (?, ?, ?, ?, 'windows_job_object_kill_on_close', ?, ?, ?, ?)",
+        )
+        .bind(build_id)
+        .bind(step)
+        .bind(i64::from(root_pid))
+        .bind(creation_time_100ns as i64)
+        .bind(containment_instance_id)
+        .bind(watchdog_pid.map(i64::from))
+        .bind(watchdog_creation_time_100ns.map(|t| t as i64))
+        .bind(observed_at)
+        .execute(&self.pool)
+        .await?
+        .last_insert_rowid();
+        Ok(id)
+    }
+
+    pub async fn finalize_build_process_witness(
+        &self,
+        witness_id: i64,
+        exited_at: i64,
+        exit_code: u32,
+        quiescence_proven: bool,
+        remaining_active_processes: u32,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "UPDATE build_process_witnesses
+             SET exited_at = ?, exit_code = ?, quiescence_proven = ?, remaining_active_processes = ?
+             WHERE witness_id = ?",
+        )
+        .bind(exited_at)
+        .bind(i64::from(exit_code))
+        .bind(i64::from(quiescence_proven))
+        .bind(i64::from(remaining_active_processes))
+        .bind(witness_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn list_build_process_witnesses(
+        &self,
+        build_id: &str,
+    ) -> Result<Vec<BuildProcessWitnessRecord>, StoreError> {
+        let rows = sqlx::query_as::<_, BuildProcessWitnessRecord>(
+            "SELECT witness_id, build_id, step, root_pid, creation_time_100ns,
+                    containment_kind, containment_instance_id, watchdog_pid,
+                    watchdog_creation_time_100ns, observed_at, exited_at, exit_code,
+                    quiescence_proven, remaining_active_processes
+             FROM build_process_witnesses
+             WHERE build_id = ?
+             ORDER BY witness_id ASC",
+        )
+        .bind(build_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn record_live_job_object_quiescence(
+        &self,
+        build_id: &str,
+        step: &str,
+        containment_instance_id: &str,
+        owner_pid: u32,
+        owner_creation_time_100ns: u64,
+        watchdog_pid: u32,
+        watchdog_creation_time_100ns: u64,
+        worker_pid: u32,
+        worker_creation_time_100ns: u64,
+        observed_at: i64,
+    ) -> Result<(), StoreError> {
+        if build_id.trim().is_empty()
+            || containment_instance_id.trim().is_empty()
+            || owner_pid == 0
+            || owner_creation_time_100ns == 0
+            || watchdog_pid == 0
+            || watchdog_creation_time_100ns == 0
+        {
+            return Err("invalid live job object quiescence parameters".into());
+        }
+        let evidence_source = "live_job_object";
+        let canonical = format!(
+            "v1|{build_id}|{step}|{containment_instance_id}|{owner_pid}|{owner_creation_time_100ns}|{watchdog_pid}|{watchdog_creation_time_100ns}|{worker_pid}|{worker_creation_time_100ns}|0|1|{evidence_source}|{observed_at}"
+        );
+        let digest = sha256_hex_db(canonical.as_bytes());
+        let quiescence_id = format!("q_{containment_instance_id}_{observed_at}");
+        sqlx::query(
+            "INSERT OR IGNORE INTO build_watchdog_quiescence(
+                quiescence_id, build_id, step, containment_instance_id,
+                owner_pid, owner_creation_time_100ns,
+                watchdog_pid, watchdog_creation_time_100ns,
+                worker_pid, worker_creation_time_100ns,
+                active_processes, quiescence_proven,
+                evidence_source, evidence_format_version, observed_at, evidence_digest
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, 1, ?, ?)",
+        )
+        .bind(&quiescence_id)
+        .bind(build_id)
+        .bind(step)
+        .bind(containment_instance_id)
+        .bind(i64::from(owner_pid))
+        .bind(owner_creation_time_100ns as i64)
+        .bind(i64::from(watchdog_pid))
+        .bind(watchdog_creation_time_100ns as i64)
+        .bind(i64::from(worker_pid))
+        .bind(worker_creation_time_100ns as i64)
+        .bind(evidence_source)
+        .bind(observed_at)
+        .bind(&digest)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn list_build_watchdog_quiescence(
+        &self,
+        build_id: &str,
+    ) -> Result<Vec<BuildWatchdogQuiescenceRecord>, StoreError> {
+        let rows = sqlx::query_as::<_, BuildWatchdogQuiescenceRecord>(
+            "SELECT quiescence_id, build_id, step, containment_instance_id,
+                    owner_pid, owner_creation_time_100ns,
+                    watchdog_pid, watchdog_creation_time_100ns,
+                    worker_pid, worker_creation_time_100ns,
+                    active_processes, quiescence_proven,
+                    evidence_source, evidence_format_version, observed_at, evidence_digest
+             FROM build_watchdog_quiescence
+             WHERE build_id = ?
+             ORDER BY observed_at ASC, quiescence_id ASC",
+        )
+        .bind(build_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    pub async fn get_build_recovery_resolution(
+        &self,
+        build_id: &str,
+    ) -> Result<Option<BuildRecoveryResolutionRecord>, StoreError> {
+        let row = sqlx::query_as::<_, BuildRecoveryResolutionRecord>(
+            "SELECT resolution_id, build_id, workspace_id, project_id, execution_identity,
+                    actor, evidence_kind, evidence_format_version, evidence_digest,
+                    containment_mechanism, root_pid, creation_time_100ns,
+                    remaining_active_processes, quiescence_proven, observed_at, resolved_at
+             FROM build_recovery_resolutions
+             WHERE build_id = ?",
+        )
+        .bind(build_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row)
+    }
+
+    /// Atomically validate and record a backend-verified build recovery resolution.
+    /// Preserves the historical build lifecycle (`unknown` / `cancelled`) while clearing
+    /// `recovery_required` only after inserting an immutable `build_recovery_resolutions` row.
+    pub async fn record_build_recovery_resolution(
+        &self,
+        evidence: &VerifiedBuildRecoveryEvidence,
+        actor: &str,
+        resolved_at: i64,
+    ) -> Result<(), StoreError> {
+        if actor.trim().is_empty() {
+            return Err("valid resolving actor required".into());
+        }
+        let mut tx = self.pool.begin().await?;
+        let row = sqlx::query_as::<_, BuildRunRecord>(
+            "SELECT build_id, actor, workspace_id, project_id, grant_id, consent_id,
+                    assembly_name, target_framework, source_revision, csproj_sha256,
+                    staging_dir_name, lifecycle, dll_sha256, runtimeconfig_sha256, deps_sha256,
+                    recovery_required, error_message, created_at, updated_at
+             FROM build_runs
+             WHERE build_id = ?",
+        )
+        .bind(&evidence.build_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or("build_id not found for recovery resolution")?;
+
+        if row.workspace_id != evidence.workspace_id || row.project_id != evidence.project_id {
+            return Err("build recovery workspace/project mismatch".into());
+        }
+        if row.actor != actor {
+            return Err("build recovery actor mismatch".into());
+        }
+        if !row.recovery_required && row.lifecycle != "unknown" {
+            return Err("build does not require recovery".into());
+        }
+
+        let existing: Option<String> = sqlx::query_scalar(
+            "SELECT resolution_id FROM build_recovery_resolutions WHERE build_id = ?",
+        )
+        .bind(&evidence.build_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if existing.is_some() {
+            return Err("build recovery already resolved".into());
+        }
+
+        let witness_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM build_process_witnesses WHERE build_id = ?")
+                .bind(&evidence.build_id)
+                .fetch_one(&mut *tx)
+                .await?;
+
+        if evidence.evidence_kind == "pre_spawn_no_worker_dispatched" {
+            if witness_count > 0 {
+                return Err(
+                    "cannot resolve with pre_spawn_no_worker_dispatched when worker witnesses exist"
+                        .into(),
+                );
+            }
+        } else if witness_count > 0 {
+            let unverified_witnesses: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*)
+                 FROM build_process_witnesses w
+                 WHERE w.build_id = ?
+                   AND NOT EXISTS (
+                       SELECT 1 FROM build_watchdog_quiescence q
+                       WHERE q.build_id = w.build_id
+                         AND q.containment_instance_id = w.containment_instance_id
+                         AND q.quiescence_proven = 1
+                         AND q.active_processes = 0
+                   )",
+            )
+            .bind(&evidence.build_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if unverified_witnesses > 0 {
+                return Err(
+                    "all dispatched build containment instances require verified watchdog quiescence before recovery clearance"
+                        .into(),
+                );
+            }
+        }
+
+        sqlx::query(
+            "INSERT INTO build_recovery_resolutions(
+                resolution_id, build_id, workspace_id, project_id, execution_identity,
+                actor, evidence_kind, evidence_format_version, evidence_digest,
+                containment_mechanism, root_pid, creation_time_100ns,
+                remaining_active_processes, quiescence_proven, observed_at, resolved_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?)",
+        )
+        .bind(&evidence.resolution_id)
+        .bind(&evidence.build_id)
+        .bind(&evidence.workspace_id)
+        .bind(&evidence.project_id)
+        .bind(&evidence.execution_identity)
+        .bind(actor)
+        .bind(&evidence.evidence_kind)
+        .bind(evidence.evidence_format_version)
+        .bind(&evidence.evidence_digest)
+        .bind(&evidence.containment_mechanism)
+        .bind(evidence.root_pid.map(i64::from))
+        .bind(evidence.creation_time_100ns.map(|t| t as i64))
+        .bind(evidence.observed_at)
+        .bind(resolved_at)
+        .execute(&mut *tx)
+        .await?;
+
+        let updated = sqlx::query(
+            "UPDATE build_runs
+             SET recovery_required = 0, updated_at = ?
+             WHERE build_id = ? AND workspace_id = ? AND project_id = ? AND actor = ?",
+        )
+        .bind(resolved_at)
+        .bind(&evidence.build_id)
+        .bind(&evidence.workspace_id)
+        .bind(&evidence.project_id)
+        .bind(actor)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if updated != 1 {
+            return Err("failed to update build_runs recovery_required flag".into());
+        }
+
+        tx.commit().await?;
+        Ok(())
     }
 
     pub async fn unresolved_recovery_runs(
@@ -829,6 +1250,451 @@ pub struct RuntimeConsentConsumeRequest<'a> {
     pub session_id: &'a str,
     pub generation: i64,
     pub now_epoch_ms: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct BuildRunRecord {
+    pub build_id: String,
+    pub actor: String,
+    pub workspace_id: String,
+    pub project_id: String,
+    pub grant_id: i64,
+    pub consent_id: String,
+    pub assembly_name: String,
+    pub target_framework: String,
+    pub source_revision: String,
+    pub csproj_sha256: String,
+    pub staging_dir_name: Option<String>,
+    pub lifecycle: String,
+    pub dll_sha256: Option<String>,
+    pub runtimeconfig_sha256: Option<String>,
+    pub deps_sha256: Option<String>,
+    pub recovery_required: bool,
+    pub error_message: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct BuildProcessWitnessRecord {
+    pub witness_id: i64,
+    pub build_id: String,
+    pub step: String,
+    pub root_pid: u32,
+    pub creation_time_100ns: u64,
+    pub containment_kind: String,
+    pub containment_instance_id: Option<String>,
+    pub watchdog_pid: Option<u32>,
+    pub watchdog_creation_time_100ns: Option<u64>,
+    pub observed_at: i64,
+    pub exited_at: Option<i64>,
+    pub exit_code: Option<i64>,
+    pub quiescence_proven: bool,
+    pub remaining_active_processes: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct BuildWatchdogQuiescenceRecord {
+    pub quiescence_id: String,
+    pub build_id: String,
+    pub step: String,
+    pub containment_instance_id: String,
+    pub owner_pid: u32,
+    pub owner_creation_time_100ns: u64,
+    pub watchdog_pid: u32,
+    pub watchdog_creation_time_100ns: u64,
+    pub worker_pid: u32,
+    pub worker_creation_time_100ns: u64,
+    pub active_processes: u32,
+    pub quiescence_proven: bool,
+    pub evidence_source: String,
+    pub evidence_format_version: i64,
+    pub observed_at: i64,
+    pub evidence_digest: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct BuildRecoveryResolutionRecord {
+    pub resolution_id: String,
+    pub build_id: String,
+    pub workspace_id: String,
+    pub project_id: String,
+    pub execution_identity: String,
+    pub actor: String,
+    pub evidence_kind: String,
+    pub evidence_format_version: i64,
+    pub evidence_digest: String,
+    pub containment_mechanism: String,
+    pub root_pid: Option<i64>,
+    pub creation_time_100ns: Option<i64>,
+    pub remaining_active_processes: i64,
+    pub quiescence_proven: bool,
+    pub observed_at: i64,
+    pub resolved_at: i64,
+}
+
+/// Backend-verified build recovery evidence with a private construction boundary.
+/// Unverified or frontend-supplied digests cannot construct this type.
+#[derive(Debug, Clone)]
+pub struct VerifiedBuildRecoveryEvidence {
+    resolution_id: String,
+    build_id: String,
+    workspace_id: String,
+    project_id: String,
+    execution_identity: String,
+    evidence_kind: String,
+    evidence_format_version: i64,
+    evidence_digest: String,
+    containment_mechanism: String,
+    root_pid: Option<u32>,
+    creation_time_100ns: Option<u64>,
+    observed_at: i64,
+}
+
+fn sha256_hex_db(data: &[u8]) -> String {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2,
+    ];
+    let mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
+    ];
+    let bit_len = (data.len() as u64) * 8;
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while (msg.len() % 64) != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+    for chunk in msg.as_chunks::<64>().0 {
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([
+                chunk[i * 4],
+                chunk[i * 4 + 1],
+                chunk[i * 4 + 2],
+                chunk[i * 4 + 3],
+            ]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let t1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(t1);
+            d = c;
+            c = b;
+            b = a;
+            a = t1.wrapping_add(t2);
+        }
+        for (slot, delta) in h.iter_mut().zip([a, b, c, d, e, f, g, hh]) {
+            *slot = slot.wrapping_add(delta);
+        }
+    }
+    h.iter().map(|v| format!("{v:08X}")).collect()
+}
+
+impl VerifiedBuildRecoveryEvidence {
+    #[allow(clippy::too_many_arguments)]
+    fn build_canonical(
+        resolution_id: String,
+        build_id: String,
+        workspace_id: String,
+        project_id: String,
+        execution_identity: String,
+        evidence_kind: &'static str,
+        containment_mechanism: String,
+        root_pid: Option<u32>,
+        creation_time_100ns: Option<u64>,
+        observed_at: i64,
+        detail: &str,
+    ) -> Result<Self, StoreError> {
+        if resolution_id.trim().is_empty()
+            || build_id.trim().is_empty()
+            || workspace_id.trim().is_empty()
+            || project_id.trim().is_empty()
+            || execution_identity.trim().is_empty()
+            || containment_mechanism.trim().is_empty()
+            || observed_at <= 0
+        {
+            return Err("invalid recovery evidence metadata".into());
+        }
+        let canonical = format!(
+            "v=1\nresolution_id={resolution_id}\nbuild_id={build_id}\nworkspace_id={workspace_id}\nproject_id={project_id}\nexecution_identity={execution_identity}\nevidence_kind={evidence_kind}\ncontainment_mechanism={containment_mechanism}\nroot_pid={}\ncreation_time_100ns={}\nobserved_at={observed_at}\ndetail={detail}\n",
+            root_pid.unwrap_or(0),
+            creation_time_100ns.unwrap_or(0),
+        );
+        let evidence_digest = sha256_hex_db(canonical.as_bytes());
+        Ok(Self {
+            resolution_id,
+            build_id,
+            workspace_id,
+            project_id,
+            execution_identity,
+            evidence_kind: evidence_kind.to_string(),
+            evidence_format_version: 1,
+            evidence_digest,
+            containment_mechanism,
+            root_pid,
+            creation_time_100ns,
+            observed_at,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_job_object_witness(
+        resolution_id: String,
+        build_id: String,
+        workspace_id: String,
+        project_id: String,
+        execution_identity: String,
+        root_pid: u32,
+        creation_time_100ns: u64,
+        remaining_active_processes: u32,
+        quiescence_proven: bool,
+        observed_at: i64,
+    ) -> Result<Self, StoreError> {
+        if !quiescence_proven
+            || remaining_active_processes != 0
+            || root_pid == 0
+            || creation_time_100ns == 0
+        {
+            return Err("Job Object witness has not proven quiescence".into());
+        }
+        Self::build_canonical(
+            resolution_id,
+            build_id,
+            workspace_id,
+            project_id,
+            execution_identity,
+            "job_object_quiescence_witness",
+            "windows_job_object_kill_on_close".to_string(),
+            Some(root_pid),
+            Some(creation_time_100ns),
+            observed_at,
+            "remaining_active_processes=0;quiescence_proven=true",
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_watchdog_quiescence(
+        resolution_id: String,
+        build_id: String,
+        workspace_id: String,
+        project_id: String,
+        execution_identity: String,
+        root_pid: u32,
+        creation_time_100ns: u64,
+        quiescence_records: &[BuildWatchdogQuiescenceRecord],
+        observed_at: i64,
+    ) -> Result<Self, StoreError> {
+        if quiescence_records.is_empty()
+            || root_pid == 0
+            || creation_time_100ns == 0
+            || quiescence_records.iter().any(|r| {
+                r.build_id != build_id
+                    || !r.quiescence_proven
+                    || r.active_processes != 0
+                    || (r.evidence_source != "live_job_object"
+                        && r.evidence_source != "watchdog_job_object")
+                    || r.evidence_digest.len() != 64
+            })
+        {
+            return Err("verified watchdog quiescence evidence required".into());
+        }
+        let summary = quiescence_records
+            .iter()
+            .map(|r| {
+                format!(
+                    "{}:{}:{}",
+                    r.step, r.containment_instance_id, r.evidence_digest
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(";");
+        Self::build_canonical(
+            resolution_id,
+            build_id,
+            workspace_id,
+            project_id,
+            execution_identity,
+            "job_object_quiescence_witness",
+            "windows_job_object_watchdog".to_string(),
+            Some(root_pid),
+            Some(creation_time_100ns),
+            observed_at,
+            &summary,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_pre_spawn_absence(
+        resolution_id: String,
+        build_id: String,
+        workspace_id: String,
+        project_id: String,
+        execution_identity: String,
+        observed_at: i64,
+        staging_absent_confirmed: bool,
+    ) -> Result<Self, StoreError> {
+        if !staging_absent_confirmed {
+            return Err("pre-spawn recovery requires confirmed absence of staging directory and worker dispatch".into());
+        }
+        Self::build_canonical(
+            resolution_id,
+            build_id,
+            workspace_id,
+            project_id,
+            execution_identity,
+            "pre_spawn_no_worker_dispatched",
+            "windows_job_object_kill_on_close".to_string(),
+            None,
+            None,
+            observed_at,
+            "witnesses=0;staging_absent=true",
+        )
+    }
+
+    pub fn resolution_id(&self) -> &str {
+        &self.resolution_id
+    }
+
+    pub fn build_id(&self) -> &str {
+        &self.build_id
+    }
+
+    pub fn evidence_kind(&self) -> &str {
+        &self.evidence_kind
+    }
+
+    pub fn evidence_digest(&self) -> &str {
+        &self.evidence_digest
+    }
+}
+
+impl<'r> FromRow<'r, SqliteRow> for BuildRunRecord {
+    fn from_row(row: &'r SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            build_id: row.try_get("build_id")?,
+            actor: row.try_get("actor")?,
+            workspace_id: row.try_get("workspace_id")?,
+            project_id: row.try_get("project_id")?,
+            grant_id: row.try_get("grant_id")?,
+            consent_id: row.try_get("consent_id")?,
+            assembly_name: row.try_get("assembly_name")?,
+            target_framework: row.try_get("target_framework")?,
+            source_revision: row.try_get("source_revision")?,
+            csproj_sha256: row.try_get("csproj_sha256")?,
+            staging_dir_name: row.try_get("staging_dir_name")?,
+            lifecycle: row.try_get("lifecycle")?,
+            dll_sha256: row.try_get("dll_sha256")?,
+            runtimeconfig_sha256: row.try_get("runtimeconfig_sha256")?,
+            deps_sha256: row.try_get("deps_sha256")?,
+            recovery_required: row.try_get::<i64, _>("recovery_required")? != 0,
+            error_message: row.try_get("error_message")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
+}
+
+impl<'r> FromRow<'r, SqliteRow> for BuildProcessWitnessRecord {
+    fn from_row(row: &'r SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            witness_id: row.try_get("witness_id")?,
+            build_id: row.try_get("build_id")?,
+            step: row.try_get("step")?,
+            root_pid: row.try_get::<i64, _>("root_pid")? as u32,
+            creation_time_100ns: row.try_get::<i64, _>("creation_time_100ns")? as u64,
+            containment_kind: row.try_get("containment_kind")?,
+            containment_instance_id: row.try_get("containment_instance_id")?,
+            watchdog_pid: row
+                .try_get::<Option<i64>, _>("watchdog_pid")?
+                .map(|v| v as u32),
+            watchdog_creation_time_100ns: row
+                .try_get::<Option<i64>, _>("watchdog_creation_time_100ns")?
+                .map(|v| v as u64),
+            observed_at: row.try_get("observed_at")?,
+            exited_at: row.try_get("exited_at")?,
+            exit_code: row.try_get("exit_code")?,
+            quiescence_proven: row.try_get::<i64, _>("quiescence_proven")? != 0,
+            remaining_active_processes: row.try_get("remaining_active_processes")?,
+        })
+    }
+}
+
+impl<'r> FromRow<'r, SqliteRow> for BuildWatchdogQuiescenceRecord {
+    fn from_row(row: &'r SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            quiescence_id: row.try_get("quiescence_id")?,
+            build_id: row.try_get("build_id")?,
+            step: row.try_get("step")?,
+            containment_instance_id: row.try_get("containment_instance_id")?,
+            owner_pid: row.try_get::<i64, _>("owner_pid")? as u32,
+            owner_creation_time_100ns: row.try_get::<i64, _>("owner_creation_time_100ns")? as u64,
+            watchdog_pid: row.try_get::<i64, _>("watchdog_pid")? as u32,
+            watchdog_creation_time_100ns: row.try_get::<i64, _>("watchdog_creation_time_100ns")?
+                as u64,
+            worker_pid: row.try_get::<i64, _>("worker_pid")? as u32,
+            worker_creation_time_100ns: row.try_get::<i64, _>("worker_creation_time_100ns")? as u64,
+            active_processes: row.try_get::<i64, _>("active_processes")? as u32,
+            quiescence_proven: row.try_get::<i64, _>("quiescence_proven")? != 0,
+            evidence_source: row.try_get("evidence_source")?,
+            evidence_format_version: row.try_get("evidence_format_version")?,
+            observed_at: row.try_get("observed_at")?,
+            evidence_digest: row.try_get("evidence_digest")?,
+        })
+    }
+}
+
+impl<'r> FromRow<'r, SqliteRow> for BuildRecoveryResolutionRecord {
+    fn from_row(row: &'r SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            resolution_id: row.try_get("resolution_id")?,
+            build_id: row.try_get("build_id")?,
+            workspace_id: row.try_get("workspace_id")?,
+            project_id: row.try_get("project_id")?,
+            execution_identity: row.try_get("execution_identity")?,
+            actor: row.try_get("actor")?,
+            evidence_kind: row.try_get("evidence_kind")?,
+            evidence_format_version: row.try_get("evidence_format_version")?,
+            evidence_digest: row.try_get("evidence_digest")?,
+            containment_mechanism: row.try_get("containment_mechanism")?,
+            root_pid: row.try_get("root_pid")?,
+            creation_time_100ns: row.try_get("creation_time_100ns")?,
+            remaining_active_processes: row.try_get("remaining_active_processes")?,
+            quiescence_proven: row.try_get::<i64, _>("quiescence_proven")? != 0,
+            observed_at: row.try_get("observed_at")?,
+            resolved_at: row.try_get("resolved_at")?,
+        })
+    }
 }
 
 impl<'r> FromRow<'r, SqliteRow> for ExecutionRunRecord {

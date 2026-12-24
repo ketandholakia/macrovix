@@ -11,7 +11,9 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-pub const EXTERNAL_BATCH_ENABLED: bool = true;
+/// Production batch dispatch remains disabled until durable per-item consent,
+/// shared concurrency control, and restart recovery are implemented and qualified.
+pub const EXTERNAL_BATCH_ENABLED: bool = false;
 pub const MAX_EXTERNAL_BATCH_CONCURRENCY: usize = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

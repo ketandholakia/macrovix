@@ -1,6 +1,6 @@
 # Phase 5 — Professional runtimes and debugging checklist
 
-Status: **IN PROGRESS** (`T5-01`, `T5-02`, `T5-03`, `T5-04`, `T5-06`, `T5-07` offline/mock complete; stopped at `T5-05`, `T5-08`, and `T5-09` approval gates). Active production ACL remains **33**.
+Status: **IN PROGRESS — NOT COMPLETE**. Stages A–E have prior restricted-runtime qualification evidence; F1-R3 recovery (`0012`), F1-R4 crash/restart qualification, and F1-R5 Job Object watchdog quiescence (`0013`, `macrovix-job-watchdog.exe`, [ADR-046](adr/ADR-046.md)) are implemented and tested in the coding-agent environment (NOT SIGNED OFF). F2/F3 dispatch remains disabled. Active production ACL is exactly **47** ([ADR-045](adr/ADR-045.md)), main-window only; ACL membership is not dispatch authorization. Native gates `NQ-03b`, `NQ-07`, `NQ-08`, host NTFS hard-link / CDP acceptance, final desktop verification, and exact-final-commit clean-checkout verification remain open. ADR-044 is proposed/unapproved.
 
 ## Planning deliverables
 
@@ -15,11 +15,11 @@ Status: **IN PROGRESS** (`T5-01`, `T5-02`, `T5-03`, `T5-04`, `T5-06`, `T5-07` of
 - [x] T5-02 `crates/execution-manager` core state machine, `RuntimeProvider`, limits, and `UNKNOWN` recovery.
 - [x] T5-03 Mock runtime & deterministic mock DAP adapter.
 - [x] T5-04 Workflow-to-Runtime dispatch bridge (preview, confirmation, no auto-retry on uncertain mutation).
-- [ ] T5-05 Brokered `.NET` / `Python` / `JS` host-neutral worker adapters (**stopped — awaiting [PHASE_05_T5_05_EXTERNAL_RUNTIME_PROPOSAL.md](PHASE_05_T5_05_EXTERNAL_RUNTIME_PROPOSAL.md) approval**).
+- [ ] T5-05 Brokered `.NET` / `Python` / `JS` host-neutral worker adapters (restricted Stages B–E implemented with prior evidence; F1 final verification and remaining original runtime/debugger scope are open; see [completion matrix](PHASE_05_COMPLETION_MATRIX.md)).
 - [x] T5-06 Batch execution engine (explicit file set, collision policy, per-item results).
 - [x] T5-07 Studio Run, Batch & Debug UI panels + Monaco error/stack navigation (`apps/studio/src/execution/`).
 - [ ] T5-08 Native qualification (`MVX-0035`..`0038`, `0043`, `0045`; **stopped — awaiting [PHASE_05_T5_08_NATIVE_QUALIFICATION_PROPOSAL.md](PHASE_05_T5_08_NATIVE_QUALIFICATION_PROPOSAL.md) approval**).
-- [ ] T5-09 Proposed Tauri commands & permission-diff gate (**stopped — awaiting [PHASE_05_T5_09_PERMISSION_PROPOSAL.md](PHASE_05_T5_09_PERMISSION_PROPOSAL.md) approval**; ACL remains **33**).
-- [ ] T5-10 Real-window desktop acceptance extension.
+- [ ] T5-09 Tauri commands & permission-diff gate (47 active main-window permissions per [ADR-045](adr/ADR-045.md); F1 + F1-R3 recovery commands enabled, F2/F3 fail closed, native commands inactive; original full scope remains incomplete).
+- [ ] T5-10 Real-window desktop acceptance extension (operator passed `stage-f1-csharp-build-acceptance.mjs` **21/21** and `stage-f1-recovery-acceptance.mjs` **16/16** with exit code 0 on the Windows host; F1 remains NOT SIGNED OFF pending checkpoint commit and exact-commit clean-checkout qualification; see [F1-C closure evidence](PHASE_05_F1C_CLOSURE_EVIDENCE.md)).
 - [ ] T5-11 Full regression, interactive `verify.ps1`, and fresh-clone verification.
 - [ ] T5-12 Phase 5 exit review and closure ADR.
