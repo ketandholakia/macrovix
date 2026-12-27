@@ -79,7 +79,7 @@ try {
     Write-Output ("studio   {0} bytes | sha256 {1}" -f $studio.sizeBytes, $studio.sha256)
     Write-Output ("watchdog {0} bytes | sha256 {1}" -f $watchdog.sizeBytes, $watchdog.sha256)
 
-    $pinVerified = Test-WatchdogPin $StudioPath $watchdog.sha256
+    $pinVerified = Test-WatchdogPin $StudioExe $watchdog.sha256
     if (-not $pinVerified) {
         Write-Fail ("Watchdog trust binding mismatch: {0} does not embed the SHA-256 of {1} (production EXPECTED_WATCHDOG_SHA256). Package a Studio and watchdog produced by the same build." -f $StudioExe, $WatchdogExe)
     }

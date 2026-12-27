@@ -6,7 +6,7 @@ use macrovix_execution_manager::csharp_build::{
     BuildProcessObserver, CSharpBuildPreviewRequest, CSharpBuildService,
 };
 use macrovix_execution_manager::external_worker::{
-    WatchdogBinding, WatchdogConfig, WorkerTerminationWitness,
+    WatchdogBinding, WatchdogConfig, WatchdogSubject, WorkerTerminationWitness,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -34,8 +34,10 @@ impl BuildProcessObserver for CrashHelperObserver {
         Ok(Some(WatchdogConfig {
             executable: exe,
             expected_sha256,
-            build_id: self.build_id.clone(),
-            step: step.to_string(),
+            subject: WatchdogSubject::Build {
+                build_id: self.build_id.clone(),
+                step: step.to_string(),
+            },
             containment_instance_id: format!("cnt_{}_{}_{}", self.build_id, step, seq),
             db_path: self.db_path.clone(),
         }))

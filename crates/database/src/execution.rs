@@ -61,6 +61,100 @@ pub struct BatchItemPersistence<'a> {
     pub detail: &'a str,
 }
 
+#[derive(Debug, Clone)]
+pub struct ExternalBatchItemInit<'a> {
+    pub item_id: &'a str,
+    pub runtime: &'a str,
+    pub item_order: i64,
+    pub source_path: &'a str,
+    pub output_path: &'a str,
+}
+
+#[derive(Debug, Clone)]
+pub struct ExternalBatchItemUpdate<'a> {
+    pub batch_id: &'a str,
+    pub item_id: &'a str,
+    pub execution_id: Option<&'a str>,
+    pub consent_id: Option<&'a str>,
+    pub lifecycle: &'a str,
+    pub rpc_outcome: &'a str,
+    pub partial_completion: bool,
+    pub recovery_required: bool,
+    pub detail: &'a str,
+}
+
+#[derive(Debug, Clone)]
+pub struct BatchRunRecord {
+    pub batch_id: String,
+    pub workspace_id: String,
+    pub project_id: String,
+    pub actor: String,
+    pub runtime: String,
+    pub collision_policy: String,
+    pub max_concurrency: i64,
+    pub lifecycle: String,
+    pub halted_on_unknown: bool,
+    pub recovery_required: bool,
+    pub item_count: i64,
+    pub completed_count: i64,
+    pub failed_count: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct BatchItemRecord {
+    pub batch_id: String,
+    pub item_id: String,
+    pub runtime: String,
+    pub execution_id: Option<String>,
+    pub consent_id: Option<String>,
+    pub item_order: i64,
+    pub source_path: String,
+    pub output_path: String,
+    pub collision_policy: String,
+    pub lifecycle: String,
+    pub rpc_outcome: String,
+    pub partial_completion: bool,
+    pub recovery_required: bool,
+    pub detail: String,
+}
+
+/// Backend-verified batch recovery evidence with a private construction boundary.
+#[derive(Debug, Clone)]
+pub struct VerifiedBatchRecoveryEvidence {
+    batch_id: String,
+    workspace_id: String,
+    evidence_digest: String,
+}
+
+impl VerifiedBatchRecoveryEvidence {
+    pub fn from_reconciled_batch(
+        batch_id: String,
+        workspace_id: String,
+        observed_at: i64,
+        quiescence_confirmed: bool,
+    ) -> Result<Self, StoreError> {
+        if !quiescence_confirmed
+            || batch_id.trim().is_empty()
+            || workspace_id.trim().is_empty()
+            || observed_at <= 0
+        {
+            return Err("Confirmed batch item quiescence required before clearance.".into());
+        }
+        let canonical = format!("v1|batch|{batch_id}|{workspace_id}|1|{observed_at}");
+        Ok(Self {
+            batch_id,
+            workspace_id,
+            evidence_digest: sha256_hex_db(canonical.as_bytes()),
+        })
+    }
+
+    pub fn evidence_digest(&self) -> &str {
+        &self.evidence_digest
+    }
+}
+
 pub fn redact_db_log(raw: &str) -> String {
     let mut out = raw.to_string();
     for marker in ["password=", "token=", "secret=", "Bearer ", "api_key="] {
@@ -475,8 +569,428 @@ impl Store {
         .await?
         .rows_affected();
 
+        let interrupted_debug_sessions = sqlx::query(
+            "UPDATE external_debug_sessions
+             SET lifecycle = 'unknown', recovery_required = 1, updated_at = ?
+             WHERE lifecycle IN ('starting', 'running', 'paused')",
+        )
+        .bind(updated_at)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+
+        let interrupted_batches = sqlx::query(
+            "UPDATE batch_runs
+             SET lifecycle = 'unknown', halted_on_unknown = 1, recovery_required = 1, updated_at = ?
+             WHERE lifecycle = 'running'",
+        )
+        .bind(updated_at)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+
+        let interrupted_batch_running_items = sqlx::query(
+            "UPDATE batch_items
+             SET lifecycle = 'unknown', rpc_outcome = 'UNKNOWN', recovery_required = 1,
+                 detail = 'Batch item was running when application terminated.'
+             WHERE lifecycle = 'running'",
+        )
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+
+        let interrupted_batch_queued_items = sqlx::query(
+            "UPDATE batch_items
+             SET lifecycle = 'cancelled', rpc_outcome = 'NOT_DISPATCHED', recovery_required = 0,
+                 detail = 'Batch item had not been dispatched before restart.'
+             WHERE lifecycle = 'queued'",
+        )
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+
         tx.commit().await?;
-        Ok(interrupted_running + pre_dispatch + interrupted_builds + queued_builds)
+        Ok(interrupted_running
+            + pre_dispatch
+            + interrupted_builds
+            + queued_builds
+            + interrupted_debug_sessions
+            + interrupted_batches
+            + interrupted_batch_running_items
+            + interrupted_batch_queued_items)
+    }
+
+    pub async fn get_external_debug_session(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<ExternalDebugSessionRecord>, StoreError> {
+        let row = sqlx::query_as::<_, ExternalDebugSessionRecord>(
+            "SELECT session_id, actor, workspace_id, project_id, grant_id, adapter,
+                    adapter_sha256, artifact_path, artifact_sha256, source_revision,
+                    generation, lifecycle, recovery_required, created_at, updated_at
+             FROM external_debug_sessions
+             WHERE session_id = ?",
+        )
+        .bind(session_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row)
+    }
+
+    pub async fn unresolved_debug_recovery_sessions(
+        &self,
+        workspace_id: &str,
+    ) -> Result<Vec<ExternalDebugSessionRecord>, StoreError> {
+        let rows = sqlx::query_as::<_, ExternalDebugSessionRecord>(
+            "SELECT session_id, actor, workspace_id, project_id, grant_id, adapter,
+                    adapter_sha256, artifact_path, artifact_sha256, source_revision,
+                    generation, lifecycle, recovery_required, created_at, updated_at
+             FROM external_debug_sessions
+             WHERE workspace_id = ?
+               AND recovery_required = 1
+             ORDER BY created_at DESC",
+        )
+        .bind(workspace_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn update_external_debug_session_state(
+        &self,
+        session_id: &str,
+        workspace_id: &str,
+        actor: &str,
+        lifecycle: &str,
+        generation: i64,
+        recovery_required: bool,
+        updated_at: i64,
+    ) -> Result<(), StoreError> {
+        let res = sqlx::query(
+            "UPDATE external_debug_sessions
+             SET lifecycle = ?, generation = ?, recovery_required = ?, updated_at = ?
+             WHERE session_id = ? AND workspace_id = ? AND actor = ?",
+        )
+        .bind(lifecycle)
+        .bind(generation)
+        .bind(i64::from(recovery_required))
+        .bind(updated_at)
+        .bind(session_id)
+        .bind(workspace_id)
+        .bind(actor)
+        .execute(&self.pool)
+        .await?;
+        if res.rows_affected() != 1 {
+            return Err("external debug session not found or ownership mismatch".into());
+        }
+        Ok(())
+    }
+
+    pub async fn resolve_external_debug_recovery(
+        &self,
+        evidence: &VerifiedDebugRecoveryEvidence,
+        actor: &str,
+        resolved_at: i64,
+    ) -> Result<(), StoreError> {
+        if actor.trim().is_empty() {
+            return Err("valid resolving actor required".into());
+        }
+        if evidence.evidence_kind != "job_object_quiescence_witness"
+            && evidence.evidence_kind != "os_kernel_process_exit_verified"
+        {
+            return Err("unsupported debug recovery evidence kind".into());
+        }
+        let mut tx = self.pool.begin().await?;
+        let row = sqlx::query_as::<_, ExternalDebugSessionRecord>(
+            "SELECT session_id, actor, workspace_id, project_id, grant_id, adapter,
+                    adapter_sha256, artifact_path, artifact_sha256, source_revision,
+                    generation, lifecycle, recovery_required, created_at, updated_at
+             FROM external_debug_sessions
+             WHERE session_id = ?",
+        )
+        .bind(&evidence.session_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or("external debug session not found")?;
+
+        if row.workspace_id != evidence.workspace_id
+            || row.project_id != evidence.project_id
+            || row.actor != actor
+        {
+            return Err("external debug recovery actor/workspace/project mismatch".into());
+        }
+
+        let existing: Option<String> = sqlx::query_scalar(
+            "SELECT resolution_id FROM debug_recovery_resolutions WHERE session_id = ?",
+        )
+        .bind(&evidence.session_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if existing.is_some() {
+            return Err("external debug recovery already resolved".into());
+        }
+
+        if !row.recovery_required {
+            return Err("external debug session does not require recovery".into());
+        }
+
+        let witness_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM debug_process_witnesses WHERE session_id = ?")
+                .bind(&evidence.session_id)
+                .fetch_one(&mut *tx)
+                .await?;
+
+        if evidence.evidence_kind == "os_kernel_process_exit_verified" {
+            if witness_count > 0 {
+                return Err(
+                    "cannot resolve with os_kernel_process_exit_verified when process witnesses exist"
+                        .into(),
+                );
+            }
+        } else if witness_count > 0 {
+            let unverified_witnesses: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*)
+                 FROM debug_process_witnesses w
+                 WHERE w.session_id = ?
+                   AND NOT EXISTS (
+                       SELECT 1 FROM debug_watchdog_quiescence q
+                       WHERE q.session_id = w.session_id
+                         AND q.containment_instance_id = w.containment_instance_id
+                         AND q.quiescence_proven = 1
+                         AND q.active_processes = 0
+                   )",
+            )
+            .bind(&evidence.session_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if unverified_witnesses > 0 {
+                return Err(
+                    "all dispatched debug containment instances require verified Job Object quiescence before recovery clearance"
+                        .into(),
+                );
+            }
+        }
+
+        sqlx::query(
+            "INSERT INTO debug_recovery_resolutions(
+                resolution_id, session_id, workspace_id, project_id, actor,
+                evidence_kind, evidence_format_version, evidence_digest,
+                containment_mechanism, root_pid, creation_time_100ns, observed_at, resolved_at
+             ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&evidence.resolution_id)
+        .bind(&evidence.session_id)
+        .bind(&evidence.workspace_id)
+        .bind(&evidence.project_id)
+        .bind(actor)
+        .bind(&evidence.evidence_kind)
+        .bind(&evidence.evidence_digest)
+        .bind(&evidence.containment_mechanism)
+        .bind(evidence.root_pid.map(i64::from))
+        .bind(evidence.creation_time_100ns.map(|t| t as i64))
+        .bind(evidence.observed_at)
+        .bind(resolved_at)
+        .execute(&mut *tx)
+        .await?;
+
+        // Preserve historical lifecycle ('unknown' or 'terminated') while clearing recovery_required.
+        let res = sqlx::query(
+            "UPDATE external_debug_sessions
+             SET recovery_required = 0, updated_at = ?
+             WHERE session_id = ? AND workspace_id = ? AND actor = ?",
+        )
+        .bind(resolved_at)
+        .bind(&evidence.session_id)
+        .bind(&evidence.workspace_id)
+        .bind(actor)
+        .execute(&mut *tx)
+        .await?;
+        if res.rows_affected() != 1 {
+            return Err("failed to clear external debug recovery flag".into());
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn record_debug_process_witness(
+        &self,
+        session_id: &str,
+        root_pid: u32,
+        creation_time_100ns: u64,
+        containment_instance_id: &str,
+        watchdog_pid: u32,
+        watchdog_creation_time_100ns: u64,
+        observed_at: i64,
+    ) -> Result<i64, StoreError> {
+        if root_pid == 0 || creation_time_100ns == 0 {
+            return Err(
+                "debug process witness requires non-zero root_pid and creation_time_100ns".into(),
+            );
+        }
+        if containment_instance_id.trim().is_empty()
+            || watchdog_pid == 0
+            || watchdog_creation_time_100ns == 0
+        {
+            return Err(
+                "debug process witness requires watchdog binding (containment_instance_id, watchdog_pid, watchdog_creation_time_100ns)"
+                    .into(),
+            );
+        }
+        let id = sqlx::query(
+            "INSERT INTO debug_process_witnesses(
+                session_id, root_pid, creation_time_100ns, containment_kind,
+                containment_instance_id, watchdog_pid, watchdog_creation_time_100ns, observed_at
+             ) VALUES (?, ?, ?, 'windows_job_object_kill_on_close', ?, ?, ?, ?)",
+        )
+        .bind(session_id)
+        .bind(i64::from(root_pid))
+        .bind(creation_time_100ns as i64)
+        .bind(containment_instance_id)
+        .bind(i64::from(watchdog_pid))
+        .bind(watchdog_creation_time_100ns as i64)
+        .bind(observed_at)
+        .execute(&self.pool)
+        .await?
+        .last_insert_rowid();
+        Ok(id)
+    }
+
+    pub async fn finalize_debug_process_witness(
+        &self,
+        witness_id: i64,
+        exited_at: i64,
+        exit_code: Option<i64>,
+        quiescence_proven: bool,
+        remaining_active_processes: Option<u32>,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "UPDATE debug_process_witnesses
+             SET exited_at = ?, exit_code = ?, quiescence_proven = ?, remaining_active_processes = ?
+             WHERE witness_id = ?",
+        )
+        .bind(exited_at)
+        .bind(exit_code)
+        .bind(i64::from(quiescence_proven))
+        .bind(remaining_active_processes.map(i64::from))
+        .bind(witness_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn list_debug_process_witnesses(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<DebugProcessWitnessRecord>, StoreError> {
+        let rows = sqlx::query_as::<_, DebugProcessWitnessRecord>(
+            "SELECT witness_id, session_id, root_pid, creation_time_100ns,
+                    containment_kind, containment_instance_id, watchdog_pid,
+                    watchdog_creation_time_100ns, observed_at, exited_at, exit_code,
+                    quiescence_proven, remaining_active_processes
+             FROM debug_process_witnesses
+             WHERE session_id = ?
+             ORDER BY witness_id ASC",
+        )
+        .bind(session_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn record_live_debug_job_object_quiescence(
+        &self,
+        session_id: &str,
+        containment_instance_id: &str,
+        owner_pid: u32,
+        owner_creation_time_100ns: u64,
+        watchdog_pid: u32,
+        watchdog_creation_time_100ns: u64,
+        worker_pid: u32,
+        worker_creation_time_100ns: u64,
+        observed_at: i64,
+    ) -> Result<(), StoreError> {
+        if session_id.trim().is_empty()
+            || containment_instance_id.trim().is_empty()
+            || owner_pid == 0
+            || owner_creation_time_100ns == 0
+            || watchdog_pid == 0
+            || watchdog_creation_time_100ns == 0
+        {
+            return Err("invalid live debug job object quiescence parameters".into());
+        }
+        let evidence_source = "live_job_object";
+        let canonical = format!(
+            "v1|{session_id}|debug|{containment_instance_id}|{owner_pid}|{owner_creation_time_100ns}|{watchdog_pid}|{watchdog_creation_time_100ns}|{worker_pid}|{worker_creation_time_100ns}|0|1|{evidence_source}|{observed_at}"
+        );
+        let digest = sha256_hex_db(canonical.as_bytes());
+        let quiescence_id = format!("q_{containment_instance_id}_{observed_at}");
+        sqlx::query(
+            "INSERT OR IGNORE INTO debug_watchdog_quiescence(
+                quiescence_id, session_id, containment_instance_id,
+                owner_pid, owner_creation_time_100ns,
+                watchdog_pid, watchdog_creation_time_100ns,
+                worker_pid, worker_creation_time_100ns,
+                active_processes, quiescence_proven,
+                evidence_source, evidence_format_version, observed_at, evidence_digest
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, 1, ?, ?)",
+        )
+        .bind(&quiescence_id)
+        .bind(session_id)
+        .bind(containment_instance_id)
+        .bind(i64::from(owner_pid))
+        .bind(owner_creation_time_100ns as i64)
+        .bind(i64::from(watchdog_pid))
+        .bind(watchdog_creation_time_100ns as i64)
+        .bind(i64::from(worker_pid))
+        .bind(worker_creation_time_100ns as i64)
+        .bind(evidence_source)
+        .bind(observed_at)
+        .bind(&digest)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn list_debug_watchdog_quiescence(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<DebugWatchdogQuiescenceRecord>, StoreError> {
+        let rows = sqlx::query_as::<_, DebugWatchdogQuiescenceRecord>(
+            "SELECT quiescence_id, session_id, containment_instance_id,
+                    owner_pid, owner_creation_time_100ns,
+                    watchdog_pid, watchdog_creation_time_100ns,
+                    worker_pid, worker_creation_time_100ns,
+                    active_processes, quiescence_proven,
+                    evidence_source, evidence_format_version, observed_at, evidence_digest
+             FROM debug_watchdog_quiescence
+             WHERE session_id = ?
+             ORDER BY observed_at ASC, quiescence_id ASC",
+        )
+        .bind(session_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    pub async fn get_debug_recovery_resolution(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<DebugRecoveryResolutionRecord>, StoreError> {
+        let row = sqlx::query_as::<_, DebugRecoveryResolutionRecord>(
+            "SELECT resolution_id, session_id, workspace_id, project_id, actor,
+                    evidence_kind, evidence_format_version, evidence_digest,
+                    containment_mechanism, root_pid, creation_time_100ns,
+                    observed_at, resolved_at
+             FROM debug_recovery_resolutions
+             WHERE session_id = ?",
+        )
+        .bind(session_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row)
     }
 
     pub async fn unresolved_build_recovery_runs(
@@ -1009,8 +1523,9 @@ impl Store {
         sqlx::query(
             "INSERT INTO batch_runs(
                 batch_id, workspace_id, project_id, actor, runtime,
-                collision_policy, item_count, completed_count, failed_count, created_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                collision_policy, max_concurrency, lifecycle, halted_on_unknown, recovery_required,
+                item_count, completed_count, failed_count, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, 1, 'completed', 0, 0, ?, ?, ?, ?, ?)",
         )
         .bind(batch_id)
         .bind(workspace_id)
@@ -1022,19 +1537,21 @@ impl Store {
         .bind(completed_count)
         .bind(failed_count)
         .bind(created_at)
+        .bind(created_at)
         .execute(&mut *tx)
         .await?;
 
         for item in items {
             sqlx::query(
                 "INSERT INTO batch_items(
-                    batch_id, item_id, execution_id, item_order, source_path, output_path,
+                    batch_id, item_id, runtime, execution_id, consent_id, item_order, source_path, output_path,
                     collision_policy, lifecycle, rpc_outcome, partial_completion,
                     recovery_required, detail
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(batch_id)
             .bind(item.item_id)
+            .bind(runtime)
             .bind(item.execution_id)
             .bind(item.item_order)
             .bind(item.source_path)
@@ -1047,6 +1564,334 @@ impl Store {
             .bind(item.detail)
             .execute(&mut *tx)
             .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_external_batch_run(
+        &self,
+        batch_id: &str,
+        workspace_id: &str,
+        project_id: &str,
+        actor: &str,
+        runtime: &str,
+        collision_policy: &str,
+        max_concurrency: i64,
+        created_at: i64,
+        items: &[ExternalBatchItemInit<'_>],
+    ) -> Result<(), StoreError> {
+        let mut tx = self.pool.begin().await?;
+
+        let unresolved_exec: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM execution_runs r
+             WHERE r.workspace_id = ?
+               AND r.recovery_required = 1
+               AND NOT EXISTS (
+                   SELECT 1 FROM execution_recovery_resolutions res
+                   WHERE res.execution_id = r.execution_id
+               )",
+        )
+        .bind(workspace_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if unresolved_exec > 0 {
+            return Err("Unresolved execution recovery blocks new batch dispatch.".into());
+        }
+
+        let unresolved_batches: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM batch_runs
+             WHERE workspace_id = ? AND recovery_required = 1",
+        )
+        .bind(workspace_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if unresolved_batches > 0 {
+            return Err("Unresolved batch recovery blocks new batch dispatch.".into());
+        }
+
+        sqlx::query(
+            "INSERT INTO batch_runs(
+                batch_id, workspace_id, project_id, actor, runtime,
+                collision_policy, max_concurrency, lifecycle, halted_on_unknown, recovery_required,
+                item_count, completed_count, failed_count, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, 'running', 0, 0, ?, 0, 0, ?, ?)",
+        )
+        .bind(batch_id)
+        .bind(workspace_id)
+        .bind(project_id)
+        .bind(actor)
+        .bind(runtime)
+        .bind(collision_policy)
+        .bind(max_concurrency)
+        .bind(items.len() as i64)
+        .bind(created_at)
+        .bind(created_at)
+        .execute(&mut *tx)
+        .await?;
+
+        for item in items {
+            sqlx::query(
+                "INSERT INTO batch_items(
+                    batch_id, item_id, runtime, execution_id, consent_id, item_order,
+                    source_path, output_path, collision_policy, lifecycle, rpc_outcome,
+                    partial_completion, recovery_required, detail
+                 ) VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, 'queued', 'NOT_DISPATCHED', 0, 0, '')",
+            )
+            .bind(batch_id)
+            .bind(item.item_id)
+            .bind(item.runtime)
+            .bind(item.item_order)
+            .bind(item.source_path)
+            .bind(item.output_path)
+            .bind(collision_policy)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn mark_external_batch_item_running(
+        &self,
+        batch_id: &str,
+        item_id: &str,
+    ) -> Result<(), StoreError> {
+        let res = sqlx::query(
+            "UPDATE batch_items
+             SET lifecycle = 'running'
+             WHERE batch_id = ? AND item_id = ? AND lifecycle = 'queued'",
+        )
+        .bind(batch_id)
+        .bind(item_id)
+        .execute(&self.pool)
+        .await?;
+        if res.rows_affected() != 1 {
+            return Err("Batch item missing or no longer queued.".into());
+        }
+        Ok(())
+    }
+
+    pub async fn update_external_batch_item(
+        &self,
+        update: ExternalBatchItemUpdate<'_>,
+    ) -> Result<(), StoreError> {
+        let mut tx = self.pool.begin().await?;
+        let resolved_exec_id: Option<&str> = match update.execution_id {
+            Some(exec_id) => {
+                let exists: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM execution_runs WHERE execution_id = ?",
+                )
+                .bind(exec_id)
+                .fetch_one(&mut *tx)
+                .await?;
+                if exists == 1 { Some(exec_id) } else { None }
+            }
+            None => None,
+        };
+        let resolved_consent_id: Option<&str> = match update.consent_id {
+            Some(cid) => {
+                let exists: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM runtime_consents WHERE consent_id = ?",
+                )
+                .bind(cid)
+                .fetch_one(&mut *tx)
+                .await?;
+                if exists == 1 { Some(cid) } else { None }
+            }
+            None => None,
+        };
+
+        let res = sqlx::query(
+            "UPDATE batch_items
+             SET execution_id = ?, consent_id = ?, lifecycle = ?, rpc_outcome = ?,
+                 partial_completion = ?, recovery_required = ?, detail = ?
+             WHERE batch_id = ? AND item_id = ?",
+        )
+        .bind(resolved_exec_id)
+        .bind(resolved_consent_id)
+        .bind(update.lifecycle)
+        .bind(update.rpc_outcome)
+        .bind(i64::from(update.partial_completion))
+        .bind(i64::from(update.recovery_required))
+        .bind(update.detail)
+        .bind(update.batch_id)
+        .bind(update.item_id)
+        .execute(&mut *tx)
+        .await?;
+        if res.rows_affected() != 1 {
+            return Err("Failed to update external batch item.".into());
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn finalize_external_batch_run(
+        &self,
+        batch_id: &str,
+        workspace_id: &str,
+        actor: &str,
+        lifecycle: &str,
+        halted_on_unknown: bool,
+        recovery_required: bool,
+        completed_count: i64,
+        failed_count: i64,
+        updated_at: i64,
+    ) -> Result<(), StoreError> {
+        let res = sqlx::query(
+            "UPDATE batch_runs
+             SET lifecycle = ?, halted_on_unknown = ?, recovery_required = ?,
+                 completed_count = ?, failed_count = ?, updated_at = ?
+             WHERE batch_id = ? AND workspace_id = ? AND actor = ?",
+        )
+        .bind(lifecycle)
+        .bind(i64::from(halted_on_unknown))
+        .bind(i64::from(recovery_required))
+        .bind(completed_count)
+        .bind(failed_count)
+        .bind(updated_at)
+        .bind(batch_id)
+        .bind(workspace_id)
+        .bind(actor)
+        .execute(&self.pool)
+        .await?;
+        if res.rows_affected() != 1 {
+            return Err("Failed to finalize external batch run.".into());
+        }
+        Ok(())
+    }
+
+    pub async fn get_batch_run(
+        &self,
+        batch_id: &str,
+        workspace_id: &str,
+        actor: &str,
+    ) -> Result<Option<BatchRunRecord>, StoreError> {
+        let row = sqlx::query_as::<_, BatchRunRecord>(
+            "SELECT batch_id, workspace_id, project_id, actor, runtime, collision_policy,
+                    max_concurrency, lifecycle, halted_on_unknown, recovery_required,
+                    item_count, completed_count, failed_count, created_at, updated_at
+             FROM batch_runs
+             WHERE batch_id = ? AND workspace_id = ? AND actor = ?",
+        )
+        .bind(batch_id)
+        .bind(workspace_id)
+        .bind(actor)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row)
+    }
+
+    pub async fn list_batch_items(
+        &self,
+        batch_id: &str,
+    ) -> Result<Vec<BatchItemRecord>, StoreError> {
+        let rows = sqlx::query_as::<_, BatchItemRecord>(
+            "SELECT batch_id, item_id, runtime, execution_id, consent_id, item_order,
+                    source_path, output_path, collision_policy, lifecycle, rpc_outcome,
+                    partial_completion, recovery_required, detail
+             FROM batch_items
+             WHERE batch_id = ?
+             ORDER BY item_order ASC",
+        )
+        .bind(batch_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    pub async fn unresolved_batch_recovery_runs(
+        &self,
+        workspace_id: &str,
+    ) -> Result<Vec<BatchRunRecord>, StoreError> {
+        let rows = sqlx::query_as::<_, BatchRunRecord>(
+            "SELECT batch_id, workspace_id, project_id, actor, runtime, collision_policy,
+                    max_concurrency, lifecycle, halted_on_unknown, recovery_required,
+                    item_count, completed_count, failed_count, created_at, updated_at
+             FROM batch_runs
+             WHERE workspace_id = ? AND recovery_required = 1
+             ORDER BY created_at DESC",
+        )
+        .bind(workspace_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    pub async fn resolve_external_batch_recovery(
+        &self,
+        batch_id: &str,
+        workspace_id: &str,
+        actor: &str,
+        evidence: &VerifiedBatchRecoveryEvidence,
+        resolved_at: i64,
+    ) -> Result<(), StoreError> {
+        if evidence.batch_id != batch_id
+            || evidence.workspace_id != workspace_id
+            || evidence.evidence_digest.len() != 64
+        {
+            return Err("Batch recovery evidence does not match batch identity.".into());
+        }
+        let mut tx = self.pool.begin().await?;
+        let active_items: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM batch_items
+             WHERE batch_id = ? AND lifecycle IN ('queued', 'running')",
+        )
+        .bind(batch_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if active_items > 0 {
+            return Err(
+                "Cannot resolve batch recovery while items remain queued or running.".into(),
+            );
+        }
+
+        let unresolved_linked_execs: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM batch_items bi
+             JOIN execution_runs er ON er.execution_id = bi.execution_id
+             WHERE bi.batch_id = ?
+               AND er.recovery_required = 1
+               AND NOT EXISTS (
+                   SELECT 1 FROM execution_recovery_resolutions res
+                   WHERE res.execution_id = er.execution_id
+               )",
+        )
+        .bind(batch_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if unresolved_linked_execs > 0 {
+            return Err(
+                "All linked execution recovery gates in the batch must be resolved before batch clearance."
+                    .into(),
+            );
+        }
+
+        sqlx::query(
+            "UPDATE batch_items
+             SET recovery_required = 0
+             WHERE batch_id = ? AND recovery_required = 1",
+        )
+        .bind(batch_id)
+        .execute(&mut *tx)
+        .await?;
+
+        let updated = sqlx::query(
+            "UPDATE batch_runs
+             SET recovery_required = 0, updated_at = ?
+             WHERE batch_id = ? AND workspace_id = ? AND actor = ? AND recovery_required = 1",
+        )
+        .bind(resolved_at)
+        .bind(batch_id)
+        .bind(workspace_id)
+        .bind(actor)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if updated != 1 {
+            return Err("External batch run not found or not awaiting recovery.".into());
         }
         tx.commit().await?;
         Ok(())
@@ -1250,6 +2095,247 @@ pub struct RuntimeConsentConsumeRequest<'a> {
     pub session_id: &'a str,
     pub generation: i64,
     pub now_epoch_ms: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct ExternalDebugSessionRecord {
+    pub session_id: String,
+    pub actor: String,
+    pub workspace_id: String,
+    pub project_id: String,
+    pub grant_id: i64,
+    pub adapter: String,
+    pub adapter_sha256: String,
+    pub artifact_path: String,
+    pub artifact_sha256: String,
+    pub source_revision: String,
+    pub generation: i64,
+    pub lifecycle: String,
+    pub recovery_required: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct DebugProcessWitnessRecord {
+    pub witness_id: i64,
+    pub session_id: String,
+    pub containment_kind: String,
+    pub root_pid: u32,
+    pub creation_time_100ns: u64,
+    pub containment_instance_id: String,
+    pub watchdog_pid: u32,
+    pub watchdog_creation_time_100ns: u64,
+    pub observed_at: i64,
+    pub exited_at: Option<i64>,
+    pub exit_code: Option<i64>,
+    pub quiescence_proven: bool,
+    pub remaining_active_processes: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DebugWatchdogQuiescenceRecord {
+    pub quiescence_id: String,
+    pub session_id: String,
+    pub containment_instance_id: String,
+    pub owner_pid: u32,
+    pub owner_creation_time_100ns: u64,
+    pub watchdog_pid: u32,
+    pub watchdog_creation_time_100ns: u64,
+    pub worker_pid: u32,
+    pub worker_creation_time_100ns: u64,
+    pub active_processes: u32,
+    pub quiescence_proven: bool,
+    pub evidence_source: String,
+    pub evidence_format_version: i64,
+    pub observed_at: i64,
+    pub evidence_digest: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct DebugRecoveryResolutionRecord {
+    pub resolution_id: String,
+    pub session_id: String,
+    pub workspace_id: String,
+    pub project_id: String,
+    pub actor: String,
+    pub evidence_kind: String,
+    pub evidence_format_version: i64,
+    pub evidence_digest: String,
+    pub containment_mechanism: String,
+    pub root_pid: Option<i64>,
+    pub creation_time_100ns: Option<i64>,
+    pub observed_at: i64,
+    pub resolved_at: i64,
+}
+
+/// Backend-verified external debug recovery evidence with a private construction boundary.
+#[derive(Debug, Clone)]
+pub struct VerifiedDebugRecoveryEvidence {
+    resolution_id: String,
+    session_id: String,
+    workspace_id: String,
+    project_id: String,
+    evidence_kind: String,
+    evidence_digest: String,
+    containment_mechanism: String,
+    root_pid: Option<u32>,
+    creation_time_100ns: Option<u64>,
+    observed_at: i64,
+}
+
+impl VerifiedDebugRecoveryEvidence {
+    #[allow(clippy::too_many_arguments)]
+    fn debug_canonical(
+        resolution_id: String,
+        session_id: String,
+        workspace_id: String,
+        project_id: String,
+        evidence_kind: &'static str,
+        containment_mechanism: String,
+        root_pid: Option<u32>,
+        creation_time_100ns: Option<u64>,
+        observed_at: i64,
+        detail: &str,
+    ) -> Result<Self, StoreError> {
+        if resolution_id.trim().is_empty()
+            || session_id.trim().is_empty()
+            || workspace_id.trim().is_empty()
+            || project_id.trim().is_empty()
+            || containment_mechanism.trim().is_empty()
+            || observed_at <= 0
+        {
+            return Err("invalid debug recovery evidence metadata".into());
+        }
+        let canonical = format!(
+            "v=1\nresolution_id={resolution_id}\nsession_id={session_id}\nworkspace_id={workspace_id}\nproject_id={project_id}\nevidence_kind={evidence_kind}\ncontainment_mechanism={containment_mechanism}\nroot_pid={}\ncreation_time_100ns={}\nobserved_at={observed_at}\ndetail={detail}\n",
+            root_pid.unwrap_or(0),
+            creation_time_100ns.unwrap_or(0),
+        );
+        Ok(Self {
+            resolution_id,
+            session_id,
+            workspace_id,
+            project_id,
+            evidence_kind: evidence_kind.to_string(),
+            evidence_digest: sha256_hex_db(canonical.as_bytes()),
+            containment_mechanism,
+            root_pid,
+            creation_time_100ns,
+            observed_at,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_job_object_quiescence(
+        resolution_id: String,
+        session_id: String,
+        workspace_id: String,
+        project_id: String,
+        remaining_active_processes: u32,
+        quiescence_proven: bool,
+        observed_at: i64,
+    ) -> Result<Self, StoreError> {
+        if !quiescence_proven
+            || remaining_active_processes != 0
+            || session_id.trim().is_empty()
+            || workspace_id.trim().is_empty()
+            || project_id.trim().is_empty()
+            || observed_at <= 0
+        {
+            return Err("Job Object quiescence not proven for debug session recovery.".into());
+        }
+        Self::debug_canonical(
+            resolution_id,
+            session_id,
+            workspace_id,
+            project_id,
+            "job_object_quiescence_witness",
+            "windows_job_object_kill_on_close".to_string(),
+            None,
+            None,
+            observed_at,
+            "remaining_active_processes=0;quiescence_proven=true",
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_watchdog_quiescence(
+        resolution_id: String,
+        session_id: String,
+        workspace_id: String,
+        project_id: String,
+        root_pid: u32,
+        creation_time_100ns: u64,
+        quiescence_records: &[DebugWatchdogQuiescenceRecord],
+        observed_at: i64,
+    ) -> Result<Self, StoreError> {
+        if quiescence_records.is_empty()
+            || root_pid == 0
+            || creation_time_100ns == 0
+            || quiescence_records.iter().any(|r| {
+                r.session_id != session_id
+                    || !r.quiescence_proven
+                    || r.active_processes != 0
+                    || (r.evidence_source != "live_job_object"
+                        && r.evidence_source != "watchdog_job_object")
+                    || r.evidence_digest.len() != 64
+            })
+        {
+            return Err("verified watchdog quiescence evidence required".into());
+        }
+        let summary = quiescence_records
+            .iter()
+            .map(|r| format!("{}:{}", r.containment_instance_id, r.evidence_digest))
+            .collect::<Vec<_>>()
+            .join(";");
+        Self::debug_canonical(
+            resolution_id,
+            session_id,
+            workspace_id,
+            project_id,
+            "job_object_quiescence_witness",
+            "windows_job_object_watchdog".to_string(),
+            Some(root_pid),
+            Some(creation_time_100ns),
+            observed_at,
+            &summary,
+        )
+    }
+
+    pub fn from_confirmed_exit_or_absence(
+        resolution_id: String,
+        session_id: String,
+        workspace_id: String,
+        project_id: String,
+        observed_at: i64,
+        exit_confirmed: bool,
+    ) -> Result<Self, StoreError> {
+        if !exit_confirmed
+            || session_id.trim().is_empty()
+            || workspace_id.trim().is_empty()
+            || project_id.trim().is_empty()
+            || observed_at <= 0
+        {
+            return Err("Confirmed debug process exit or absence required.".into());
+        }
+        Self::debug_canonical(
+            resolution_id,
+            session_id,
+            workspace_id,
+            project_id,
+            "os_kernel_process_exit_verified",
+            "windows_job_object_kill_on_close".to_string(),
+            None,
+            None,
+            observed_at,
+            "exit_confirmed=true",
+        )
+    }
+
+    pub fn evidence_digest(&self) -> &str {
+        &self.evidence_digest
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1599,6 +2685,92 @@ impl VerifiedBuildRecoveryEvidence {
     }
 }
 
+impl<'r> FromRow<'r, SqliteRow> for ExternalDebugSessionRecord {
+    fn from_row(row: &'r SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            session_id: row.try_get("session_id")?,
+            actor: row.try_get("actor")?,
+            workspace_id: row.try_get("workspace_id")?,
+            project_id: row.try_get("project_id")?,
+            grant_id: row.try_get("grant_id")?,
+            adapter: row.try_get("adapter")?,
+            adapter_sha256: row.try_get("adapter_sha256")?,
+            artifact_path: row.try_get("artifact_path")?,
+            artifact_sha256: row.try_get("artifact_sha256")?,
+            source_revision: row.try_get("source_revision")?,
+            generation: row.try_get("generation")?,
+            lifecycle: row.try_get("lifecycle")?,
+            recovery_required: row.try_get::<i64, _>("recovery_required")? != 0,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
+}
+
+impl<'r> FromRow<'r, SqliteRow> for DebugProcessWitnessRecord {
+    fn from_row(row: &'r SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            witness_id: row.try_get("witness_id")?,
+            session_id: row.try_get("session_id")?,
+            containment_kind: row.try_get("containment_kind")?,
+            root_pid: row.try_get::<i64, _>("root_pid")? as u32,
+            creation_time_100ns: row.try_get::<i64, _>("creation_time_100ns")? as u64,
+            containment_instance_id: row.try_get("containment_instance_id")?,
+            watchdog_pid: row.try_get::<i64, _>("watchdog_pid")? as u32,
+            watchdog_creation_time_100ns: row.try_get::<i64, _>("watchdog_creation_time_100ns")?
+                as u64,
+            observed_at: row.try_get("observed_at")?,
+            exited_at: row.try_get("exited_at")?,
+            exit_code: row.try_get("exit_code")?,
+            quiescence_proven: row.try_get::<i64, _>("quiescence_proven")? != 0,
+            remaining_active_processes: row.try_get("remaining_active_processes")?,
+        })
+    }
+}
+
+impl<'r> FromRow<'r, SqliteRow> for DebugWatchdogQuiescenceRecord {
+    fn from_row(row: &'r SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            quiescence_id: row.try_get("quiescence_id")?,
+            session_id: row.try_get("session_id")?,
+            containment_instance_id: row.try_get("containment_instance_id")?,
+            owner_pid: row.try_get::<i64, _>("owner_pid")? as u32,
+            owner_creation_time_100ns: row.try_get::<i64, _>("owner_creation_time_100ns")? as u64,
+            watchdog_pid: row.try_get::<i64, _>("watchdog_pid")? as u32,
+            watchdog_creation_time_100ns: row.try_get::<i64, _>("watchdog_creation_time_100ns")?
+                as u64,
+            worker_pid: row.try_get::<i64, _>("worker_pid")? as u32,
+            worker_creation_time_100ns: row.try_get::<i64, _>("worker_creation_time_100ns")? as u64,
+            active_processes: row.try_get::<i64, _>("active_processes")? as u32,
+            quiescence_proven: row.try_get::<i64, _>("quiescence_proven")? != 0,
+            evidence_source: row.try_get("evidence_source")?,
+            evidence_format_version: row.try_get("evidence_format_version")?,
+            observed_at: row.try_get("observed_at")?,
+            evidence_digest: row.try_get("evidence_digest")?,
+        })
+    }
+}
+
+impl<'r> FromRow<'r, SqliteRow> for DebugRecoveryResolutionRecord {
+    fn from_row(row: &'r SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            resolution_id: row.try_get("resolution_id")?,
+            session_id: row.try_get("session_id")?,
+            workspace_id: row.try_get("workspace_id")?,
+            project_id: row.try_get("project_id")?,
+            actor: row.try_get("actor")?,
+            evidence_kind: row.try_get("evidence_kind")?,
+            evidence_format_version: row.try_get("evidence_format_version")?,
+            evidence_digest: row.try_get("evidence_digest")?,
+            containment_mechanism: row.try_get("containment_mechanism")?,
+            root_pid: row.try_get("root_pid")?,
+            creation_time_100ns: row.try_get("creation_time_100ns")?,
+            observed_at: row.try_get("observed_at")?,
+            resolved_at: row.try_get("resolved_at")?,
+        })
+    }
+}
+
 impl<'r> FromRow<'r, SqliteRow> for BuildRunRecord {
     fn from_row(row: &'r SqliteRow) -> Result<Self, sqlx::Error> {
         Ok(Self {
@@ -1693,6 +2865,49 @@ impl<'r> FromRow<'r, SqliteRow> for BuildRecoveryResolutionRecord {
             quiescence_proven: row.try_get::<i64, _>("quiescence_proven")? != 0,
             observed_at: row.try_get("observed_at")?,
             resolved_at: row.try_get("resolved_at")?,
+        })
+    }
+}
+
+impl<'r> FromRow<'r, SqliteRow> for BatchRunRecord {
+    fn from_row(row: &'r SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            batch_id: row.try_get("batch_id")?,
+            workspace_id: row.try_get("workspace_id")?,
+            project_id: row.try_get("project_id")?,
+            actor: row.try_get("actor")?,
+            runtime: row.try_get("runtime")?,
+            collision_policy: row.try_get("collision_policy")?,
+            max_concurrency: row.try_get("max_concurrency")?,
+            lifecycle: row.try_get("lifecycle")?,
+            halted_on_unknown: row.try_get::<i64, _>("halted_on_unknown")? != 0,
+            recovery_required: row.try_get::<i64, _>("recovery_required")? != 0,
+            item_count: row.try_get("item_count")?,
+            completed_count: row.try_get("completed_count")?,
+            failed_count: row.try_get("failed_count")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
+}
+
+impl<'r> FromRow<'r, SqliteRow> for BatchItemRecord {
+    fn from_row(row: &'r SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            batch_id: row.try_get("batch_id")?,
+            item_id: row.try_get("item_id")?,
+            runtime: row.try_get("runtime")?,
+            execution_id: row.try_get("execution_id")?,
+            consent_id: row.try_get("consent_id")?,
+            item_order: row.try_get("item_order")?,
+            source_path: row.try_get("source_path")?,
+            output_path: row.try_get("output_path")?,
+            collision_policy: row.try_get("collision_policy")?,
+            lifecycle: row.try_get("lifecycle")?,
+            rpc_outcome: row.try_get("rpc_outcome")?,
+            partial_completion: row.try_get::<i64, _>("partial_completion")? != 0,
+            recovery_required: row.try_get::<i64, _>("recovery_required")? != 0,
+            detail: row.try_get("detail")?,
         })
     }
 }

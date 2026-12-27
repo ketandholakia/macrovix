@@ -4,7 +4,7 @@
 #![cfg(windows)]
 
 use macrovix_execution_manager::external_worker::{
-    ContainedWorker, WatchdogConfig, is_process_alive, sha256_hex_file,
+    ContainedWorker, WatchdogConfig, WatchdogSubject, is_process_alive, sha256_hex_file,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -49,8 +49,10 @@ fn tampered_watchdog_sha256_is_rejected_before_worker_resume() {
     let wd_cfg = WatchdogConfig {
         executable: watchdog_exe,
         expected_sha256: "0".repeat(64),
-        build_id: "bld_tamper_1".into(),
-        step: "compile".into(),
+        subject: WatchdogSubject::Build {
+            build_id: "bld_tamper_1".into(),
+            step: "compile".into(),
+        },
         containment_instance_id: "cnt_tamper_1".into(),
         db_path,
     };
@@ -102,8 +104,10 @@ fn production_watchdog_binds_before_resume_and_proves_quiescence() {
     let wd_cfg = WatchdogConfig {
         executable: watchdog_exe,
         expected_sha256: wd_sha,
-        build_id: "bld_bind_1".into(),
-        step: "compile".into(),
+        subject: WatchdogSubject::Build {
+            build_id: "bld_bind_1".into(),
+            step: "compile".into(),
+        },
         containment_instance_id: "cnt_bind_1".into(),
         db_path,
     };
@@ -164,8 +168,10 @@ fn missing_watchdog_executable_fails_closed_before_worker_resume() {
     let wd_cfg = WatchdogConfig {
         executable: dir.join("nonexistent-macrovix-job-watchdog.exe"),
         expected_sha256: "a".repeat(64),
-        build_id: "bld_missing_1".into(),
-        step: "restore".into(),
+        subject: WatchdogSubject::Build {
+            build_id: "bld_missing_1".into(),
+            step: "restore".into(),
+        },
         containment_instance_id: "cnt_missing_1".into(),
         db_path,
     };
@@ -216,8 +222,10 @@ fn watchdog_crash_during_execution_aborts_worker_containment() {
     let wd_cfg = WatchdogConfig {
         executable: watchdog_exe,
         expected_sha256: wd_sha,
-        build_id: "bld_wdkill_1".into(),
-        step: "compile".into(),
+        subject: WatchdogSubject::Build {
+            build_id: "bld_wdkill_1".into(),
+            step: "compile".into(),
+        },
         containment_instance_id: "cnt_wdkill_1".into(),
         db_path,
     };

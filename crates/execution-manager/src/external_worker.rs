@@ -231,6 +231,7 @@ unsafe extern "system" {
 #[derive(Debug)]
 struct OwnedHandle(Handle);
 unsafe impl Send for OwnedHandle {}
+unsafe impl Sync for OwnedHandle {}
 impl Drop for OwnedHandle {
     fn drop(&mut self) {
         if !self.0.is_null() && self.0 != INVALID_HANDLE_VALUE {
@@ -238,6 +239,37 @@ impl Drop for OwnedHandle {
                 CloseHandle(self.0);
             }
         }
+    }
+}
+
+/// Thread-safe handle duplicating `JOB_OBJECT_TERMINATE | JOB_OBJECT_QUERY` on a
+/// `ContainedWorker`'s Job Object so async deadline watchers can forcibly terminate
+/// a stalled worker tree and unblock synchronous pipe reads.
+#[derive(Debug, Clone)]
+pub struct JobTerminationHandle {
+    job: std::sync::Arc<OwnedHandle>,
+}
+
+impl JobTerminationHandle {
+    pub fn terminate(&self, exit_code: u32) -> bool {
+        unsafe { TerminateJobObject(self.job.0, exit_code) != FALSE }
+    }
+
+    pub fn active_processes(&self) -> Result<u32, String> {
+        let mut acct = BasicAccountingInformation::default();
+        let ok = unsafe {
+            QueryInformationJobObject(
+                self.job.0,
+                JOB_OBJECT_BASIC_ACCOUNTING_CLASS,
+                (&raw mut acct).cast(),
+                size_of::<BasicAccountingInformation>() as u32,
+                null_mut(),
+            )
+        };
+        if ok == FALSE {
+            return Err("QueryInformationJobObject failed.".into());
+        }
+        Ok(acct.active_processes)
     }
 }
 
@@ -323,12 +355,19 @@ fn to_wide_null(s: &str) -> Vec<u16> {
         .collect()
 }
 
+/// The workload identity the watchdog binds its quiescence evidence to.
+/// Build sessions persist to `build_*` tables; debug sessions to `debug_*` tables.
+#[derive(Debug, Clone)]
+pub enum WatchdogSubject {
+    Build { build_id: String, step: String },
+    Debug { session_id: String },
+}
+
 #[derive(Debug, Clone)]
 pub struct WatchdogConfig {
     pub executable: PathBuf,
     pub expected_sha256: String,
-    pub build_id: String,
-    pub step: String,
+    pub subject: WatchdogSubject,
     pub containment_instance_id: String,
     pub db_path: PathBuf,
 }
@@ -392,39 +431,64 @@ struct WatchdogReadyAck {
     containment_instance_id: String,
 }
 
-fn verify_and_lock_watchdog_exe(path: &Path, expected_sha256: &str) -> Result<File, String> {
+fn verify_and_lock_exe_inner(
+    path: &Path,
+    expected_sha256: &str,
+    label: &str,
+    reject_hard_links: bool,
+) -> Result<File, String> {
     if expected_sha256.len() != 64 || !expected_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("Watchdog expected_sha256 must be a valid 64-hex-char digest.".into());
+        return Err(format!(
+            "{label} expected_sha256 must be a valid 64-hex-char digest."
+        ));
     }
     if !path.is_absolute() {
-        return Err("Watchdog executable path must be absolute.".into());
+        return Err(format!("{label} path must be absolute (no PATH lookup)."));
     }
+    crate::runtime_consent::reject_reparse_ancestors(path)
+        .map_err(|_| format!("{label} must not traverse a reparse point or symlink."))?;
     let meta = std::fs::symlink_metadata(path)
-        .map_err(|e| format!("Watchdog executable missing ({}): {e}", path.display()))?;
+        .map_err(|e| format!("{label} missing ({}): {e}", path.display()))?;
     if meta.file_type().is_symlink() || !meta.is_file() {
-        return Err("Watchdog executable must be a regular non-symlink file.".into());
+        return Err(format!("{label} must be a regular non-symlink file."));
     }
     if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-        return Err("Watchdog executable must not be a reparse point.".into());
+        return Err(format!("{label} must not be a reparse point."));
     }
-    // Hold FILE_SHARE_READ (1) lock across hard-link check, SHA-256 verification, and CreateProcessW.
     let mut file = OpenOptions::new()
         .read(true)
         .share_mode(1)
         .open(path)
-        .map_err(|e| format!("Failed to lock watchdog executable {}: {e}", path.display()))?;
-    crate::runtime_consent::reject_hard_links(path)
-        .map_err(|_| "Watchdog executable must not be hard-linked or unreadable.")?;
+        .map_err(|e| format!("Failed to lock {label} {}: {e}", path.display()))?;
+    if reject_hard_links {
+        crate::runtime_consent::reject_hard_links(path)
+            .map_err(|_| format!("{label} must not be hard-linked or unreadable."))?;
+    }
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)
-        .map_err(|e| format!("Failed to read watchdog executable: {e}"))?;
+        .map_err(|e| format!("Failed to read {label}: {e}"))?;
     let actual_sha = sha256_hex_bytes(&bytes);
     if !actual_sha.eq_ignore_ascii_case(expected_sha256) {
         return Err(format!(
-            "Watchdog executable SHA-256 mismatch: expected {expected_sha256}, got {actual_sha}"
+            "{label} SHA-256 mismatch for {}: expected {expected_sha256}, got {actual_sha}",
+            path.display()
         ));
     }
     Ok(file)
+}
+
+/// Verify an executable path (absolute, non-reparse, non-hard-linked, matching SHA-256)
+/// while holding a `FILE_SHARE_READ` handle lock across verification and process launch.
+pub fn verify_and_lock_exe(
+    path: &Path,
+    expected_sha256: &str,
+    label: &str,
+) -> Result<File, String> {
+    verify_and_lock_exe_inner(path, expected_sha256, label, true)
+}
+
+fn verify_and_lock_watchdog_exe(path: &Path, expected_sha256: &str) -> Result<File, String> {
+    verify_and_lock_exe(path, expected_sha256, "Watchdog executable")
 }
 
 fn process_creation_time_of(handle: Handle) -> Result<u64, String> {
@@ -549,15 +613,21 @@ fn spawn_watchdog(job_handle: Handle, config: &WatchdogConfig) -> Result<Watchdo
         return Err("UpdateProcThreadAttribute(HANDLE_LIST) for watchdog failed.".into());
     }
 
+    let subject_args = match &config.subject {
+        WatchdogSubject::Build { build_id, step } => {
+            format!("--purpose build --build-id {build_id} --step {step}")
+        }
+        WatchdogSubject::Debug { session_id } => {
+            format!("--purpose debug --session-id {session_id}")
+        }
+    };
     let cmdline = format!(
-        "\"{}\" --job-handle {} --owner-handle {} --owner-pid {} --owner-creation-time {} --build-id {} --step {} --containment-id {} --db-path \"{}\"",
+        "\"{}\" --job-handle {} --owner-handle {} --owner-pid {} --owner-creation-time {} {subject_args} --containment-id {} --db-path \"{}\"",
         config.executable.display(),
         dup_job.0 as usize,
         dup_owner.0 as usize,
         owner_pid,
         owner_creation_time_100ns,
-        config.build_id,
-        config.step,
         config.containment_instance_id,
         config.db_path.display()
     );
@@ -814,16 +884,8 @@ impl ContainedWorker {
     where
         F: FnOnce(u32, u64, Option<&WatchdogBinding>) -> Result<(), String>,
     {
-        if !executable.is_absolute() {
-            return Err("Executable path must be absolute (no PATH lookup).".into());
-        }
-        let actual_exe_hash = sha256_hex_file(executable)?;
-        if !actual_exe_hash.eq_ignore_ascii_case(expected_exe_sha256) {
-            return Err(format!(
-                "Executable SHA-256 mismatch for {}: expected {expected_exe_sha256}, got {actual_exe_hash}",
-                executable.display()
-            ));
-        }
+        let _exe_lock =
+            verify_and_lock_exe_inner(executable, expected_exe_sha256, "Executable", false)?;
         let actual_art_hash = sha256_hex_file(worker_artifact)?;
         if let Some(expected_art) = expected_artifact_sha256
             && !actual_art_hash.eq_ignore_ascii_case(expected_art)
@@ -1004,6 +1066,7 @@ impl ContainedWorker {
                 &raw mut pi,
             )
         };
+        drop(_exe_lock);
         if created == FALSE {
             return Err("CreateProcessW failed".into());
         }
@@ -1096,6 +1159,108 @@ impl ContainedWorker {
             return Err("Worker response exceeded bounded frame limit.".into());
         }
         serde_json::from_str(line.trim()).map_err(|e| format!("Malformed JSON from worker: {e}"))
+    }
+
+    pub fn termination_handle(&self) -> Result<JobTerminationHandle, String> {
+        let current_proc = unsafe { GetCurrentProcess() };
+        let mut dup_raw = null_mut();
+        if unsafe {
+            DuplicateHandle(
+                current_proc,
+                self.job.0,
+                current_proc,
+                &raw mut dup_raw,
+                JOB_OBJECT_QUERY | JOB_OBJECT_TERMINATE,
+                FALSE,
+                0,
+            )
+        } == FALSE
+        {
+            return Err("DuplicateHandle(job) for termination handle failed.".into());
+        }
+        Ok(JobTerminationHandle {
+            job: std::sync::Arc::new(OwnedHandle(dup_raw)),
+        })
+    }
+
+    pub fn send_dap_request_raw(&mut self, json_payload: &str) -> Result<(), String> {
+        crate::external_debugger::ExternalDebuggerService::validate_frame_size(json_payload.len())
+            .map_err(|e| e.to_string())?;
+        let frame = format!(
+            "Content-Length: {}\r\n\r\n{}",
+            json_payload.len(),
+            json_payload
+        );
+        let stdin = self
+            .stdin_write
+            .as_mut()
+            .ok_or("DAP stdin already closed")?;
+        stdin
+            .write_all(frame.as_bytes())
+            .and_then(|()| stdin.flush())
+            .map_err(|e| format!("Failed to write DAP request: {e}"))
+    }
+
+    pub fn read_dap_message(&mut self) -> Result<serde_json::Value, String> {
+        let reader = self
+            .stdout_reader
+            .as_mut()
+            .ok_or("DAP stdout already closed")?;
+        let mut content_len: Option<usize> = None;
+        let mut header_lines = 0usize;
+        loop {
+            header_lines += 1;
+            if header_lines > 64 {
+                return Err("Too many DAP header lines.".into());
+            }
+            let mut line = String::new();
+            let n = reader
+                .read_line(&mut line)
+                .map_err(|e| format!("Failed to read DAP header: {e}"))?;
+            if n == 0 {
+                return Err("DAP adapter closed stdout unexpectedly (EOF).".into());
+            }
+            if line.len() > 8_192 {
+                return Err("DAP header line exceeded limit.".into());
+            }
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                break;
+            }
+            if let Some((name, val)) = trimmed.split_once(':')
+                && name.trim().eq_ignore_ascii_case("Content-Length")
+            {
+                content_len = Some(
+                    val.trim()
+                        .parse::<usize>()
+                        .map_err(|_| "Invalid Content-Length header in DAP message.")?,
+                );
+            }
+        }
+        let len = content_len.ok_or("Missing Content-Length in DAP response.")?;
+        crate::external_debugger::ExternalDebuggerService::validate_frame_size(len)
+            .map_err(|e| e.to_string())?;
+        let mut buf = vec![0u8; len];
+        reader
+            .read_exact(&mut buf)
+            .map_err(|e| format!("Failed to read DAP body: {e}"))?;
+        serde_json::from_slice(&buf).map_err(|e| format!("Malformed JSON in DAP response: {e}"))
+    }
+
+    pub fn read_dap_response_for_seq(
+        &mut self,
+        seq: i64,
+        max_messages: usize,
+    ) -> Result<serde_json::Value, String> {
+        for _ in 0..max_messages.max(1) {
+            let msg = self.read_dap_message()?;
+            if msg.get("type").and_then(|t| t.as_str()) == Some("response")
+                && msg.get("request_seq").and_then(|r| r.as_i64()) == Some(seq)
+            {
+                return Ok(msg);
+            }
+        }
+        Err("DAP adapter did not return matching response within bounded message limit.".into())
     }
 
     pub fn terminate_and_prove_quiescence(

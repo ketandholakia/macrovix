@@ -8,7 +8,9 @@
 //! - Verifies owner creation time via `GetProcessTimes` before acknowledging readiness.
 //! - On owner termination without graceful shutdown, calls `TerminateJobObject`, polls
 //!   `QueryInformationJobObject(JobObjectBasicAccountingInformation)` until `active_processes == 0`,
-//!   closes its Job Object handle, and writes an append-only `build_watchdog_quiescence` record.
+//!   closes its Job Object handle, and writes an append-only quiescence record for its
+//!   `--purpose` subject: `build_watchdog_quiescence` (F1 builds) or
+//!   `debug_watchdog_quiescence` (F2 external debug sessions).
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
@@ -19,13 +21,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone)]
+enum WatchdogSubject {
+    Build { build_id: String, step: String },
+    Debug { session_id: String },
+}
+
+#[derive(Debug, Clone)]
 struct WatchdogArgs {
     job_handle: usize,
     owner_handle: usize,
     owner_pid: u32,
     owner_creation_time_100ns: u64,
-    build_id: String,
-    step: String,
+    subject: WatchdogSubject,
     containment_instance_id: String,
     db_path: PathBuf,
 }
@@ -206,8 +213,8 @@ fn sha256_hex(input: &[u8]) -> String {
 
 #[allow(clippy::too_many_arguments)]
 fn compute_quiescence_digest(
-    build_id: &str,
-    step: &str,
+    subject_id: &str,
+    subject_kind: &str,
     containment_instance_id: &str,
     owner_pid: u32,
     owner_creation_time_100ns: u64,
@@ -219,7 +226,7 @@ fn compute_quiescence_digest(
     observed_at: i64,
 ) -> String {
     let canonical = format!(
-        "v1|{build_id}|{step}|{containment_instance_id}|{owner_pid}|{owner_creation_time_100ns}|{watchdog_pid}|{watchdog_creation_time_100ns}|{worker_pid}|{worker_creation_time_100ns}|0|1|{evidence_source}|{observed_at}"
+        "v1|{subject_id}|{subject_kind}|{containment_instance_id}|{owner_pid}|{owner_creation_time_100ns}|{watchdog_pid}|{watchdog_creation_time_100ns}|{worker_pid}|{worker_creation_time_100ns}|0|1|{evidence_source}|{observed_at}"
     );
     sha256_hex(canonical.as_bytes())
 }
@@ -237,6 +244,8 @@ where
     let mut owner_creation_time_100ns: Option<u64> = None;
     let mut build_id: Option<String> = None;
     let mut step: Option<String> = None;
+    let mut session_id: Option<String> = None;
+    let mut purpose: Option<String> = None;
     let mut containment_instance_id: Option<String> = None;
     let mut db_path: Option<PathBuf> = None;
 
@@ -273,8 +282,10 @@ where
                         .map_err(|e| format!("invalid --owner-creation-time: {e}"))?,
                 );
             }
+            "--purpose" => purpose = Some(value),
             "--build-id" => build_id = Some(value),
             "--step" => step = Some(value),
+            "--session-id" => session_id = Some(value),
             "--containment-id" => containment_instance_id = Some(value),
             "--db-path" => db_path = Some(PathBuf::from(value)),
             other => return Err(format!("unknown argument {other}")),
@@ -286,22 +297,51 @@ where
     let owner_pid = owner_pid.ok_or("missing --owner-pid")?;
     let owner_creation_time_100ns =
         owner_creation_time_100ns.ok_or("missing --owner-creation-time")?;
-    let build_id = build_id.ok_or("missing --build-id")?;
-    let step = step.ok_or("missing --step")?;
     let containment_instance_id = containment_instance_id.ok_or("missing --containment-id")?;
     let db_path = db_path.ok_or("missing --db-path")?;
+
+    let subject = match purpose.as_deref() {
+        Some("build") => {
+            if session_id.is_some() {
+                return Err("--session-id is not valid with --purpose build".to_string());
+            }
+            WatchdogSubject::Build {
+                build_id: build_id.ok_or("missing --build-id")?,
+                step: step.ok_or("missing --step")?,
+            }
+        }
+        Some("debug") => {
+            if build_id.is_some() || step.is_some() {
+                return Err("--build-id and --step are not valid with --purpose debug".to_string());
+            }
+            WatchdogSubject::Debug {
+                session_id: session_id.ok_or("missing --session-id")?,
+            }
+        }
+        Some(other) => return Err(format!("unsupported --purpose {other}")),
+        None => return Err("missing --purpose".to_string()),
+    };
 
     if job_handle == 0 || owner_handle == 0 || owner_pid == 0 || owner_creation_time_100ns == 0 {
         return Err("handle, owner_pid, and owner_creation_time must be non-zero".to_string());
     }
-    if !is_valid_identifier(&build_id) {
-        return Err("invalid --build-id".to_string());
-    }
-    if !is_valid_step(&step) {
-        return Err("invalid --step".to_string());
-    }
     if !is_valid_identifier(&containment_instance_id) {
         return Err("invalid --containment-id".to_string());
+    }
+    match &subject {
+        WatchdogSubject::Build { build_id, step } => {
+            if !is_valid_identifier(build_id) {
+                return Err("invalid --build-id".to_string());
+            }
+            if !is_valid_step(step) {
+                return Err("invalid --step".to_string());
+            }
+        }
+        WatchdogSubject::Debug { session_id } => {
+            if !is_valid_identifier(session_id) {
+                return Err("invalid --session-id".to_string());
+            }
+        }
     }
     validate_db_path(&db_path)?;
 
@@ -310,8 +350,7 @@ where
         owner_handle,
         owner_pid,
         owner_creation_time_100ns,
-        build_id,
-        step,
+        subject,
         containment_instance_id,
         db_path,
     })
@@ -355,21 +394,46 @@ async fn persist_watchdog_quiescence(
         .await
         .map_err(|e| format!("failed to open sqlite db: {e}"))?;
 
-    let witness_row = sqlx::query(
-        r#"
-        SELECT root_pid, creation_time_100ns
-        FROM build_process_witnesses
-        WHERE build_id = ?1 AND step = ?2 AND containment_instance_id = ?3
-        ORDER BY witness_id DESC
-        LIMIT 1
-        "#,
-    )
-    .bind(&args.build_id)
-    .bind(&args.step)
-    .bind(&args.containment_instance_id)
-    .fetch_optional(&pool)
-    .await
-    .map_err(|e| format!("failed to query build_process_witnesses: {e}"))?;
+    let (subject_id, subject_kind): (String, String) = match &args.subject {
+        WatchdogSubject::Build { build_id, step } => (build_id.clone(), step.clone()),
+        WatchdogSubject::Debug { session_id } => (session_id.clone(), "debug".to_string()),
+    };
+
+    let witness_row = match &args.subject {
+        WatchdogSubject::Build { .. } => {
+            let build_id = subject_id.clone();
+            let step = subject_kind.clone();
+            sqlx::query(
+                r#"
+                SELECT root_pid, creation_time_100ns
+                FROM build_process_witnesses
+                WHERE build_id = ?1 AND step = ?2 AND containment_instance_id = ?3
+                ORDER BY witness_id DESC
+                LIMIT 1
+                "#,
+            )
+            .bind(build_id)
+            .bind(step)
+            .bind(&args.containment_instance_id)
+            .fetch_optional(&pool)
+            .await
+            .map_err(|e| format!("failed to query build_process_witnesses: {e}"))?
+        }
+        WatchdogSubject::Debug { .. } => sqlx::query(
+            r#"
+                SELECT root_pid, creation_time_100ns
+                FROM debug_process_witnesses
+                WHERE session_id = ?1 AND containment_instance_id = ?2
+                ORDER BY witness_id DESC
+                LIMIT 1
+                "#,
+        )
+        .bind(&subject_id)
+        .bind(&args.containment_instance_id)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|e| format!("failed to query debug_process_witnesses: {e}"))?,
+    };
 
     let (worker_pid, worker_creation_time_100ns): (u32, u64) = match witness_row {
         Some(row) => {
@@ -389,8 +453,8 @@ async fn persist_watchdog_quiescence(
     let evidence_source = "watchdog_job_object";
     let quiescence_id = format!("q_{}_{}", args.containment_instance_id, observed_at);
     let digest = compute_quiescence_digest(
-        &args.build_id,
-        &args.step,
+        &subject_id,
+        &subject_kind,
         &args.containment_instance_id,
         args.owner_pid,
         args.owner_creation_time_100ns,
@@ -402,45 +466,87 @@ async fn persist_watchdog_quiescence(
         observed_at,
     );
 
-    sqlx::query(
-        r#"
-        INSERT OR IGNORE INTO build_watchdog_quiescence (
-            quiescence_id,
-            build_id,
-            step,
-            containment_instance_id,
-            owner_pid,
-            owner_creation_time_100ns,
-            watchdog_pid,
-            watchdog_creation_time_100ns,
-            worker_pid,
-            worker_creation_time_100ns,
-            active_processes,
-            quiescence_proven,
-            evidence_source,
-            evidence_format_version,
-            observed_at,
-            evidence_digest
+    let insert_build = matches!(&args.subject, WatchdogSubject::Build { .. });
+
+    if insert_build {
+        sqlx::query(
+            r#"
+            INSERT OR IGNORE INTO build_watchdog_quiescence (
+                quiescence_id,
+                build_id,
+                step,
+                containment_instance_id,
+                owner_pid,
+                owner_creation_time_100ns,
+                watchdog_pid,
+                watchdog_creation_time_100ns,
+                worker_pid,
+                worker_creation_time_100ns,
+                active_processes,
+                quiescence_proven,
+                evidence_source,
+                evidence_format_version,
+                observed_at,
+                evidence_digest
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, 1, ?11, 1, ?12, ?13)
+            "#,
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, 1, ?11, 1, ?12, ?13)
-        "#,
-    )
-    .bind(&quiescence_id)
-    .bind(&args.build_id)
-    .bind(&args.step)
-    .bind(&args.containment_instance_id)
-    .bind(i64::from(args.owner_pid))
-    .bind(i64::try_from(args.owner_creation_time_100ns).map_err(|e| e.to_string())?)
-    .bind(i64::from(watchdog_pid))
-    .bind(i64::try_from(watchdog_creation_time_100ns).map_err(|e| e.to_string())?)
-    .bind(i64::from(worker_pid))
-    .bind(i64::try_from(worker_creation_time_100ns).map_err(|e| e.to_string())?)
-    .bind(evidence_source)
-    .bind(observed_at)
-    .bind(&digest)
-    .execute(&pool)
-    .await
-    .map_err(|e| format!("failed to insert build_watchdog_quiescence: {e}"))?;
+        .bind(&quiescence_id)
+        .bind(&subject_id)
+        .bind(&subject_kind)
+        .bind(&args.containment_instance_id)
+        .bind(i64::from(args.owner_pid))
+        .bind(i64::try_from(args.owner_creation_time_100ns).map_err(|e| e.to_string())?)
+        .bind(i64::from(watchdog_pid))
+        .bind(i64::try_from(watchdog_creation_time_100ns).map_err(|e| e.to_string())?)
+        .bind(i64::from(worker_pid))
+        .bind(i64::try_from(worker_creation_time_100ns).map_err(|e| e.to_string())?)
+        .bind(evidence_source)
+        .bind(observed_at)
+        .bind(&digest)
+        .execute(&pool)
+        .await
+        .map_err(|e| format!("failed to insert build_watchdog_quiescence: {e}"))?;
+    } else {
+        sqlx::query(
+            r#"
+            INSERT OR IGNORE INTO debug_watchdog_quiescence (
+                quiescence_id,
+                session_id,
+                containment_instance_id,
+                owner_pid,
+                owner_creation_time_100ns,
+                watchdog_pid,
+                watchdog_creation_time_100ns,
+                worker_pid,
+                worker_creation_time_100ns,
+                active_processes,
+                quiescence_proven,
+                evidence_source,
+                evidence_format_version,
+                observed_at,
+                evidence_digest
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, 1, ?10, 1, ?11, ?12)
+            "#,
+        )
+        .bind(&quiescence_id)
+        .bind(&subject_id)
+        .bind(&args.containment_instance_id)
+        .bind(i64::from(args.owner_pid))
+        .bind(i64::try_from(args.owner_creation_time_100ns).map_err(|e| e.to_string())?)
+        .bind(i64::from(watchdog_pid))
+        .bind(i64::try_from(watchdog_creation_time_100ns).map_err(|e| e.to_string())?)
+        .bind(i64::from(worker_pid))
+        .bind(i64::try_from(worker_creation_time_100ns).map_err(|e| e.to_string())?)
+        .bind(evidence_source)
+        .bind(observed_at)
+        .bind(&digest)
+        .execute(&pool)
+        .await
+        .map_err(|e| format!("failed to insert debug_watchdog_quiescence: {e}"))?;
+    }
 
     pool.close().await;
     Ok(())

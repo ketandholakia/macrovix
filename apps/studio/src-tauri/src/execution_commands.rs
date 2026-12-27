@@ -13,22 +13,25 @@
 
 use crate::{BROKER_ACTOR, Studio, WORKSPACE};
 use macrovix_database::execution::{
-    BatchItemPersistence, NewExecutionRun, NewRuntimeConsent, RuntimeConsentConsumeRequest,
-    now_unix_ms,
+    BatchItemPersistence, ExternalBatchItemInit, ExternalBatchItemUpdate, NewExecutionRun,
+    NewRuntimeConsent, RuntimeConsentConsumeRequest, now_unix_ms,
 };
 use macrovix_database::sqlx;
 use macrovix_execution_manager::ExecutionManager;
 use macrovix_execution_manager::batch::run_mock_batch;
+use macrovix_execution_manager::csharp_build::validate_build_identifier;
+use macrovix_execution_manager::external_batch::MAX_EXTERNAL_BATCH_CONCURRENCY;
 use macrovix_execution_manager::external_worker::{
     ContainedWorker, EXPECTED_DOTNET_EXE, EXPECTED_DOTNET_SHA256, EXPECTED_NODE_EXE,
     EXPECTED_NODE_SHA256, sha256_hex_bytes, sha256_hex_file,
 };
-use macrovix_execution_manager::limits::BoundedLogBuffer;
+use macrovix_execution_manager::limits::{BoundedLogBuffer, MAX_BATCH_ITEMS};
 use macrovix_execution_manager::mock_dap::MockDebugAdapter;
 use macrovix_execution_manager::runtime_consent::{
     EXPECTED_PYTHON_313_16_SHA256, PYTHON_WORKSPACE_EXECUTION_ENABLED, StagedArtifact,
     StagedPrebuiltDotnet, StagedWorkspacePython, StagedWorkspaceScript,
     analyze_mjs_dependency_closure, analyze_prebuilt_dotnet_closure, analyze_py_dependency_closure,
+    normalize_workspace_rel_source_path,
 };
 use macrovix_execution_manager::state::ExecutionAuthContext;
 use macrovix_platform_core::WorkspaceTrust;
@@ -46,7 +49,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 use tauri::State;
 
-#[derive(Debug, Default)]
+const MAX_ISSUED_PREVIEWS: usize = 512;
+
+#[derive(Debug)]
 pub struct ExecutionHostState {
     pub manager: ExecutionManager,
     pub dap: MockDebugAdapter,
@@ -54,6 +59,41 @@ pub struct ExecutionHostState {
     pub generation_counter: i64,
     pub issued_previews: BTreeMap<String, AuthoritativeExecutionPreview>,
     pub external_worker_spawn_attempts: Arc<AtomicUsize>,
+    /// Global concurrency gate shared across standalone external runtime runs and
+    /// Stage F3 mixed-runtime batches (strictly capped at `MAX_EXTERNAL_BATCH_CONCURRENCY`).
+    pub external_runtime_semaphore: Arc<tokio::sync::Semaphore>,
+}
+
+impl Default for ExecutionHostState {
+    fn default() -> Self {
+        Self {
+            manager: ExecutionManager::default(),
+            dap: MockDebugAdapter::default(),
+            cancel_tokens: BTreeMap::new(),
+            generation_counter: 0,
+            issued_previews: BTreeMap::new(),
+            external_worker_spawn_attempts: Arc::new(AtomicUsize::new(0)),
+            external_runtime_semaphore: Arc::new(tokio::sync::Semaphore::new(
+                MAX_EXTERNAL_BATCH_CONCURRENCY,
+            )),
+        }
+    }
+}
+
+async fn acquire_external_runtime_permit(
+    studio: &Studio,
+) -> Result<tokio::sync::OwnedSemaphorePermit, &'static str> {
+    let semaphore = Arc::clone(
+        &studio
+            .execution_state
+            .lock()
+            .await
+            .external_runtime_semaphore,
+    );
+    semaphore
+        .acquire_owned()
+        .await
+        .map_err(|_| "External runtime concurrency limiter unavailable.")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -732,6 +772,14 @@ async fn execution_run_external_stage_b(
     if !input.operator_confirmed {
         return Err("Explicit operator confirmation is required for external runtime execution.");
     }
+    let unresolved_batches = studio
+        .store
+        .unresolved_batch_recovery_runs(WORKSPACE)
+        .await
+        .map_err(|_| "Batch recovery state unavailable.")?;
+    if !unresolved_batches.is_empty() {
+        return Err("Execution blocked until unresolved batch UNKNOWN outcome is reconciled.");
+    }
     let approved_preview_id = input
         .approved_preview_id
         .as_deref()
@@ -972,6 +1020,7 @@ async fn execution_run_external_stage_b(
             .external_worker_spawn_attempts,
     );
 
+    let runtime_permit = acquire_external_runtime_permit(studio).await?;
     let worker_res = tokio::task::spawn_blocking(move || {
         spawn_counter.fetch_add(1, Ordering::AcqRel);
         let mut worker = match ContainedWorker::spawn_verified(
@@ -1045,6 +1094,7 @@ async fn execution_run_external_stage_b(
     })
     .await
     .map_err(|_| "External worker task panicked.")?;
+    drop(runtime_permit);
 
     studio
         .execution_state
@@ -1291,6 +1341,7 @@ async fn execution_run_workspace_nodejs(
             .external_worker_spawn_attempts,
     );
 
+    let runtime_permit = acquire_external_runtime_permit(studio).await?;
     let worker_res = tokio::task::spawn_blocking(move || {
         spawn_counter.fetch_add(1, Ordering::AcqRel);
         let worker = ContainedWorker::spawn_verified(
@@ -1310,6 +1361,7 @@ async fn execution_run_workspace_nodejs(
     })
     .await
     .map_err(|_| "Workspace script task panicked.")?;
+    drop(runtime_permit);
 
     studio
         .execution_state
@@ -1564,6 +1616,7 @@ async fn execution_run_workspace_python(
             .external_worker_spawn_attempts,
     );
 
+    let runtime_permit = acquire_external_runtime_permit(studio).await?;
     let worker_res = tokio::task::spawn_blocking(move || {
         spawn_counter.fetch_add(1, Ordering::AcqRel);
         let worker = ContainedWorker::spawn_verified(
@@ -1583,6 +1636,7 @@ async fn execution_run_workspace_python(
     })
     .await
     .map_err(|_| "Workspace Python script task panicked.")?;
+    drop(runtime_permit);
 
     studio
         .execution_state
@@ -1832,6 +1886,7 @@ async fn execution_run_workspace_dotnet(
             .external_worker_spawn_attempts,
     );
 
+    let runtime_permit = acquire_external_runtime_permit(studio).await?;
     let worker_res = tokio::task::spawn_blocking(move || {
         spawn_counter.fetch_add(1, Ordering::AcqRel);
         let worker = ContainedWorker::spawn_verified(
@@ -1851,6 +1906,7 @@ async fn execution_run_workspace_dotnet(
     })
     .await
     .map_err(|_| "Prebuilt .NET task panicked.")?;
+    drop(runtime_permit);
 
     studio
         .execution_state
@@ -2030,6 +2086,11 @@ pub(crate) async fn execution_status_inner(
         .unresolved_recovery_runs(WORKSPACE)
         .await
         .map_err(|_| "Recovery state is unavailable.")?;
+    let unresolved_batches = studio
+        .store
+        .unresolved_batch_recovery_runs(WORKSPACE)
+        .await
+        .map_err(|_| "Batch recovery state is unavailable.")?;
     let preview = if let Some(ref preview_req) = input.preview_request {
         let db_runtime = match preview_req.runtime.as_str() {
             "dotnet" => "dotnet",
@@ -2056,7 +2117,7 @@ pub(crate) async fn execution_status_inner(
         state
             .issued_previews
             .retain(|_, p| p.consent_expires_at_epoch_ms > issued_at);
-        if state.issued_previews.len() >= 64
+        if state.issued_previews.len() >= MAX_ISSUED_PREVIEWS
             && let Some(oldest_key) = state.issued_previews.keys().next().cloned()
         {
             state.issued_previews.remove(&oldest_key);
@@ -2069,11 +2130,15 @@ pub(crate) async fn execution_status_inner(
         None
     };
     let state = studio.execution_state.lock().await;
+    let mut unresolved_ids: Vec<String> = unresolved.into_iter().map(|r| r.execution_id).collect();
+    for b in unresolved_batches {
+        unresolved_ids.push(b.batch_id);
+    }
     Ok(StageAExecutionStatusSnapshot {
         project_id: input.project_id,
         active_runs: state.manager.active_runs(),
-        recovery_blocked: state.manager.recovery_blocked() || !unresolved.is_empty(),
-        unresolved_recovery_ids: unresolved.into_iter().map(|r| r.execution_id).collect(),
+        recovery_blocked: state.manager.recovery_blocked() || !unresolved_ids.is_empty(),
+        unresolved_recovery_ids: unresolved_ids,
         recent_runs: recent
             .into_iter()
             .map(|r| StageARunSummary {
@@ -2244,6 +2309,18 @@ pub struct BatchExternalItemInput {
     pub timeout_ms: u32,
     pub arguments_summary: String,
     pub broker_output_path: Option<String>,
+    /// Backend-issued per-item authoritative preview identifier (required before dispatch).
+    #[serde(default)]
+    pub approved_preview_id: Option<String>,
+    /// Digest matching the backend-issued authoritative preview for this exact item.
+    #[serde(default)]
+    pub approved_preview_digest: Option<String>,
+    /// Optional preview expiry echo verified against backend state.
+    #[serde(default)]
+    pub approved_preview_expires_at_epoch_ms: Option<i64>,
+    /// Optional explicit single-use runtime consent id bound uniquely to this item.
+    #[serde(default)]
+    pub consent_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -2263,6 +2340,10 @@ pub struct BatchExternalRunInput {
 pub struct BatchExternalItemOutcomeDto {
     pub item_id: String,
     pub runtime: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consent_id: Option<String>,
     pub lifecycle: String,
     pub rpc_outcome: String,
     pub recovery_required: bool,
@@ -2277,120 +2358,661 @@ pub struct BatchExternalRunOutput {
     pub outcomes: Vec<BatchExternalItemOutcomeDto>,
 }
 
-#[tauri::command]
-pub async fn batch_external_run(
-    studio: tauri::State<'_, Studio>,
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ExternalBatchPolicy {
+    pub external_batch_enabled: bool,
+}
+
+impl ExternalBatchPolicy {
+    pub(crate) const fn production() -> Self {
+        Self {
+            external_batch_enabled:
+                macrovix_execution_manager::external_batch::EXTERNAL_BATCH_ENABLED,
+        }
+    }
+}
+
+struct PreparedBatchItem {
+    item_order: usize,
+    item_id: String,
+    db_runtime: &'static str,
+    protocol_runtime: String,
+    execution_id: String,
+    consent_id: Option<String>,
+    effective_consent_id: String,
+    entry_point: String,
+    timeout_ms: u32,
+    arguments_summary: String,
+    normalized_output_path: String,
+    approved_preview_id: String,
+    approved_preview_digest: String,
+    approved_preview_expires_at_epoch_ms: Option<i64>,
+}
+
+struct DispatchedBatchCompletion {
+    item_order: usize,
+    item_id: String,
+    db_runtime: &'static str,
+    protocol_runtime: String,
+    execution_id: String,
+    effective_consent_id: String,
+    result: Result<ExecutionResult, &'static str>,
+}
+
+struct BatchCoordinatorState<'a> {
+    studio: &'a Studio,
+    batch_id: &'a str,
+    outcomes: Vec<Option<BatchExternalItemOutcomeDto>>,
+    halted_on_unknown: bool,
+    any_recovery_required: bool,
+    stop_dispatch: bool,
+    halt_reason: Option<(&'static str, &'static str)>,
+    completed_count: i64,
+    failed_count: i64,
+}
+
+impl<'a> BatchCoordinatorState<'a> {
+    async fn record_non_dispatched(
+        &mut self,
+        item_order: usize,
+        item_id: String,
+        protocol_runtime: String,
+        lifecycle: &'static str,
+        error_code: &'static str,
+        detail: &'static str,
+    ) -> Result<(), &'static str> {
+        self.studio
+            .store
+            .update_external_batch_item(ExternalBatchItemUpdate {
+                batch_id: self.batch_id,
+                item_id: &item_id,
+                execution_id: None,
+                consent_id: None,
+                lifecycle,
+                rpc_outcome: "NOT_DISPATCHED",
+                partial_completion: self.completed_count > 0 && self.failed_count > 0,
+                recovery_required: false,
+                detail,
+            })
+            .await
+            .map_err(|_| "Could not persist non-dispatched external batch item.")?;
+        self.outcomes[item_order] = Some(BatchExternalItemOutcomeDto {
+            item_id,
+            runtime: protocol_runtime,
+            execution_id: None,
+            consent_id: None,
+            lifecycle: lifecycle.to_string(),
+            rpc_outcome: "NOT_DISPATCHED".to_string(),
+            recovery_required: false,
+            error_code: error_code.to_string(),
+        });
+        Ok(())
+    }
+
+    async fn record_completion(
+        &mut self,
+        comp: DispatchedBatchCompletion,
+    ) -> Result<(), &'static str> {
+        let dto = match comp.result {
+            Ok(res) => {
+                if res.rpc_outcome == "UNKNOWN" || res.recovery_required {
+                    self.halted_on_unknown = true;
+                    self.any_recovery_required = true;
+                    self.stop_dispatch = true;
+                    self.halt_reason = Some((
+                        "HALTED_ON_UNKNOWN",
+                        "Halted due to prior UNKNOWN recovery state.",
+                    ));
+                }
+                if res.lifecycle == "completed" {
+                    self.completed_count += 1;
+                } else {
+                    self.failed_count += 1;
+                }
+                let detail = if res.error_message.is_empty() {
+                    res.provenance
+                } else {
+                    res.error_message
+                };
+                self.studio
+                    .store
+                    .update_external_batch_item(ExternalBatchItemUpdate {
+                        batch_id: self.batch_id,
+                        item_id: &comp.item_id,
+                        execution_id: Some(&comp.execution_id),
+                        consent_id: Some(&comp.effective_consent_id),
+                        lifecycle: &res.lifecycle,
+                        rpc_outcome: &res.rpc_outcome,
+                        partial_completion: self.failed_count > 0 && self.completed_count > 0,
+                        recovery_required: res.recovery_required,
+                        detail: &detail,
+                    })
+                    .await
+                    .map_err(|_| "Could not persist external batch item completion.")?;
+                let persisted = self
+                    .studio
+                    .store
+                    .list_batch_items(self.batch_id)
+                    .await
+                    .ok()
+                    .and_then(|rows| rows.into_iter().find(|r| r.item_id == comp.item_id));
+                BatchExternalItemOutcomeDto {
+                    item_id: comp.item_id,
+                    runtime: comp.protocol_runtime,
+                    execution_id: persisted.as_ref().and_then(|r| r.execution_id.clone()),
+                    consent_id: persisted.and_then(|r| r.consent_id),
+                    lifecycle: res.lifecycle,
+                    rpc_outcome: res.rpc_outcome,
+                    recovery_required: res.recovery_required,
+                    error_code: res.error_code,
+                }
+            }
+            Err(err_msg) => {
+                self.failed_count += 1;
+                self.studio
+                    .store
+                    .update_external_batch_item(ExternalBatchItemUpdate {
+                        batch_id: self.batch_id,
+                        item_id: &comp.item_id,
+                        execution_id: Some(&comp.execution_id),
+                        consent_id: Some(&comp.effective_consent_id),
+                        lifecycle: "failed",
+                        rpc_outcome: "NOT_DISPATCHED",
+                        partial_completion: self.completed_count > 0,
+                        recovery_required: false,
+                        detail: err_msg,
+                    })
+                    .await
+                    .map_err(|_| "Could not persist pre-dispatch batch item refusal.")?;
+                BatchExternalItemOutcomeDto {
+                    item_id: comp.item_id,
+                    runtime: comp.protocol_runtime,
+                    execution_id: None,
+                    consent_id: None,
+                    lifecycle: "failed".to_string(),
+                    rpc_outcome: "NOT_DISPATCHED".to_string(),
+                    recovery_required: false,
+                    error_code: "DISPATCH_REFUSED".to_string(),
+                }
+            }
+        };
+        let _ = comp.db_runtime;
+        self.outcomes[comp.item_order] = Some(dto);
+        Ok(())
+    }
+}
+
+fn prepare_external_batch_items(
+    request: &BatchExternalRunInput,
+    issued_previews: &BTreeMap<String, AuthoritativeExecutionPreview>,
+    now_ms: i64,
+) -> Result<Vec<PreparedBatchItem>, &'static str> {
+    let mut seen_item_ids = BTreeSet::new();
+    let mut seen_preview_ids = BTreeSet::new();
+    let mut seen_consent_ids = BTreeSet::new();
+    let mut prepared_items = Vec::with_capacity(request.items.len());
+
+    for (idx, item) in request.items.iter().enumerate() {
+        validate_build_identifier(&item.item_id)?;
+        if !seen_item_ids.insert(item.item_id.as_str()) {
+            return Err("Duplicate item_id in external batch.");
+        }
+        if item.timeout_ms == 0 || item.timeout_ms > 300_000 {
+            return Err("External batch item timeout must be between 1 and 300000 ms.");
+        }
+        let db_runtime = match item.runtime.as_str() {
+            "dotnet" => "dotnet",
+            "nodejs" | "javascript" => "nodejs",
+            "python" if PYTHON_WORKSPACE_EXECUTION_ENABLED => "python",
+            _ => {
+                return Err(
+                    "External batch items only support allowlisted dotnet, nodejs, or enabled python runtimes.",
+                );
+            }
+        };
+        let normalized_out = match item.broker_output_path.as_deref() {
+            Some(path) => normalize_workspace_rel_source_path(path)
+                .map_err(|_| "Batch item brokerOutputPath must be a valid relative path.")?,
+            None => String::new(),
+        };
+        let preview_id = item
+            .approved_preview_id
+            .as_deref()
+            .filter(|v| !v.trim().is_empty())
+            .ok_or(
+                "Per-item backend-issued approvedPreviewId is required for external batch dispatch.",
+            )?;
+        let preview_digest = item
+            .approved_preview_digest
+            .as_deref()
+            .filter(|v| !v.trim().is_empty())
+            .ok_or("Per-item approvedPreviewDigest is required for external batch dispatch.")?;
+        if !seen_preview_ids.insert(preview_id) {
+            return Err(
+                "Each batch item requires a distinct authoritative preview (wildcard/shared preview refused).",
+            );
+        }
+        if let Some(cid) = item.consent_id.as_deref() {
+            if cid.trim().is_empty() {
+                return Err("Batch item consentId cannot be blank.");
+            }
+            if !seen_consent_ids.insert(cid) {
+                return Err("Duplicate per-item consentId in external batch.");
+            }
+        }
+        let execution_id = format!("batch_{}_{}", request.batch_id, item.item_id);
+        if execution_id.len() > 128 {
+            return Err("Derived batch item execution_id exceeds 128 characters.");
+        }
+
+        let stored_preview = issued_previews
+            .get(preview_id)
+            .ok_or("Per-item authoritative execution preview is missing, consumed, or stale.")?;
+        if now_ms > stored_preview.consent_expires_at_epoch_ms {
+            return Err("Per-item authoritative execution preview has expired.");
+        }
+        if let Some(caller_exp) = item.approved_preview_expires_at_epoch_ms
+            && caller_exp != stored_preview.consent_expires_at_epoch_ms
+        {
+            return Err("Per-item authoritative execution preview expiry mismatch.");
+        }
+        if stored_preview.preview_digest != preview_digest {
+            return Err("Per-item authoritative execution preview digest mismatch.");
+        }
+        if stored_preview.actor != BROKER_ACTOR
+            || stored_preview.workspace_id != WORKSPACE
+            || stored_preview.project_id != request.project_id
+            || stored_preview.execution_id != execution_id
+            || stored_preview.runtime != db_runtime
+            || stored_preview.artifact_path != item.entry_point
+            || stored_preview.canonical_arguments != item.arguments_summary
+            || stored_preview.timeout_ms != item.timeout_ms
+        {
+            return Err(
+                "Per-item authoritative execution preview binding mismatch (project/execution/runtime/entry/args/timeout).",
+            );
+        }
+
+        let effective_consent_id = item
+            .consent_id
+            .clone()
+            .unwrap_or_else(|| format!("consent_{execution_id}"));
+        prepared_items.push(PreparedBatchItem {
+            item_order: idx,
+            item_id: item.item_id.clone(),
+            db_runtime,
+            protocol_runtime: item.runtime.clone(),
+            execution_id,
+            consent_id: item.consent_id.clone(),
+            effective_consent_id,
+            entry_point: item.entry_point.clone(),
+            timeout_ms: item.timeout_ms,
+            arguments_summary: item.arguments_summary.clone(),
+            normalized_output_path: normalized_out,
+            approved_preview_id: preview_id.to_string(),
+            approved_preview_digest: preview_digest.to_string(),
+            approved_preview_expires_at_epoch_ms: item.approved_preview_expires_at_epoch_ms,
+        });
+    }
+
+    Ok(prepared_items)
+}
+
+pub(crate) async fn batch_external_run_inner(
+    studio: &Studio,
     request: BatchExternalRunInput,
+    policy: ExternalBatchPolicy,
 ) -> Result<BatchExternalRunOutput, &'static str> {
-    if !macrovix_execution_manager::external_batch::EXTERNAL_BATCH_ENABLED {
+    if !policy.external_batch_enabled {
         return Err("External batch execution is disabled.");
     }
     if !request.operator_confirmed {
         return Err("Explicit batch confirmation is required.");
     }
-    if request.max_concurrency == 0
-        || request.max_concurrency
-            > macrovix_execution_manager::external_batch::MAX_EXTERNAL_BATCH_CONCURRENCY
-    {
+    validate_build_identifier(&request.batch_id)?;
+    if request.items.is_empty() || request.items.len() > MAX_BATCH_ITEMS {
+        return Err("External batch requires between 1 and 256 items.");
+    }
+    if request.max_concurrency == 0 || request.max_concurrency > MAX_EXTERNAL_BATCH_CONCURRENCY {
         return Err("External batch concurrency exceeds maximum of 2.");
     }
-    let mut seen = std::collections::BTreeSet::new();
-    for item in &request.items {
-        if !seen.insert(&item.item_id) {
-            return Err("Duplicate item_id in external batch.");
-        }
+    if !matches!(request.collision_policy.as_str(), "fail" | "skip" | "stop") {
+        return Err("External batch collision policy must be 'fail', 'skip', or 'stop'.");
     }
 
-    let existing: std::collections::BTreeSet<String> =
-        request.existing_outputs.iter().cloned().collect();
-    let mut outcomes = Vec::new();
-    let mut halted_on_unknown = false;
+    if request.project_id.trim().is_empty()
+        || !studio
+            .workbench_services
+            .lock()
+            .await
+            .contains_key(&request.project_id)
+    {
+        return Err("Project is not registered in the current workspace.");
+    }
 
-    for item in request.items {
-        if halted_on_unknown {
-            outcomes.push(BatchExternalItemOutcomeDto {
-                item_id: item.item_id,
-                runtime: item.runtime,
-                lifecycle: "skipped".to_string(),
-                rpc_outcome: "NOT_DISPATCHED".to_string(),
-                recovery_required: false,
-                error_code: "HALTED_ON_UNKNOWN".to_string(),
-            });
-            continue;
+    let known = studio
+        .store
+        .workspace_known(WORKSPACE)
+        .await
+        .map_err(|_| "Workspace state is unavailable.")?;
+    if !known {
+        return Err("Workspace is not registered.");
+    }
+    let trust = studio
+        .store
+        .trust(WORKSPACE)
+        .await
+        .map_err(|_| "Workspace state is unavailable.")?;
+    if trust != WorkspaceTrust::Trusted {
+        return Err("Restricted workspaces cannot run external batch commands.");
+    }
+
+    let now_sys = SystemTime::now();
+    if studio
+        .store
+        .active_grant_with_id(BROKER_ACTOR, WORKSPACE, Scope::ExecuteRuntime, now_sys)
+        .await
+        .map_err(|_| "Execution authorization is unavailable.")?
+        .is_none()
+    {
+        return Err("A live, unexpired execute_runtime grant is required.");
+    }
+
+    let unresolved_exec = studio
+        .store
+        .unresolved_recovery_runs(WORKSPACE)
+        .await
+        .map_err(|_| "Execution recovery state unavailable.")?;
+    let unresolved_batches = studio
+        .store
+        .unresolved_batch_recovery_runs(WORKSPACE)
+        .await
+        .map_err(|_| "Batch recovery state unavailable.")?;
+    let unresolved_builds = studio
+        .store
+        .unresolved_build_recovery_runs(WORKSPACE)
+        .await
+        .map_err(|_| "Build recovery state unavailable.")?;
+    let unresolved_debug = studio
+        .store
+        .unresolved_debug_recovery_sessions(WORKSPACE)
+        .await
+        .map_err(|_| "Debug recovery state unavailable.")?;
+    if !unresolved_exec.is_empty()
+        || !unresolved_batches.is_empty()
+        || !unresolved_builds.is_empty()
+        || !unresolved_debug.is_empty()
+    {
+        return Err("External batch blocked until all unresolved recovery gates are reconciled.");
+    }
+
+    let mut existing_outputs = BTreeSet::new();
+    for out in &request.existing_outputs {
+        let normalized = normalize_workspace_rel_source_path(out)
+            .map_err(|_| "Existing broker output path must be a valid relative path.")?;
+        existing_outputs.insert(normalized);
+    }
+
+    let now_ms = now_unix_ms();
+    let batch_cancel = Arc::new(AtomicBool::new(false));
+    let prepared_items = {
+        let mut state = studio.execution_state.lock().await;
+        if state.cancel_tokens.contains_key(&request.batch_id) {
+            return Err("Duplicate active batch identifier.");
         }
-        if let Some(out_path) = &item.broker_output_path
-            && existing.contains(out_path)
-        {
-            outcomes.push(BatchExternalItemOutcomeDto {
-                item_id: item.item_id,
-                runtime: item.runtime,
-                lifecycle: if request.collision_policy == "skip" {
-                    "skipped".to_string()
-                } else {
-                    "failed".to_string()
-                },
-                rpc_outcome: "NOT_DISPATCHED".to_string(),
-                recovery_required: false,
-                error_code: "BROKER_OUTPUT_COLLISION".to_string(),
-            });
-            if request.collision_policy == "stop" {
+        let items = prepare_external_batch_items(&request, &state.issued_previews, now_ms)?;
+        state
+            .cancel_tokens
+            .insert(request.batch_id.clone(), Arc::clone(&batch_cancel));
+        items
+    };
+
+    let first_rt = prepared_items[0].db_runtime;
+    let batch_runtime = if prepared_items.iter().all(|i| i.db_runtime == first_rt) {
+        first_rt
+    } else {
+        "mixed"
+    };
+    let init_items: Vec<ExternalBatchItemInit<'_>> = prepared_items
+        .iter()
+        .map(|i| ExternalBatchItemInit {
+            item_id: &i.item_id,
+            runtime: i.db_runtime,
+            item_order: i.item_order as i64,
+            source_path: &i.entry_point,
+            output_path: &i.normalized_output_path,
+        })
+        .collect();
+
+    if let Err(err) = studio
+        .store
+        .create_external_batch_run(
+            &request.batch_id,
+            WORKSPACE,
+            &request.project_id,
+            BROKER_ACTOR,
+            batch_runtime,
+            &request.collision_policy,
+            request.max_concurrency as i64,
+            now_ms,
+            &init_items,
+        )
+        .await
+    {
+        studio
+            .execution_state
+            .lock()
+            .await
+            .cancel_tokens
+            .remove(&request.batch_id);
+        let _ = err;
+        return Err("Could not persist external batch run or recovery blocks dispatch.");
+    }
+
+    let mut coord = BatchCoordinatorState {
+        studio,
+        batch_id: &request.batch_id,
+        outcomes: vec![None; prepared_items.len()],
+        halted_on_unknown: false,
+        any_recovery_required: false,
+        stop_dispatch: false,
+        halt_reason: None,
+        completed_count: 0,
+        failed_count: 0,
+    };
+    let mut claimed_outputs = existing_outputs;
+
+    let session_id = format!("batch_{}", request.batch_id);
+    let mut wave: Vec<PreparedBatchItem> = Vec::with_capacity(request.max_concurrency);
+    let mut iter = prepared_items.into_iter().peekable();
+
+    while iter.peek().is_some() {
+        wave.clear();
+        while wave.len() < request.max_concurrency {
+            let Some(item) = iter.next() else {
                 break;
+            };
+
+            if batch_cancel.load(Ordering::Acquire) {
+                coord.stop_dispatch = true;
+                coord.halt_reason.get_or_insert((
+                    "CANCELLED_BEFORE_DISPATCH",
+                    "Batch cancelled before item dispatch.",
+                ));
             }
+
+            if coord.stop_dispatch {
+                let (code, detail) = coord.halt_reason.unwrap_or((
+                    "HALTED_ON_UNKNOWN",
+                    "Halted due to prior UNKNOWN recovery state.",
+                ));
+                let lifecycle = if code == "CANCELLED_BEFORE_DISPATCH" {
+                    "cancelled"
+                } else {
+                    "skipped"
+                };
+                coord
+                    .record_non_dispatched(
+                        item.item_order,
+                        item.item_id,
+                        item.protocol_runtime,
+                        lifecycle,
+                        code,
+                        detail,
+                    )
+                    .await?;
+                continue;
+            }
+
+            if !item.normalized_output_path.is_empty()
+                && !claimed_outputs.insert(item.normalized_output_path.clone())
+            {
+                let lifecycle = if request.collision_policy == "skip" {
+                    "skipped"
+                } else {
+                    coord.failed_count += 1;
+                    "failed"
+                };
+                if request.collision_policy == "stop" {
+                    coord.stop_dispatch = true;
+                    coord.halt_reason = Some((
+                        "STOPPED_ON_COLLISION",
+                        "Batch stopped after broker output collision.",
+                    ));
+                }
+                coord
+                    .record_non_dispatched(
+                        item.item_order,
+                        item.item_id,
+                        item.protocol_runtime,
+                        lifecycle,
+                        "BROKER_OUTPUT_COLLISION",
+                        "Broker-managed output collision refused.",
+                    )
+                    .await?;
+                continue;
+            }
+
+            studio
+                .store
+                .mark_external_batch_item_running(&request.batch_id, &item.item_id)
+                .await
+                .map_err(|_| "Could not mark batch item as running.")?;
+            wave.push(item);
+        }
+
+        if wave.is_empty() {
             continue;
         }
 
-        let exec_req = ExecutionRequest {
-            schema_version: 1,
-            execution_id: format!("{}_{}", request.batch_id, item.item_id),
-            project_id: request.project_id.clone(),
-            session_id: format!("batch_{}", request.batch_id),
-            runtime: item.runtime.clone(),
-            entry_point: item.entry_point.clone(),
-            timeout_ms: item.timeout_ms,
-            permission_profile_id: "prof_batch".to_string(),
-            arguments_summary: item.arguments_summary.clone(),
+        let dispatch_item = |item: PreparedBatchItem| {
+            let project_id = request.project_id.clone();
+            let sess_id = session_id.clone();
+            async move {
+                let exec_req = ExecutionRequest {
+                    schema_version: 1,
+                    execution_id: item.execution_id.clone(),
+                    project_id,
+                    session_id: sess_id,
+                    runtime: item.protocol_runtime.clone(),
+                    entry_point: item.entry_point,
+                    timeout_ms: item.timeout_ms,
+                    permission_profile_id: "prof_batch".to_string(),
+                    arguments_summary: item.arguments_summary,
+                };
+                let result = execution_run_inner(
+                    studio,
+                    StageAExecutionRunInput {
+                        request: exec_req,
+                        operator_confirmed: true,
+                        consent_id: item.consent_id,
+                        approved_preview_id: Some(item.approved_preview_id),
+                        approved_preview_digest: Some(item.approved_preview_digest),
+                        approved_preview_expires_at_epoch_ms: item
+                            .approved_preview_expires_at_epoch_ms,
+                    },
+                )
+                .await;
+                DispatchedBatchCompletion {
+                    item_order: item.item_order,
+                    item_id: item.item_id,
+                    db_runtime: item.db_runtime,
+                    protocol_runtime: item.protocol_runtime,
+                    execution_id: item.execution_id,
+                    effective_consent_id: item.effective_consent_id,
+                    result,
+                }
+            }
         };
-        let status = execution_status_inner(
-            &studio,
-            StageAExecutionStatusInput {
-                project_id: request.project_id.clone(),
-                preview_request: Some(exec_req.clone()),
-            },
-        )
-        .await?;
-        let preview = status
-            .preview
-            .ok_or("Backend did not issue authoritative preview for batch item.")?;
-        let res = execution_run_inner(
-            &studio,
-            StageAExecutionRunInput {
-                request: exec_req,
-                operator_confirmed: true,
-                consent_id: None,
-                approved_preview_id: Some(preview.preview_id),
-                approved_preview_digest: Some(preview.preview_digest),
-                approved_preview_expires_at_epoch_ms: None,
-            },
-        )
-        .await?;
-        if res.rpc_outcome == "UNKNOWN" || res.recovery_required {
-            halted_on_unknown = true;
+
+        // Drive all tasks in the bounded wave to completion with `tokio::join!` so no future
+        // is left half-polled while holding SQLite pool connections.
+        if wave.len() == 1 {
+            let a = wave.remove(0);
+            let comp_a = dispatch_item(a).await;
+            coord.record_completion(comp_a).await?;
+        } else {
+            let a = wave.remove(0);
+            let b = wave.remove(0);
+            let (comp_a, comp_b) = tokio::join!(dispatch_item(a), dispatch_item(b));
+            coord.record_completion(comp_a).await?;
+            coord.record_completion(comp_b).await?;
         }
-        outcomes.push(BatchExternalItemOutcomeDto {
-            item_id: item.item_id,
-            runtime: item.runtime,
-            lifecycle: res.lifecycle,
-            rpc_outcome: res.rpc_outcome,
-            recovery_required: res.recovery_required,
-            error_code: res.error_code,
-        });
     }
+
+    studio
+        .execution_state
+        .lock()
+        .await
+        .cancel_tokens
+        .remove(&request.batch_id);
+
+    let any_unknown = coord.halted_on_unknown || coord.any_recovery_required;
+    let final_lifecycle = if any_unknown {
+        "unknown"
+    } else if batch_cancel.load(Ordering::Acquire) && coord.completed_count == 0 {
+        "cancelled"
+    } else if coord.failed_count > 0 {
+        "failed"
+    } else {
+        "completed"
+    };
+
+    studio
+        .store
+        .finalize_external_batch_run(
+            &request.batch_id,
+            WORKSPACE,
+            BROKER_ACTOR,
+            final_lifecycle,
+            any_unknown,
+            any_unknown,
+            coord.completed_count,
+            coord.failed_count,
+            now_unix_ms(),
+        )
+        .await
+        .map_err(|_| "Could not finalize external batch run.")?;
+
+    let final_outcomes = coord
+        .outcomes
+        .into_iter()
+        .map(|o| o.ok_or("Missing external batch item outcome."))
+        .collect::<Result<Vec<_>, _>>()?;
 
     Ok(BatchExternalRunOutput {
         batch_id: request.batch_id,
-        halted_on_unknown,
-        outcomes,
+        halted_on_unknown: any_unknown,
+        outcomes: final_outcomes,
     })
+}
+
+#[tauri::command]
+pub async fn batch_external_run(
+    studio: tauri::State<'_, Studio>,
+    request: BatchExternalRunInput,
+) -> Result<BatchExternalRunOutput, &'static str> {
+    batch_external_run_inner(&studio, request, ExternalBatchPolicy::production()).await
 }
 
 // The module is crate-visible so `build_commands` tests can reuse the owner-helper
@@ -2407,7 +3029,7 @@ pub(crate) mod tests {
     use std::time::Duration;
     use tokio::sync::Mutex;
 
-    async fn disposable_studio(tag: &str) -> (Studio, std::path::PathBuf, String) {
+    pub(crate) async fn disposable_studio(tag: &str) -> (Studio, std::path::PathBuf, String) {
         let mut dir = std::env::temp_dir();
         let nanos = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
@@ -4174,6 +4796,572 @@ pub(crate) mod tests {
             assert_eq!(res_hang.lifecycle, "unknown");
             assert_eq!(res_hang.rpc_outcome, "UNKNOWN");
             assert!(res_hang.recovery_required);
+
+            drop(studio);
+            let _ = std::fs::remove_dir_all(dir);
+        });
+    }
+
+    #[test]
+    fn f3_production_gate_remains_disabled_and_denials_spawn_zero_processes() {
+        assert!(!ExternalBatchPolicy::production().external_batch_enabled);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let (studio, dir, proj_id) = disposable_studio("f3_denials").await;
+            let project_root = {
+                studio
+                    .workbench_services
+                    .lock()
+                    .await
+                    .get(&proj_id)
+                    .unwrap()
+                    .workspace_root()
+                    .to_path_buf()
+            };
+            let prebuilt = project_root.join("prebuilt");
+            std::fs::create_dir_all(&prebuilt).unwrap();
+            let fixture_bin = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .and_then(|p| p.parent())
+                .and_then(|p| p.parent())
+                .unwrap()
+                .join(r"native\src\MacroVix.SyntheticWorker\bin\Debug\net10.0");
+            for fname in [
+                "MacroVix.SyntheticWorker.dll",
+                "MacroVix.SyntheticWorker.runtimeconfig.json",
+                "MacroVix.SyntheticWorker.deps.json",
+            ] {
+                std::fs::copy(fixture_bin.join(fname), prebuilt.join(fname)).unwrap();
+            }
+
+            let preview_for = |exec_id: &str| ExecutionRequest {
+                schema_version: 1,
+                execution_id: exec_id.to_string(),
+                project_id: proj_id.clone(),
+                session_id: "batch_b_deny".to_string(),
+                runtime: "dotnet".to_string(),
+                entry_point: "prebuilt/MacroVix.SyntheticWorker.dll".to_string(),
+                timeout_ms: 5_000,
+                permission_profile_id: "prof_batch".to_string(),
+                arguments_summary: "[]".to_string(),
+            };
+
+            // 1. Production gate always refuses even when caller attempts dispatch.
+            let prod_res = batch_external_run_inner(
+                &studio,
+                BatchExternalRunInput {
+                    project_id: proj_id.clone(),
+                    batch_id: "b_deny_prod".into(),
+                    max_concurrency: 1,
+                    operator_confirmed: true,
+                    collision_policy: "fail".into(),
+                    existing_outputs: vec![],
+                    items: vec![BatchExternalItemInput {
+                        item_id: "i1".into(),
+                        runtime: "dotnet".into(),
+                        entry_point: "prebuilt/MacroVix.SyntheticWorker.dll".into(),
+                        timeout_ms: 5_000,
+                        arguments_summary: "[]".into(),
+                        broker_output_path: Some("out/a.json".into()),
+                        approved_preview_id: None,
+                        approved_preview_digest: None,
+                        approved_preview_expires_at_epoch_ms: None,
+                        consent_id: None,
+                    }],
+                },
+                ExternalBatchPolicy::production(),
+            )
+            .await;
+            assert!(prod_res.is_err());
+
+            // Grant + trust so enabled-policy negative checks reach preview/consent/policy validation.
+            let enabled = ExternalBatchPolicy {
+                external_batch_enabled: true,
+            };
+            studio
+                .store
+                .set_trust(WORKSPACE, WorkspaceTrust::Trusted)
+                .await
+                .unwrap();
+            let future = SystemTime::now() + Duration::from_secs(600);
+            studio
+                .store
+                .issue_grant(BROKER_ACTOR, WORKSPACE, Scope::ExecuteRuntime, future)
+                .await
+                .unwrap();
+
+            let p1 = execution_status_inner(
+                &studio,
+                StageAExecutionStatusInput {
+                    project_id: proj_id.clone(),
+                    preview_request: Some(preview_for("batch_b_deny_i1")),
+                },
+            )
+            .await
+            .unwrap()
+            .preview
+            .unwrap();
+            let p2 = execution_status_inner(
+                &studio,
+                StageAExecutionStatusInput {
+                    project_id: proj_id.clone(),
+                    preview_request: Some(preview_for("batch_b_deny_i2")),
+                },
+            )
+            .await
+            .unwrap()
+            .preview
+            .unwrap();
+
+            // 2. Wildcard/shared preview across two items refused.
+            let shared_preview = batch_external_run_inner(
+                &studio,
+                BatchExternalRunInput {
+                    project_id: proj_id.clone(),
+                    batch_id: "b_deny".into(),
+                    max_concurrency: 2,
+                    operator_confirmed: true,
+                    collision_policy: "fail".into(),
+                    existing_outputs: vec![],
+                    items: vec![
+                        BatchExternalItemInput {
+                            item_id: "i1".into(),
+                            runtime: "dotnet".into(),
+                            entry_point: "prebuilt/MacroVix.SyntheticWorker.dll".into(),
+                            timeout_ms: 5_000,
+                            arguments_summary: "[]".into(),
+                            broker_output_path: Some("out/a.json".into()),
+                            approved_preview_id: Some(p1.preview_id.clone()),
+                            approved_preview_digest: Some(p1.preview_digest.clone()),
+                            approved_preview_expires_at_epoch_ms: None,
+                            consent_id: None,
+                        },
+                        BatchExternalItemInput {
+                            item_id: "i2".into(),
+                            runtime: "dotnet".into(),
+                            entry_point: "prebuilt/MacroVix.SyntheticWorker.dll".into(),
+                            timeout_ms: 5_000,
+                            arguments_summary: "[]".into(),
+                            broker_output_path: Some("out/b.json".into()),
+                            approved_preview_id: Some(p1.preview_id.clone()),
+                            approved_preview_digest: Some(p1.preview_digest.clone()),
+                            approved_preview_expires_at_epoch_ms: None,
+                            consent_id: None,
+                        },
+                    ],
+                },
+                enabled,
+            )
+            .await;
+            assert!(shared_preview.is_err());
+
+            // 3. Traversal batch_id, missing preview, excessive concurrency, and traversal broker_output_path refused.
+            for (batch_id, max_c, out_path, prev_id, prev_dig) in [
+                (
+                    "../escape",
+                    1,
+                    "out/a.json",
+                    Some(p1.preview_id.clone()),
+                    Some(p1.preview_digest.clone()),
+                ),
+                (
+                    "b_deny",
+                    3,
+                    "out/a.json",
+                    Some(p1.preview_id.clone()),
+                    Some(p1.preview_digest.clone()),
+                ),
+                (
+                    "b_deny",
+                    1,
+                    "../outside.json",
+                    Some(p1.preview_id.clone()),
+                    Some(p1.preview_digest.clone()),
+                ),
+                ("b_deny", 1, "out/a.json", None, None),
+                (
+                    "b_deny",
+                    1,
+                    "out/a.json",
+                    Some(p2.preview_id.clone()),
+                    Some("tampered".into()),
+                ),
+            ] {
+                let res = batch_external_run_inner(
+                    &studio,
+                    BatchExternalRunInput {
+                        project_id: proj_id.clone(),
+                        batch_id: batch_id.into(),
+                        max_concurrency: max_c,
+                        operator_confirmed: true,
+                        collision_policy: "fail".into(),
+                        existing_outputs: vec![],
+                        items: vec![BatchExternalItemInput {
+                            item_id: "i1".into(),
+                            runtime: "dotnet".into(),
+                            entry_point: "prebuilt/MacroVix.SyntheticWorker.dll".into(),
+                            timeout_ms: 5_000,
+                            arguments_summary: "[]".into(),
+                            broker_output_path: Some(out_path.into()),
+                            approved_preview_id: prev_id,
+                            approved_preview_digest: prev_dig,
+                            approved_preview_expires_at_epoch_ms: None,
+                            consent_id: None,
+                        }],
+                    },
+                    enabled,
+                )
+                .await;
+                assert!(res.is_err(), "invalid batch configuration must fail closed");
+            }
+
+            assert_eq!(
+                studio
+                    .execution_state
+                    .lock()
+                    .await
+                    .external_worker_spawn_attempts
+                    .load(Ordering::Acquire),
+                0
+            );
+            assert!(
+                studio
+                    .store
+                    .get_batch_run("b_deny", WORKSPACE, BROKER_ACTOR)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+
+            drop(studio);
+            let _ = std::fs::remove_dir_all(dir);
+        });
+    }
+
+    #[test]
+    fn f3_bounded_concurrent_batch_persistence_collisions_and_unknown_halt() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let (studio, dir, proj_id) = disposable_studio("f3_exec").await;
+            let project_root = {
+                studio
+                    .workbench_services
+                    .lock()
+                    .await
+                    .get(&proj_id)
+                    .unwrap()
+                    .workspace_root()
+                    .to_path_buf()
+            };
+            let prebuilt = project_root.join("prebuilt");
+            std::fs::create_dir_all(&prebuilt).unwrap();
+            let fixture_bin = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .and_then(|p| p.parent())
+                .and_then(|p| p.parent())
+                .unwrap()
+                .join(r"native\src\MacroVix.SyntheticWorker\bin\Debug\net10.0");
+            for fname in [
+                "MacroVix.SyntheticWorker.dll",
+                "MacroVix.SyntheticWorker.runtimeconfig.json",
+                "MacroVix.SyntheticWorker.deps.json",
+            ] {
+                std::fs::copy(fixture_bin.join(fname), prebuilt.join(fname)).unwrap();
+            }
+
+            studio
+                .store
+                .set_trust(WORKSPACE, WorkspaceTrust::Trusted)
+                .await
+                .unwrap();
+            let future = SystemTime::now() + Duration::from_secs(600);
+            studio
+                .store
+                .issue_grant(BROKER_ACTOR, WORKSPACE, Scope::ExecuteRuntime, future)
+                .await
+                .unwrap();
+            let enabled = ExternalBatchPolicy {
+                external_batch_enabled: true,
+            };
+
+            let make_preview = |exec_id: &str, timeout_ms: u32| {
+                let s = &studio;
+                let pid = proj_id.clone();
+                let eid = exec_id.to_string();
+                async move {
+                    execution_status_inner(
+                        s,
+                        StageAExecutionStatusInput {
+                            project_id: pid.clone(),
+                            preview_request: Some(ExecutionRequest {
+                                schema_version: 1,
+                                execution_id: eid,
+                                project_id: pid,
+                                session_id: "batch_sess".into(),
+                                runtime: "dotnet".into(),
+                                entry_point: "prebuilt/MacroVix.SyntheticWorker.dll".into(),
+                                timeout_ms,
+                                permission_profile_id: "prof_batch".into(),
+                                arguments_summary: "[]".into(),
+                            }),
+                        },
+                    )
+                    .await
+                    .unwrap()
+                    .preview
+                    .unwrap()
+                }
+            };
+
+            // 1. Concurrent batch (max_concurrency = 2) with collision skip + shared global semaphore check.
+            let p1 = make_preview("batch_b_ok_i1", 10_000).await;
+            let p2 = make_preview("batch_b_ok_i2", 10_000).await;
+            let p3 = make_preview("batch_b_ok_i3", 10_000).await;
+            let held_permit = Arc::clone(
+                &studio
+                    .execution_state
+                    .lock()
+                    .await
+                    .external_runtime_semaphore,
+            )
+            .acquire_owned()
+            .await
+            .unwrap();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(80)).await;
+                drop(held_permit);
+            });
+
+            let ok_out = batch_external_run_inner(
+                &studio,
+                BatchExternalRunInput {
+                    project_id: proj_id.clone(),
+                    batch_id: "b_ok".into(),
+                    max_concurrency: 2,
+                    operator_confirmed: true,
+                    collision_policy: "skip".into(),
+                    existing_outputs: vec!["out/existing.json".into()],
+                    items: vec![
+                        BatchExternalItemInput {
+                            item_id: "i1".into(),
+                            runtime: "dotnet".into(),
+                            entry_point: "prebuilt/MacroVix.SyntheticWorker.dll".into(),
+                            timeout_ms: 10_000,
+                            arguments_summary: "[]".into(),
+                            broker_output_path: Some("out/one.json".into()),
+                            approved_preview_id: Some(p1.preview_id),
+                            approved_preview_digest: Some(p1.preview_digest),
+                            approved_preview_expires_at_epoch_ms: None,
+                            consent_id: None,
+                        },
+                        BatchExternalItemInput {
+                            item_id: "i2".into(),
+                            runtime: "dotnet".into(),
+                            entry_point: "prebuilt/MacroVix.SyntheticWorker.dll".into(),
+                            timeout_ms: 10_000,
+                            arguments_summary: "[]".into(),
+                            broker_output_path: Some("out/existing.json".into()),
+                            approved_preview_id: Some(p2.preview_id),
+                            approved_preview_digest: Some(p2.preview_digest),
+                            approved_preview_expires_at_epoch_ms: None,
+                            consent_id: None,
+                        },
+                        BatchExternalItemInput {
+                            item_id: "i3".into(),
+                            runtime: "dotnet".into(),
+                            entry_point: "prebuilt/MacroVix.SyntheticWorker.dll".into(),
+                            timeout_ms: 10_000,
+                            arguments_summary: "[]".into(),
+                            broker_output_path: Some("out/three.json".into()),
+                            approved_preview_id: Some(p3.preview_id),
+                            approved_preview_digest: Some(p3.preview_digest),
+                            approved_preview_expires_at_epoch_ms: None,
+                            consent_id: None,
+                        },
+                    ],
+                },
+                enabled,
+            )
+            .await
+            .unwrap();
+            assert!(!ok_out.halted_on_unknown);
+            assert_eq!(ok_out.outcomes[0].lifecycle, "completed");
+            assert_eq!(
+                ok_out.outcomes[0].execution_id.as_deref(),
+                Some("batch_b_ok_i1")
+            );
+            assert_eq!(
+                ok_out.outcomes[0].consent_id.as_deref(),
+                Some("consent_batch_b_ok_i1")
+            );
+            assert_eq!(ok_out.outcomes[1].lifecycle, "skipped");
+            assert_eq!(ok_out.outcomes[1].error_code, "BROKER_OUTPUT_COLLISION");
+            assert_eq!(ok_out.outcomes[2].lifecycle, "completed");
+            assert_eq!(
+                studio
+                    .execution_state
+                    .lock()
+                    .await
+                    .external_worker_spawn_attempts
+                    .load(Ordering::Acquire),
+                2
+            );
+
+            let db_batch = studio
+                .store
+                .get_batch_run("b_ok", WORKSPACE, BROKER_ACTOR)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(db_batch.lifecycle, "completed");
+            assert_eq!(db_batch.max_concurrency, 2);
+            assert_eq!(db_batch.completed_count, 2);
+            let db_items = studio.store.list_batch_items("b_ok").await.unwrap();
+            assert_eq!(db_items[0].execution_id.as_deref(), Some("batch_b_ok_i1"));
+            assert_eq!(
+                db_items[0].consent_id.as_deref(),
+                Some("consent_batch_b_ok_i1")
+            );
+            assert!(db_items[1].execution_id.is_none());
+
+            // 2. Collision `stop` policy halts remaining item without spawning.
+            let ps1 = make_preview("batch_b_stop_s1", 10_000).await;
+            let ps2 = make_preview("batch_b_stop_s2", 10_000).await;
+            let stop_out = batch_external_run_inner(
+                &studio,
+                BatchExternalRunInput {
+                    project_id: proj_id.clone(),
+                    batch_id: "b_stop".into(),
+                    max_concurrency: 1,
+                    operator_confirmed: true,
+                    collision_policy: "stop".into(),
+                    existing_outputs: vec!["out/stop.json".into()],
+                    items: vec![
+                        BatchExternalItemInput {
+                            item_id: "s1".into(),
+                            runtime: "dotnet".into(),
+                            entry_point: "prebuilt/MacroVix.SyntheticWorker.dll".into(),
+                            timeout_ms: 10_000,
+                            arguments_summary: "[]".into(),
+                            broker_output_path: Some("out/stop.json".into()),
+                            approved_preview_id: Some(ps1.preview_id),
+                            approved_preview_digest: Some(ps1.preview_digest),
+                            approved_preview_expires_at_epoch_ms: None,
+                            consent_id: None,
+                        },
+                        BatchExternalItemInput {
+                            item_id: "s2".into(),
+                            runtime: "dotnet".into(),
+                            entry_point: "prebuilt/MacroVix.SyntheticWorker.dll".into(),
+                            timeout_ms: 10_000,
+                            arguments_summary: "[]".into(),
+                            broker_output_path: Some("out/after.json".into()),
+                            approved_preview_id: Some(ps2.preview_id),
+                            approved_preview_digest: Some(ps2.preview_digest),
+                            approved_preview_expires_at_epoch_ms: None,
+                            consent_id: None,
+                        },
+                    ],
+                },
+                enabled,
+            )
+            .await
+            .unwrap();
+            assert_eq!(stop_out.outcomes[0].error_code, "BROKER_OUTPUT_COLLISION");
+            assert_eq!(stop_out.outcomes[1].error_code, "STOPPED_ON_COLLISION");
+            assert_eq!(
+                studio
+                    .execution_state
+                    .lock()
+                    .await
+                    .external_worker_spawn_attempts
+                    .load(Ordering::Acquire),
+                2
+            );
+
+            // 3. UNKNOWN timeout in item 1 halts item 2 and blocks subsequent batches until resolved.
+            let pu1 = make_preview("batch_b_unk_u1", 1).await;
+            let pu2 = make_preview("batch_b_unk_u2", 10_000).await;
+            let unk_out = batch_external_run_inner(
+                &studio,
+                BatchExternalRunInput {
+                    project_id: proj_id.clone(),
+                    batch_id: "b_unk".into(),
+                    max_concurrency: 1,
+                    operator_confirmed: true,
+                    collision_policy: "fail".into(),
+                    existing_outputs: vec![],
+                    items: vec![
+                        BatchExternalItemInput {
+                            item_id: "u1".into(),
+                            runtime: "dotnet".into(),
+                            entry_point: "prebuilt/MacroVix.SyntheticWorker.dll".into(),
+                            timeout_ms: 1,
+                            arguments_summary: "[]".into(),
+                            broker_output_path: Some("out/u1.json".into()),
+                            approved_preview_id: Some(pu1.preview_id),
+                            approved_preview_digest: Some(pu1.preview_digest),
+                            approved_preview_expires_at_epoch_ms: None,
+                            consent_id: None,
+                        },
+                        BatchExternalItemInput {
+                            item_id: "u2".into(),
+                            runtime: "dotnet".into(),
+                            entry_point: "prebuilt/MacroVix.SyntheticWorker.dll".into(),
+                            timeout_ms: 10_000,
+                            arguments_summary: "[]".into(),
+                            broker_output_path: Some("out/u2.json".into()),
+                            approved_preview_id: Some(pu2.preview_id),
+                            approved_preview_digest: Some(pu2.preview_digest),
+                            approved_preview_expires_at_epoch_ms: None,
+                            consent_id: None,
+                        },
+                    ],
+                },
+                enabled,
+            )
+            .await
+            .unwrap();
+            assert!(unk_out.halted_on_unknown);
+            assert_eq!(unk_out.outcomes[0].lifecycle, "unknown");
+            assert_eq!(unk_out.outcomes[0].rpc_outcome, "UNKNOWN");
+            assert!(unk_out.outcomes[0].recovery_required);
+            assert_eq!(unk_out.outcomes[1].lifecycle, "skipped");
+            assert_eq!(unk_out.outcomes[1].error_code, "HALTED_ON_UNKNOWN");
+
+            let pn = make_preview("batch_b_next_n1", 10_000).await;
+            let blocked_next = batch_external_run_inner(
+                &studio,
+                BatchExternalRunInput {
+                    project_id: proj_id.clone(),
+                    batch_id: "b_next".into(),
+                    max_concurrency: 1,
+                    operator_confirmed: true,
+                    collision_policy: "fail".into(),
+                    existing_outputs: vec![],
+                    items: vec![BatchExternalItemInput {
+                        item_id: "n1".into(),
+                        runtime: "dotnet".into(),
+                        entry_point: "prebuilt/MacroVix.SyntheticWorker.dll".into(),
+                        timeout_ms: 10_000,
+                        arguments_summary: "[]".into(),
+                        broker_output_path: None,
+                        approved_preview_id: Some(pn.preview_id),
+                        approved_preview_digest: Some(pn.preview_digest),
+                        approved_preview_expires_at_epoch_ms: None,
+                        consent_id: None,
+                    }],
+                },
+                enabled,
+            )
+            .await;
+            assert!(blocked_next.is_err());
 
             drop(studio);
             let _ = std::fs::remove_dir_all(dir);

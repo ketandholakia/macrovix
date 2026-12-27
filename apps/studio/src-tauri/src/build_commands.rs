@@ -10,8 +10,8 @@ use macrovix_execution_manager::csharp_build::{
     safe_cleanup_build_staging, validate_build_identifier,
 };
 use macrovix_execution_manager::external_worker::{
-    ProcessExitVerification, WatchdogBinding, WatchdogConfig, WorkerTerminationWitness,
-    verify_process_identity_exited,
+    ProcessExitVerification, WatchdogBinding, WatchdogConfig, WatchdogSubject,
+    WorkerTerminationWitness, verify_process_identity_exited,
 };
 use macrovix_execution_manager::runtime_consent::generate_unpredictable_token;
 use macrovix_platform_core::WorkspaceTrust;
@@ -182,9 +182,9 @@ pub struct BuildWorkspaceResolveRecoveryOutput {
     pub resolved_at: i64,
 }
 
-const EXPECTED_WATCHDOG_SHA256: &str = env!("MACROVIX_WATCHDOG_SHA256");
+pub(crate) const EXPECTED_WATCHDOG_SHA256: &str = env!("MACROVIX_WATCHDOG_SHA256");
 
-fn resolve_watchdog_executable() -> Result<PathBuf, String> {
+pub(crate) fn resolve_watchdog_executable() -> Result<PathBuf, String> {
     let current_exe = std::env::current_exe()
         .map_err(|e| format!("Failed to resolve current executable path: {e}"))?;
     let exe_dir = current_exe
@@ -207,7 +207,7 @@ fn resolve_watchdog_executable() -> Result<PathBuf, String> {
     ))
 }
 
-async fn resolve_sqlite_db_path(pool: &sqlx::SqlitePool) -> Result<PathBuf, String> {
+pub(crate) async fn resolve_sqlite_db_path(pool: &sqlx::SqlitePool) -> Result<PathBuf, String> {
     use sqlx::Row;
     let rows = sqlx::query("PRAGMA database_list")
         .fetch_all(pool)
@@ -244,8 +244,10 @@ impl BuildProcessObserver for DbBuildProcessObserver {
         Ok(Some(WatchdogConfig {
             executable: exe,
             expected_sha256: EXPECTED_WATCHDOG_SHA256.to_string(),
-            build_id: self.build_id.clone(),
-            step: step.to_string(),
+            subject: WatchdogSubject::Build {
+                build_id: self.build_id.clone(),
+                step: step.to_string(),
+            },
             containment_instance_id,
             db_path: self.db_path.clone(),
         }))

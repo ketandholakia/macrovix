@@ -247,7 +247,7 @@ impl StagedArtifact {
     }
 }
 
-pub(crate) fn open_share_read_lock(path: &Path) -> Result<File, ConsentError> {
+pub fn open_share_read_lock(path: &Path) -> Result<File, ConsentError> {
     let mut read_opts = OpenOptions::new();
     read_opts.read(true);
     #[cfg(windows)]
@@ -290,7 +290,7 @@ pub(crate) fn lock_ancestor_directories(path: &Path) -> Vec<File> {
     locks
 }
 
-pub(crate) fn reject_reparse_ancestors(path: &Path) -> Result<(), ConsentError> {
+pub fn reject_reparse_ancestors(path: &Path) -> Result<(), ConsentError> {
     let mut cur = PathBuf::new();
     for comp in path.components() {
         cur.push(comp);
@@ -313,7 +313,7 @@ pub(crate) fn reject_reparse_ancestors(path: &Path) -> Result<(), ConsentError> 
     Ok(())
 }
 
-pub(crate) fn reject_hard_links(path: &Path) -> Result<(), ConsentError> {
+pub fn reject_hard_links(path: &Path) -> Result<(), ConsentError> {
     #[cfg(windows)]
     {
         #[repr(C)]
@@ -1075,30 +1075,45 @@ pub fn normalize_workspace_rel_dll(rel: &str) -> Result<String, &'static str> {
     Ok(normalized)
 }
 
+pub fn verify_workspace_regular_file(
+    canonical_root: &Path,
+    abs: &Path,
+    max_bytes: usize,
+) -> Result<(PathBuf, Vec<u8>, String), &'static str> {
+    reject_reparse_ancestors(abs)
+        .map_err(|_| "Unsafe reparse point in workspace artifact path.")?;
+    let canonical_file = std::fs::canonicalize(abs)
+        .map_err(|_| "Required workspace artifact or dependency is missing.")?;
+    if !canonical_file.starts_with(canonical_root) {
+        return Err("Workspace artifact or dependency escapes project root.");
+    }
+    reject_hard_links(&canonical_file)
+        .map_err(|_| "Hard-linked workspace artifact files are not permitted.")?;
+    let meta = std::fs::metadata(&canonical_file)
+        .map_err(|_| "Workspace artifact metadata unavailable.")?;
+    if !meta.is_file() {
+        return Err("Workspace artifact target is not a regular file.");
+    }
+    let bytes = std::fs::read(&canonical_file).map_err(|_| "Could not read workspace artifact.")?;
+    if bytes.len() > max_bytes {
+        return Err("Workspace artifact exceeds maximum allowed size.");
+    }
+    let sha = sha256_hex_bytes(&bytes);
+    Ok((canonical_file, bytes, sha))
+}
+
 pub(crate) fn read_verified_regular_file(
     canonical_root: &Path,
     abs: &Path,
     total_bytes: &mut usize,
 ) -> Result<(PathBuf, Vec<u8>, String), &'static str> {
-    reject_reparse_ancestors(abs).map_err(|_| "Unsafe reparse point in .NET artifact path.")?;
-    let canonical_file = std::fs::canonicalize(abs)
-        .map_err(|_| "Required .NET artifact or dependency is missing.")?;
-    if !canonical_file.starts_with(canonical_root) {
-        return Err(".NET artifact or dependency escapes project root.");
-    }
-    reject_hard_links(&canonical_file)
-        .map_err(|_| "Hard-linked .NET artifact files are not permitted.")?;
-    let meta =
-        std::fs::metadata(&canonical_file).map_err(|_| ".NET artifact metadata unavailable.")?;
-    if !meta.is_file() {
-        return Err(".NET artifact target is not a regular file.");
-    }
-    let bytes = std::fs::read(&canonical_file).map_err(|_| "Could not read .NET artifact.")?;
+    let remaining = MAX_DOTNET_CLOSURE_BYTES.saturating_sub(*total_bytes);
+    let (canonical_file, bytes, sha) =
+        verify_workspace_regular_file(canonical_root, abs, remaining)?;
     *total_bytes = total_bytes.saturating_add(bytes.len());
     if *total_bytes > MAX_DOTNET_CLOSURE_BYTES {
         return Err("Prebuilt .NET closure exceeds maximum total size (64 MiB).");
     }
-    let sha = sha256_hex_bytes(&bytes);
     Ok((canonical_file, bytes, sha))
 }
 
@@ -1952,6 +1967,36 @@ fn is_windows_reserved_device_name(stem: &str) -> bool {
             | "LPT8"
             | "LPT9"
     )
+}
+
+/// Validate and normalize a workspace-relative source file path.
+pub fn normalize_workspace_rel_source_path(rel: &str) -> Result<String, &'static str> {
+    let trimmed = rel.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 260
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+        || trimmed.contains(':')
+        || trimmed.contains('\0')
+        || trimmed.chars().any(|c| c.is_control())
+    {
+        return Err("Invalid workspace-relative source path.");
+    }
+    let norm = trimmed.replace('\\', "/");
+    let mut parts = Vec::new();
+    for seg in norm.split('/') {
+        if seg.is_empty()
+            || seg == "."
+            || seg == ".."
+            || seg.ends_with('.')
+            || seg.ends_with(' ')
+            || is_windows_reserved_device_name(seg)
+        {
+            return Err("Invalid workspace-relative source path.");
+        }
+        parts.push(seg);
+    }
+    Ok(parts.join("/"))
 }
 
 /// Validate and normalize a workspace-relative C# source path.
