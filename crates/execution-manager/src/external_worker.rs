@@ -2,6 +2,8 @@
 //!
 //! Strictly for reviewed synthetic worker fixtures (`.NET` and `Node.js`).
 //! Does NOT allow arbitrary user scripts, network listeners, or debugger adapters.
+//! Workers receive an allowlisted environment only (`SystemRoot`, `DOTNET_*`,
+//! `MACROVIX_WORKER_CONTAINED`, and the parent's `PROCESSOR_ARCHITECTURE`).
 
 #![cfg(windows)]
 
@@ -1031,16 +1033,30 @@ impl ContainedWorker {
         let app_w = to_wide_null(&executable.to_string_lossy());
         let mut cmd_w = to_wide_null(command_line);
         let dir_w = to_wide_null(&working_dir.to_string_lossy());
-        let env_pairs = [
+        let mut env_pairs: Vec<String> = [
             "SystemRoot=C:\\Windows",
             "DOTNET_CLI_TELEMETRY_OPTOUT=1",
             "DOTNET_MULTILEVEL_LOOKUP=0",
             "DOTNET_NOLOGO=1",
             "DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1",
             "MACROVIX_WORKER_CONTAINED=1",
-        ];
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+        // Propagate the parent's hardware architecture so worker-side
+        // `platform.machine()`-style lookups do not depend on WMI latency:
+        // CPython's `_wmi` client abandons cold connections before they
+        // complete, and its fallback reads this variable.
+        if let Ok(arch) = std::env::var("PROCESSOR_ARCHITECTURE") {
+            let valid =
+                !arch.is_empty() && arch.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if valid {
+                env_pairs.push(format!("PROCESSOR_ARCHITECTURE={arch}"));
+            }
+        }
         let mut env_block = Vec::new();
-        for pair in env_pairs {
+        for pair in &env_pairs {
             env_block.extend_from_slice(&to_wide_null(pair));
         }
         for pair in extra_env {
