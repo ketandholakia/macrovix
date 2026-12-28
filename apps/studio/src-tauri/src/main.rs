@@ -675,6 +675,7 @@ mod security_tests {
             "build_workspace_cancel",
             "build_workspace_status",
             "build_workspace_resolve_recovery",
+            "debug_external_resolve_recovery",
             "execution_cancel",
             "execution_status",
             "debug_session_start",
