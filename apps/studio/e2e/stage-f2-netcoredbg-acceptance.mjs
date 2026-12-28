@@ -382,7 +382,7 @@ try {
   // The surviving watchdog companion records durable quiescence evidence.
   const quiescence = await waitForWatchdogQuiescence(wCrash.dbPath, crashSession);
   assertCheck(
-    String(quiescence.evidence_source) === "watchdog_job_object" && quiescence.worker_pid === witness.rootPid,
+    String(quiescence.evidence_source) === "watchdog_job_object" && Number(quiescence.worker_pid) === witness.rootPid,
     "Surviving watchdog recorded watchdog_job_object quiescence matching the persisted witness",
   );
 
