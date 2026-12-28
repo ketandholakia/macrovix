@@ -27,6 +27,9 @@ try {
     & ./tests/contract/Test-Phase01Contracts.ps1
     Invoke-Check $dotnet @('restore', 'native/MacroVix.sln', '--locked-mode')
     Invoke-Check $dotnet @('build', 'native/MacroVix.sln', '--no-restore', '-warnaserror')
+    # The synthetic worker fixture is deliberately outside the product solution;
+    # build it so fresh-clone external_worker tests have their prerequisite.
+    Invoke-Check $dotnet @('build', 'native/src/MacroVix.SyntheticWorker/MacroVix.SyntheticWorker.csproj', '-c', 'Debug')
     Invoke-Check $dotnet @('run', '--project', 'native/tests/MacroVix.Protocol.Tests', '--no-build')
 
     # Desktop verification against the real production app. Cargo locates MSVC itself,
