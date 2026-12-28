@@ -51,6 +51,7 @@
                         "allow-build-workspace-resolve-recovery",
                         "allow-debug-external-start",
                         "allow-debug-external-command",
+                        "allow-debug-external-resolve-recovery",
                         "allow-batch-external-run"
                     ]
 }

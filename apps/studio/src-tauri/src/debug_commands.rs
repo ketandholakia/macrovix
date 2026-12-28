@@ -987,7 +987,55 @@ pub async fn debug_external_command(
     debug_external_command_inner(&studio, request, &policy).await
 }
 
-#[allow(dead_code)]
+/// F1-parity operator recovery resolution for interrupted external debug
+/// sessions (ADR-047 §7 evidence rules). Deliberately NOT gated on
+/// `NETCOREDBG_DEBUGGER_ENABLED`: cleanup must remain possible after the
+/// dispatch feature is disabled, mirroring `build_workspace_resolve_recovery`.
+#[tauri::command]
+pub async fn debug_external_resolve_recovery(
+    studio: tauri::State<'_, Studio>,
+    request: DebugExternalResolveRecoveryInput,
+) -> Result<DebugExternalResolveRecoveryOutput, &'static str> {
+    resolve_external_debug_recovery_inner(
+        &studio,
+        &request.project_id,
+        &request.session_id,
+        request.operator_confirmed,
+    )
+    .await?;
+    let resolution = studio
+        .store
+        .get_debug_recovery_resolution(&request.session_id)
+        .await
+        .map_err(|_| "Debug recovery resolution record unavailable.")?
+        .ok_or("Debug recovery resolution record missing.")?;
+    Ok(DebugExternalResolveRecoveryOutput {
+        session_id: request.session_id,
+        resolved: true,
+        evidence_kind: resolution.evidence_kind,
+        evidence_digest: resolution.evidence_digest,
+        resolved_at: resolution.resolved_at,
+    })
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DebugExternalResolveRecoveryInput {
+    pub project_id: String,
+    pub session_id: String,
+    pub operator_confirmed: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DebugExternalResolveRecoveryOutput {
+    pub session_id: String,
+    pub resolved: bool,
+    pub evidence_kind: String,
+    pub evidence_digest: String,
+    pub resolved_at: i64,
+}
+
 pub(crate) async fn resolve_external_debug_recovery_inner(
     studio: &Studio,
     project_id: &str,

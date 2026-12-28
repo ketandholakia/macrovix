@@ -260,6 +260,7 @@ fn main() {
             "build_workspace_resolve_recovery",
             "debug_external_start",
             "debug_external_command",
+            "debug_external_resolve_recovery",
             "batch_external_run",
             "execution_cancel",
             "execution_status",

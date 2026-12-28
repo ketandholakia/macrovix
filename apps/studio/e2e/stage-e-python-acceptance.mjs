@@ -313,7 +313,7 @@ try {
 
   // 15. Verify exact 45-entry ACL in capabilities/main.json (Stage F3)
   const acl = JSON.parse(await readFile(path.join(root, "apps", "studio", "src-tauri", "capabilities", "main.json"), "utf8"));
-  assertCheck(Array.isArray(acl.permissions) && acl.permissions.length === 47, "capabilities/main.json ACL remains exact 47 entries");
+  assertCheck(Array.isArray(acl.permissions) && acl.permissions.length === 48, "capabilities/main.json ACL remains exact 48 entries");
 } finally {
   await closeStudioWindow(w1, true);
 }

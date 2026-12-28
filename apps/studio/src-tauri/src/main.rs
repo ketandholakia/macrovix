@@ -378,6 +378,7 @@ fn main() {
             build_commands::build_workspace_resolve_recovery,
             debug_commands::debug_external_start,
             debug_commands::debug_external_command,
+            debug_commands::debug_external_resolve_recovery,
             execution_commands::batch_external_run,
             execution_commands::execution_cancel,
             execution_commands::execution_status,
@@ -442,11 +443,12 @@ mod security_tests {
     }
 
     /// The static permission boundary: the capability file grants exactly the
-    /// operator-approved command set. The Phase 2 workbench commands were
-    /// activated after operator approval of the matching diff, and the T3-07
-    /// language commands were added after their reviewed diffs —
-    /// 29 explicit permissions in total: main window only, no wildcards, no
-    /// shell, filesystem-plugin, HTTP, dialog or process permissions.
+    /// operator-approved command set. Phase 2 workbench, T3-07 language, and
+    /// Stage F1 build-recovery commands were activated after operator approval
+    /// of their reviewed diffs (ADR-045/ADR-046); the Stage F2 debug recovery
+    /// resolution was added under ADR-048 — 48 explicit permissions in total:
+    /// main window only, no wildcards, no shell, filesystem-plugin, HTTP,
+    /// dialog or process permissions.
     #[test]
     fn capability_grants_exactly_the_approved_allowlist() {
         let capabilities: Value =
@@ -475,6 +477,7 @@ mod security_tests {
                 "allow-build-workspace-status",
                 "allow-connect-mock",
                 "allow-debug-external-command",
+                "allow-debug-external-resolve-recovery",
                 "allow-debug-external-start",
                 "allow-debug-session-start",
                 "allow-debug-session-step",
@@ -765,7 +768,7 @@ mod security_tests {
             assert!(main.contains(&format!("git_mutation_commands::{command}")));
         }
         assert!(!build.contains(r#""git_file_history""#));
-        assert_eq!(capabilities["permissions"].as_array().unwrap().len(), 47);
+        assert_eq!(capabilities["permissions"].as_array().unwrap().len(), 48);
     }
 
     /// The registry admission gate as wired into `connect_mock`: a mock report stays
