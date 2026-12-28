@@ -139,7 +139,7 @@ async function copyDebugArtifact(projectRoot) {
   );
 }
 
-async function startDebugSession(ctx, projectId, sessionId) {
+async function startDebugSession(ctx, projectId, sessionId, overrides = {}) {
   return ctx.invoke("debug_external_start", {
     request: {
       projectId,
@@ -147,6 +147,7 @@ async function startDebugSession(ctx, projectId, sessionId) {
       adapter: "netcoredbg",
       artifactPath: "prebuilt/MacroVix.SyntheticWorker.dll",
       operatorConfirmed: true,
+      ...overrides,
     },
   });
 }
@@ -258,7 +259,7 @@ try {
   assertCheck(!pyRefused.ok, "Production debugpy remains blocked");
 
   // 3. Unconfirmed netcoredbg refused
-  const unconf = await startDebugSession(w1, projectId, "sf2r1_unconf");
+  const unconf = await startDebugSession(w1, projectId, "sf2r1_unconf", { operatorConfirmed: false });
   assertCheck(!unconf.ok, "Unconfirmed netcoredbg launch refused");
 
   // 4. Launch the real pinned netcoredbg adapter under watchdog containment
