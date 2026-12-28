@@ -3,5 +3,9 @@ tests/compatibility/fixtures/MacroVixPhase00.bas text eol=lf
 # sqlx migration checksums are computed from file content; CRLF checkout would fail
 # the pinned migration checksum on any machine using autocrlf.
 *.sql text eol=lf
+# The synthetic Node worker is pinned by SHA-256 in execution_commands.rs
+# (EXPECTED_NODE_WORKER_SHA256); a CRLF checkout would break the compile-time
+# pin on any machine using autocrlf.
+tools/workers/synthetic-node-worker.mjs text eol=lf
 # Generated Tauri permission files must compare byte-identical after regeneration.
 *.toml text eol=lf
