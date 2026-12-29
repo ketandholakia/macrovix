@@ -2548,6 +2548,7 @@ impl ExternalBatchPolicy {
     }
 }
 
+#[derive(Debug)]
 struct PreparedBatchItem {
     item_order: usize,
     item_id: String,
@@ -2795,12 +2796,29 @@ fn prepare_external_batch_items(
         if stored_preview.preview_digest != preview_digest {
             return Err("Per-item authoritative execution preview digest mismatch.");
         }
+        // ADR-050 (F3-R1 qualification discovery, deviation from ADR-047 as
+        // written): for synthetic-action items the issued preview binds the
+        // allowlisted worker artifact path, not the action name, so compare the
+        // preview's artifact against the worker path the synthetic preview
+        // carries (mirroring build_authoritative_execution_preview). Comparing
+        // against item.entry_point here would structurally refuse every
+        // synthetic batch item ("sleep", "fail", ...).
+        let expected_artifact_path = if matches!(db_runtime, "dotnet" | "nodejs")
+            && validate_allowlisted_action(&item.entry_point).is_ok()
+        {
+            resolve_allowlisted_worker(db_runtime)?
+                .2
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            item.entry_point.clone()
+        };
         if stored_preview.actor != BROKER_ACTOR
             || stored_preview.workspace_id != WORKSPACE
             || stored_preview.project_id != request.project_id
             || stored_preview.execution_id != execution_id
             || stored_preview.runtime != db_runtime
-            || stored_preview.artifact_path != item.entry_point
+            || stored_preview.artifact_path != expected_artifact_path
             || stored_preview.canonical_arguments != item.arguments_summary
             || stored_preview.timeout_ms != item.timeout_ms
         {
@@ -6336,5 +6354,117 @@ pub(crate) mod tests {
                 .await
                 .unwrap();
         });
+    }
+
+    #[test]
+    fn batch_synthetic_item_preview_binding_accepts_allowlisted_worker_artifact() {
+        // ADR-050 (F3-R1 qualification discovery, deviation from ADR-047 as
+        // written): synthetic-action batch items ("sleep", "fail", ...) carry
+        // previews whose artifact is the allowlisted worker path, not the action
+        // name. The binding check must compare like-for-like so such items
+        // dispatch, while a preview bound to any other artifact stays refused.
+        let request = |artifact_preview_digest: String| BatchExternalRunInput {
+            project_id: "proj_synth".into(),
+            batch_id: "b_synth".into(),
+            max_concurrency: 1,
+            operator_confirmed: true,
+            collision_policy: "fail".into(),
+            existing_outputs: vec![],
+            items: vec![BatchExternalItemInput {
+                item_id: "s1".into(),
+                runtime: "nodejs".into(),
+                entry_point: "sleep".into(),
+                timeout_ms: 5_000,
+                arguments_summary: "{}".into(),
+                broker_output_path: Some("out/s1.json".into()),
+                approved_preview_id: Some("pv_synth".into()),
+                approved_preview_digest: Some(artifact_preview_digest),
+                approved_preview_expires_at_epoch_ms: None,
+                consent_id: None,
+            }],
+        };
+
+        let synthetic_preview =
+            |execution_id: &str, artifact_path: &str| AuthoritativeExecutionPreview {
+                preview_id: "pv_synth".into(),
+                preview_digest: "d".repeat(64),
+                actor: BROKER_ACTOR.into(),
+                workspace_id: WORKSPACE.into(),
+                project_id: "proj_synth".into(),
+                execution_id: execution_id.to_string(),
+                runtime: "nodejs".into(),
+                execution_mode: "syntheticWorker".into(),
+                executable_path: String::new(),
+                executable_sha256: String::new(),
+                artifact_path: artifact_path.to_string(),
+                artifact_sha256: String::new(),
+                source_revision: String::new(),
+                dependency_manifest_sha256: String::new(),
+                dependency_paths: Vec::new(),
+                canonical_arguments: "{}".into(),
+                execution_context_id: "prof_batch".into(),
+                working_directory: String::new(),
+                timeout_ms: 5_000,
+                issued_at_epoch_ms: 1,
+                consent_expires_at_epoch_ms: i64::MAX,
+            };
+
+        // The synthetic preview binds the allowlisted worker artifact and is accepted.
+        let worker_artifact = resolve_allowlisted_worker("nodejs")
+            .unwrap()
+            .2
+            .to_string_lossy()
+            .into_owned();
+        let mut previews = BTreeMap::new();
+        previews.insert(
+            "pv_synth".to_string(),
+            synthetic_preview("batch_b_synth_s1", &worker_artifact),
+        );
+        let prepared =
+            prepare_external_batch_items(&request("d".repeat(64)), &previews, 1).unwrap();
+        assert_eq!(prepared.len(), 1);
+        assert_eq!(prepared[0].execution_id, "batch_b_synth_s1");
+        assert_eq!(prepared[0].entry_point, "sleep");
+
+        // A preview bound to a different artifact is still refused (binding integrity).
+        let mut previews = BTreeMap::new();
+        previews.insert(
+            "pv_synth".to_string(),
+            synthetic_preview("batch_b_synth_s1", "tools/workers/other-worker.mjs"),
+        );
+        let err = prepare_external_batch_items(&request("d".repeat(64)), &previews, 1).unwrap_err();
+        assert_eq!(
+            err,
+            "Per-item authoritative execution preview binding mismatch (project/execution/runtime/entry/args/timeout)."
+        );
+
+        // A project-artifact item still binds to its entry point (unchanged behavior).
+        let artifact_request = BatchExternalRunInput {
+            project_id: "proj_synth".into(),
+            batch_id: "b_art".into(),
+            max_concurrency: 1,
+            operator_confirmed: true,
+            collision_policy: "fail".into(),
+            existing_outputs: vec![],
+            items: vec![BatchExternalItemInput {
+                item_id: "a1".into(),
+                runtime: "nodejs".into(),
+                entry_point: "src/b.mjs".into(),
+                timeout_ms: 5_000,
+                arguments_summary: "{}".into(),
+                broker_output_path: Some("out/a1.json".into()),
+                approved_preview_id: Some("pv_art".into()),
+                approved_preview_digest: Some("d".repeat(64)),
+                approved_preview_expires_at_epoch_ms: None,
+                consent_id: None,
+            }],
+        };
+        let mut previews = BTreeMap::new();
+        previews.insert(
+            "pv_art".to_string(),
+            synthetic_preview("batch_b_art_a1", "src/b.mjs"),
+        );
+        let prepared = prepare_external_batch_items(&artifact_request, &previews, 1).unwrap();
+        assert_eq!(prepared[0].entry_point, "src/b.mjs");
     }
 }
