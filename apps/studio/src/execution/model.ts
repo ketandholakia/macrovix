@@ -32,7 +32,7 @@ export const RUNTIME_CATALOG: readonly RuntimeDescriptor[] = [
     id: "dotnet-worker",
     kind: "dotnet",
     displayName: ".NET 10.0.15 Synthetic Worker (Restricted Stage B)",
-    provenance: "5AFEE2B69A204504B1E4CEE3ABDBE5572726CC063F0AC74FD7DC1A5E32BC68D1",
+    provenance: "8880F240E4ED63A6DBFD00323ED33DD0026FDD5E1EE0A1AC45D96C8411575965",
     capabilityState: "verified",
     supportsDebug: false,
     supportsBatch: false,

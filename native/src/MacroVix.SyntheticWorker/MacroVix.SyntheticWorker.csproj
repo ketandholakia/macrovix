@@ -5,5 +5,10 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- The synthetic worker DLL is hash-pinned (EXPECTED_DOTNET_WORKER_SHA256).
+         The SDK default embeds the current git commit SHA into
+         AssemblyInformationalVersion, which would change the artifact bytes on
+         every commit and break the pin. Keep the fixture commit-independent. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 </Project>
