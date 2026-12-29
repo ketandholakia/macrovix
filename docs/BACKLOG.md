@@ -21,10 +21,10 @@ Status: Phase 0–4 COMPLETE ([ADR-031](adr/ADR-031.md), [ADR-034](adr/ADR-034.m
 | MVX-0015 | 3 | Git and tests | **Complete** (T3-11..T3-14): contained read-only Git status/diff, authorized local stage/commit (ACL 29, [ADR-038](adr/ADR-038.md)), 71 workbench / 6 Git inspection / 19 Git mutation checks, fresh-clone `verify.ps1`. |
 | MVX-0016 | 4 | Form IR/runtime | **Complete (Phase 4 exit review)**: Form IR v1, Rust validator (`forms.rs` 4/4), static `WorkspaceIndex` event resolution, Form Designer, Property Inspector, allowlisted React Preview, `ProjectService` persistence. |
 | MVX-0017 | 4 | graph editor/interpreter | **Complete (Phase 4 exit review)**: `crates/workflow-engine` (6/6), bounded interpreter (`10,000` steps, `loop <= 1000`), typed action recording, Workflow Graph Designer, `visual-acceptance.mjs` (11/11). |
-| MVX-0018 | 5 | Python/VB.NET/JS | In progress (`T5-01`/`T5-02` core & `T5-05` external runtime proposal ready; external workers gated) |
-| MVX-0019 | 5 | DAP | In progress (`T5-03` mock DAP adapter & `T5-07` Debug UI complete; external adapters gated) |
-| MVX-0020 | 5 | batch | In progress (`T5-06` mock batch engine & `T5-07` Batch UI complete; native batch gated) |
-| MVX-0021 | 5 | verified GMS | In progress (`T5-08` native qualification proposal ready; native execution gated) |
+| MVX-0018 | 5 | Python/VB.NET/JS | **Complete (Phase 5 exit review, [ADR-053](adr/ADR-053.md), Option B scope)**: Node v26.13.1 ESM-closure workspace scripts (Stage C 22/22), prebuilt .NET closure (Stage D 12/12), Python 3.13.16 stdlib-closure workers (Stage E 22/22), and controlled C#/VB.NET workspace build (F1 21/21, recovery 16/16, F1-R8 VB 20/20, [ADR-051](adr/ADR-051.md)); production external batch dispatch remains gated ([ADR-050](adr/ADR-050.md)). |
+| MVX-0019 | 5 | DAP | **Complete (delivered scope, Phase 5 exit review)**: mock DAP adapter + Debug UI (T5-03/T5-07); F2-R1 live `netcoredbg 3.2.0-1092` host qualification **33/33** ([ADR-048](adr/ADR-048.md)); production dispatch gate `NETCOREDBG_DEBUGGER_ENABLED = false`; debugpy live-qual prep (A2-prep, MVX-0059) and Node `--inspect` adapter (A3, MVX-0060) deferred as accepted limitations ([ADR-044](adr/ADR-044.md)). |
+| MVX-0020 | 5 | batch | **Complete (delivered scope, Phase 5 exit review)**: mock batch engine (T5-06) + Batch UI (T5-07); external mixed-runtime batch implemented with the durable recovery chain ([ADR-047](adr/ADR-047.md); F3-R0 26/26, F3-R1 31/31); production dispatch gate `EXTERNAL_BATCH_ENABLED = false` (activation is a separate operator decision). |
+| MVX-0021 | 5 | verified GMS | **Complete (delivered scope, Phase 5 exit review)**: T5-08 native qualification not executed; verified GMS remains disabled under Option B ([ADR-044](adr/ADR-044.md), [ADR-053](adr/ADR-053.md)); native gates `NQ-03b`/`NQ-07`/`NQ-08` preserved as mandatory gates; deferred items MVX-0037/0038/0040/0041 unchanged. |
 | MVX-0022 | 6 | Provider adapters | Planned |
 | MVX-0023 | 6 | context | Planned |
 | MVX-0024 | 6 | tools | Planned |
@@ -50,6 +50,13 @@ Tasks depend on previous phase gate. Each task requires relevant tests, document
 | MVX-0056 | Monaco stylesheet-element CSP limitation | The three Monaco `<style>` element injections remain blocked by `default-src 'self'` (non-blocking visual limitation, measured in [ADR-037](adr/ADR-037.md)); accepted unless a mandatory functional blocker requires a broader exception. | Revisit on Monaco upgrade |
 | MVX-0057 | CI runner registration and execution | Self-hosted runner registered; `verify.ps1` runs in CI on push with published artifacts. | Infrastructure workstream |
 | MVX-0058 | Live qualified native status | The qualified read-only native connection state renders when an operator-issued native grant exists; recorded evidence never presented as live. | With native qualification phases |
+
+## Accepted deferrals (Phase 5 closure, 2026-12-29)
+
+| ID | Task | Acceptance criteria | Target milestone |
+|---|---|---|---|
+| MVX-0059 | debugpy live-qualification preparation (A2-prep, deferred with [ADR-044](adr/ADR-044.md)/[ADR-053](adr/ADR-053.md)) | Prepare and qualify a scoped debugpy adapter under the existing containment/recovery model (loopback bind, venv SHA lock, DAP lifecycle, watchdog evidence); production activation remains a separate operator decision. | Phase 5+ backlog / on demand |
+| MVX-0060 | Node `--inspect` debugger adapter (A3, deferred with [ADR-044](adr/ADR-044.md)/[ADR-053](adr/ADR-053.md)) | Restricted Node inspector adapter with F2-R1-parity containment, deadlines, and recovery gates; production activation remains a separate operator decision. | Phase 5+ backlog / on demand |
 
 ## Deferred native qualification
 

@@ -1,6 +1,6 @@
 # Phase 5 Completion Matrix & Prebuilt .NET Readiness Assessment
 
-> **Phase 5 Status:** **IN PROGRESS (NOT COMPLETE)**. Mandatory native release gates (`NQ-03b`, `NQ-07`, `NQ-08`), final interactive desktop verification, and clean-checkout verification remain open. Stage F1 controlled C#/VB.NET workspace build dispatch ([F1-R8](PHASE_05_F1R8_VB_BUILD_QUALIFICATION.md)) is implemented and enabled but not fully qualified; F2 netcoredbg and F3 external batch command dispatch are restricted/disabled pending production-grade recovery and containment evidence.
+> **Phase 5 Status:** **COMPLETE** (closed 2026-12-29, [ADR-053](adr/ADR-053.md)) within the accepted Option B restricted external-runtime scope ([ADR-044](adr/ADR-044.md)); scope and evidence are recorded in the [exit review](PHASE_05_EXIT_REVIEW.md). Production dispatch gates remain `false` (F2/F3/netcoredbg/debugpy activation is a separate operator decision per [ADR-048](adr/ADR-048.md)/[ADR-050](adr/ADR-050.md)); native gates `NQ-03b`/`NQ-07`/`NQ-08` remain open as declared limitations; A2-prep/A3 are accepted deferrals ([MVX-0059](BACKLOG.md)/[MVX-0060](BACKLOG.md)).
 
 ## 1. Capability Classification
 

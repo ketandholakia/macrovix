@@ -1,6 +1,6 @@
 # Session handoff
 
-**Current status:** Phase 0–4 COMPLETE ([ADR-040](adr/ADR-040.md)); **Phase 5 IN PROGRESS (Stage A `33 -> 39` ACL + Stage B `23/23` + Stage C workspace `.mjs` `22/22` + Stage D prebuilt `.NET` `12/12` + Stage E migration `0009` & Python `3.13.16` workspace execution `22/22` + Stage F inactive gates `3/3` / `4/4`, [STAGE_F_IMPLEMENTATION_PROPOSALS.md](proposals/STAGE_F_IMPLEMENTATION_PROPOSALS.md), [PHASE_05_COMPLETION_MATRIX.md](PHASE_05_COMPLETION_MATRIX.md); `NQ-03b` `UNKNOWN` preserved; stopped at Stage F activation gate)**. Active production ACL is **39** (`main` window only).
+**Current status:** Phase 0–5 COMPLETE ([ADR-040](adr/ADR-040.md), [ADR-053](adr/ADR-053.md)); Phase 5 closed 2026-12-29 within the accepted Option B restricted external-runtime scope ([ADR-044](adr/ADR-044.md), [PHASE_05_EXIT_REVIEW.md](PHASE_05_EXIT_REVIEW.md); final qualified commit `cf049541dbd1ebe879d416d251d864fa7b602c60`; T5-11 verification at that commit — see the exit review). Active production ACL is **50** (`main` window only; [ADR-045](adr/ADR-045.md)/[ADR-046](adr/ADR-046.md)/[ADR-048](adr/ADR-048.md)/[ADR-049](adr/ADR-049.md)/[ADR-050](adr/ADR-050.md)). Live state: [CURRENT_TASK.md](CURRENT_TASK.md).
 
 ## Agent transition record (2026-12-02)
 
