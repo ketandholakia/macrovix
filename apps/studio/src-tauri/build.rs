@@ -264,6 +264,7 @@ fn main() {
             "batch_external_run",
             "execution_cancel",
             "execution_status",
+            "execution_resolve_recovery",
             "debug_session_start",
             "debug_session_step",
             "batch_run",

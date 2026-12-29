@@ -382,6 +382,7 @@ fn main() {
             execution_commands::batch_external_run,
             execution_commands::execution_cancel,
             execution_commands::execution_status,
+            execution_commands::execution_resolve_recovery,
             execution_commands::debug_session_start,
             execution_commands::debug_session_step,
             execution_commands::batch_run,
@@ -446,7 +447,8 @@ mod security_tests {
     /// operator-approved command set. Phase 2 workbench, T3-07 language, and
     /// Stage F1 build-recovery commands were activated after operator approval
     /// of their reviewed diffs (ADR-045/ADR-046); the Stage F2 debug recovery
-    /// resolution was added under ADR-048 — 48 explicit permissions in total:
+    /// resolution was added under ADR-048; the execution recovery resolution
+    /// was added under ADR-049 — 49 explicit permissions in total:
     /// main window only, no wildcards, no shell, filesystem-plugin, HTTP,
     /// dialog or process permissions.
     #[test]
@@ -483,6 +485,7 @@ mod security_tests {
                 "allow-debug-session-step",
                 "allow-disconnect-mock",
                 "allow-execution-cancel",
+                "allow-execution-resolve-recovery",
                 "allow-execution-run",
                 "allow-execution-status",
                 "allow-form-resolve-events",
@@ -678,6 +681,7 @@ mod security_tests {
             "debug_external_resolve_recovery",
             "execution_cancel",
             "execution_status",
+            "execution_resolve_recovery",
             "debug_session_start",
             "debug_session_step",
             "batch_run",
@@ -769,7 +773,7 @@ mod security_tests {
             assert!(main.contains(&format!("git_mutation_commands::{command}")));
         }
         assert!(!build.contains(r#""git_file_history""#));
-        assert_eq!(capabilities["permissions"].as_array().unwrap().len(), 48);
+        assert_eq!(capabilities["permissions"].as_array().unwrap().len(), 49);
     }
 
     /// The registry admission gate as wired into `connect_mock`: a mock report stays

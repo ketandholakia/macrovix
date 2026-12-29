@@ -253,6 +253,54 @@ impl RecoveryWitnessToken {
             evidence_digest,
         })
     }
+
+    /// Root-only backend witness for contained execution workers that dispatch a
+    /// single process tree with no individually tracked descendant identity. The
+    /// Job Object kill-on-close containment guarantees the whole tree dies with
+    /// the root, so the verified root exit (observed in-session from the retained
+    /// job accounting, or OS-verified post-restart) is the evidence bar (ADR-049).
+    /// `exit_code = None` encodes an OS-verified identity disappearance where no
+    /// exit code is observable (process record no longer present).
+    pub fn from_root_exit_witness(
+        execution_id: &str,
+        evidence_kind: &str,
+        worker_pid: u32,
+        worker_creation_time_100ns: u64,
+        worker_exit_code: Option<u32>,
+    ) -> Result<Self, StoreError> {
+        const STILL_ACTIVE: u32 = 259;
+        if execution_id.trim().is_empty() || evidence_kind.trim().is_empty() {
+            return Err("Invalid execution_id or evidence_kind.".into());
+        }
+        if worker_pid == 0 || worker_creation_time_100ns == 0 {
+            return Err("Root exit witness requires non-zero worker identity.".into());
+        }
+        if worker_exit_code == Some(STILL_ACTIVE) {
+            return Err("Termination quiescence and non-active exit codes not established.".into());
+        }
+        let witness_payload = format!(
+            "exec={execution_id};kind={evidence_kind};wpid={worker_pid};wct={worker_creation_time_100ns};wexit={};d=None",
+            worker_exit_code.map_or_else(|| "none".to_string(), |c| c.to_string())
+        );
+        let evidence_digest = sha256_hex_bytes(witness_payload.as_bytes());
+        Ok(Self {
+            execution_id: execution_id.to_string(),
+            evidence_kind: evidence_kind.to_string(),
+            evidence_digest,
+        })
+    }
+
+    pub fn execution_id(&self) -> &str {
+        &self.execution_id
+    }
+
+    pub fn evidence_kind(&self) -> &str {
+        &self.evidence_kind
+    }
+
+    pub fn evidence_digest(&self) -> &str {
+        &self.evidence_digest
+    }
 }
 
 fn sha256_hex_bytes(data: &[u8]) -> String {
@@ -1461,6 +1509,268 @@ impl Store {
         .await
     }
 
+    /// Operator-gated recovery resolution for interrupted execution runs
+    /// (ADR-049). Mirrors the debug/build resolver discipline: append-only
+    /// resolution, durable witness accounting, and a digest cross-check that
+    /// re-derives the token from the last durable witness row. Execution
+    /// workers have no watchdog companion (their Job Object containment is
+    /// kill-on-close and short-lived), so the crash-window evidence bar is the
+    /// OS-verified process exit of the persisted `(root_pid,
+    /// creation_time_100ns)` identity — the documented deviation from
+    /// ADR-047's watchdog-quiescence requirement.
+    pub async fn resolve_execution_recovery(
+        &self,
+        workspace_id: &str,
+        actor: &str,
+        token: &RecoveryWitnessToken,
+        resolved_at: i64,
+    ) -> Result<(), StoreError> {
+        if actor.trim().is_empty() {
+            return Err("valid resolving actor required".into());
+        }
+        if token.evidence_kind != "job_object_quiescence_witness"
+            && token.evidence_kind != "os_kernel_process_exit_verified"
+        {
+            return Err("unsupported execution recovery evidence kind".into());
+        }
+        let mut tx = self.pool.begin().await?;
+        let row = sqlx::query_as::<_, ExecutionRunRecord>(
+            "SELECT r.execution_id, r.workspace_id, r.project_id, r.actor, r.runtime,
+                    r.session_id, r.generation, r.grant_id, r.lifecycle, r.rpc_outcome,
+                    r.recovery_required, r.dispatch_intent, r.terminal_outcome,
+                    r.error_code, r.error_message, r.log_line_count, r.log_byte_count,
+                    r.log_truncated, r.created_at, r.updated_at
+             FROM execution_runs r
+             WHERE r.execution_id = ?",
+        )
+        .bind(&token.execution_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or("execution run not found")?;
+        if row.workspace_id != workspace_id {
+            return Err("execution recovery workspace mismatch".into());
+        }
+        if row.actor != actor {
+            return Err("execution recovery actor mismatch".into());
+        }
+        let existing: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM execution_recovery_resolutions WHERE execution_id = ?",
+        )
+        .bind(&token.execution_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if existing.is_some() {
+            return Err("execution recovery already resolved".into());
+        }
+        if !row.recovery_required {
+            return Err("execution run does not require recovery".into());
+        }
+        if row.lifecycle != "unknown" {
+            return Err(
+                "interrupted execution must be reconciled to UNKNOWN before recovery".into(),
+            );
+        }
+
+        let witness_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM execution_process_witnesses WHERE execution_id = ?",
+        )
+        .bind(&token.execution_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if witness_count == 0 {
+            return Err(
+                "cannot resolve recovery without a durable execution process witness".into(),
+            );
+        }
+        let unproven_witnesses: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*)
+             FROM execution_process_witnesses w
+             WHERE w.execution_id = ?
+               AND NOT (w.exited_at IS NOT NULL
+                        AND w.quiescence_proven = 1
+                        AND w.remaining_active_processes = 0
+                        AND w.exit_code IS NOT NULL
+                        AND w.exit_code != 259)",
+        )
+        .bind(&token.execution_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        let last = sqlx::query_as::<_, ExecutionProcessWitnessRecord>(
+            "SELECT witness_id, execution_id, containment_kind, root_pid,
+                    creation_time_100ns, observed_at, exited_at, exit_code,
+                    quiescence_proven, remaining_active_processes
+             FROM execution_process_witnesses
+             WHERE execution_id = ?
+             ORDER BY witness_id DESC
+             LIMIT 1",
+        )
+        .bind(&token.execution_id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        // The digest is re-derived from the last durable witness row so the
+        // resolution is bound to the persisted containment identity.
+        let expected = if token.evidence_kind == "job_object_quiescence_witness" {
+            if unproven_witnesses > 0 {
+                return Err(
+                    "all dispatched execution workers require verified Job Object quiescence before recovery clearance"
+                        .into(),
+                );
+            }
+            let code = last
+                .exit_code
+                .and_then(|c| u32::try_from(c).ok())
+                .ok_or("execution witness exit code is out of range")?;
+            RecoveryWitnessToken::from_root_exit_witness(
+                &token.execution_id,
+                &token.evidence_kind,
+                last.root_pid,
+                last.creation_time_100ns,
+                Some(code),
+            )?
+        } else if unproven_witnesses == 0 {
+            return Err(
+                "witnessed execution recovery requires the quiescence evidence kind".into(),
+            );
+        } else {
+            RecoveryWitnessToken::from_root_exit_witness(
+                &token.execution_id,
+                &token.evidence_kind,
+                last.root_pid,
+                last.creation_time_100ns,
+                None,
+            )?
+        };
+        if expected.evidence_digest != token.evidence_digest {
+            return Err("recovery evidence digest does not match the durable witness".into());
+        }
+
+        sqlx::query(
+            "INSERT INTO execution_recovery_resolutions(
+                execution_id, workspace_id, actor, evidence_kind, evidence_digest, resolved_at
+             ) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&token.execution_id)
+        .bind(workspace_id)
+        .bind(actor)
+        .bind(&token.evidence_kind)
+        .bind(&token.evidence_digest)
+        .bind(resolved_at)
+        .execute(&mut *tx)
+        .await?;
+
+        // The run row itself is terminal-immutable (execution_runs_immutable_terminal);
+        // the append-only resolution row is the recovery record, and every gate reads
+        // `unresolved_recovery_runs`, which clears via `NOT EXISTS` on resolutions.
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn get_execution_run(
+        &self,
+        execution_id: &str,
+        workspace_id: &str,
+    ) -> Result<Option<ExecutionRunRecord>, StoreError> {
+        let row = sqlx::query_as::<_, ExecutionRunRecord>(
+            "SELECT r.execution_id, r.workspace_id, r.project_id, r.actor, r.runtime,
+                    r.session_id, r.generation, r.grant_id, r.lifecycle, r.rpc_outcome,
+                    r.recovery_required, r.dispatch_intent, r.terminal_outcome,
+                    r.error_code, r.error_message, r.log_line_count, r.log_byte_count,
+                    r.log_truncated, r.created_at, r.updated_at
+             FROM execution_runs r
+             WHERE r.execution_id = ? AND r.workspace_id = ?",
+        )
+        .bind(execution_id)
+        .bind(workspace_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row)
+    }
+
+    pub async fn get_execution_recovery_resolution(
+        &self,
+        execution_id: &str,
+    ) -> Result<Option<ExecutionRecoveryResolutionRecord>, StoreError> {
+        let row = sqlx::query_as::<_, ExecutionRecoveryResolutionRecord>(
+            "SELECT id, execution_id, workspace_id, actor, evidence_kind,
+                    evidence_digest, resolved_at
+             FROM execution_recovery_resolutions
+             WHERE execution_id = ?",
+        )
+        .bind(execution_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row)
+    }
+
+    pub async fn record_execution_process_witness(
+        &self,
+        execution_id: &str,
+        root_pid: u32,
+        creation_time_100ns: u64,
+        observed_at: i64,
+    ) -> Result<i64, StoreError> {
+        if root_pid == 0 || creation_time_100ns == 0 {
+            return Err(
+                "execution process witness requires non-zero root_pid and creation_time_100ns"
+                    .into(),
+            );
+        }
+        let id = sqlx::query(
+            "INSERT INTO execution_process_witnesses(
+                execution_id, root_pid, creation_time_100ns, containment_kind, observed_at
+             ) VALUES (?, ?, ?, 'windows_job_object_kill_on_close', ?)",
+        )
+        .bind(execution_id)
+        .bind(i64::from(root_pid))
+        .bind(creation_time_100ns as i64)
+        .bind(observed_at)
+        .execute(&self.pool)
+        .await?
+        .last_insert_rowid();
+        Ok(id)
+    }
+
+    pub async fn finalize_execution_process_witness(
+        &self,
+        witness_id: i64,
+        exited_at: i64,
+        exit_code: Option<i64>,
+        quiescence_proven: bool,
+        remaining_active_processes: Option<u32>,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "UPDATE execution_process_witnesses
+             SET exited_at = ?, exit_code = ?, quiescence_proven = ?, remaining_active_processes = ?
+             WHERE witness_id = ?",
+        )
+        .bind(exited_at)
+        .bind(exit_code)
+        .bind(i64::from(quiescence_proven))
+        .bind(remaining_active_processes.map(i64::from))
+        .bind(witness_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn list_execution_process_witnesses(
+        &self,
+        execution_id: &str,
+    ) -> Result<Vec<ExecutionProcessWitnessRecord>, StoreError> {
+        let rows = sqlx::query_as::<_, ExecutionProcessWitnessRecord>(
+            "SELECT witness_id, execution_id, containment_kind, root_pid, creation_time_100ns,
+                    observed_at, exited_at, exit_code, quiescence_proven, remaining_active_processes
+             FROM execution_process_witnesses
+             WHERE execution_id = ?
+             ORDER BY witness_id ASC",
+        )
+        .bind(execution_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
     pub async fn list_execution_runs(
         &self,
         workspace_id: &str,
@@ -2133,6 +2443,35 @@ pub struct DebugProcessWitnessRecord {
     pub remaining_active_processes: Option<i64>,
 }
 
+/// Durable Stage F execution worker witness: persisted by the pre-resume witness
+/// hook before the contained worker ever runs, finalized on in-session termination
+/// paths, and consumed as recovery evidence (ADR-049). No watchdog companion —
+/// crash-window resolution verifies the persisted identity via OS kernel exit.
+#[derive(Debug, Clone)]
+pub struct ExecutionProcessWitnessRecord {
+    pub witness_id: i64,
+    pub execution_id: String,
+    pub containment_kind: String,
+    pub root_pid: u32,
+    pub creation_time_100ns: u64,
+    pub observed_at: i64,
+    pub exited_at: Option<i64>,
+    pub exit_code: Option<i64>,
+    pub quiescence_proven: bool,
+    pub remaining_active_processes: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ExecutionRecoveryResolutionRecord {
+    pub id: i64,
+    pub execution_id: String,
+    pub workspace_id: String,
+    pub actor: String,
+    pub evidence_kind: String,
+    pub evidence_digest: String,
+    pub resolved_at: i64,
+}
+
 #[derive(Debug, Clone)]
 pub struct DebugWatchdogQuiescenceRecord {
     pub quiescence_id: String,
@@ -2724,6 +3063,37 @@ impl<'r> FromRow<'r, SqliteRow> for DebugProcessWitnessRecord {
             exit_code: row.try_get("exit_code")?,
             quiescence_proven: row.try_get::<i64, _>("quiescence_proven")? != 0,
             remaining_active_processes: row.try_get("remaining_active_processes")?,
+        })
+    }
+}
+
+impl<'r> FromRow<'r, SqliteRow> for ExecutionProcessWitnessRecord {
+    fn from_row(row: &'r SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            witness_id: row.try_get("witness_id")?,
+            execution_id: row.try_get("execution_id")?,
+            containment_kind: row.try_get("containment_kind")?,
+            root_pid: row.try_get::<i64, _>("root_pid")? as u32,
+            creation_time_100ns: row.try_get::<i64, _>("creation_time_100ns")? as u64,
+            observed_at: row.try_get("observed_at")?,
+            exited_at: row.try_get("exited_at")?,
+            exit_code: row.try_get("exit_code")?,
+            quiescence_proven: row.try_get::<i64, _>("quiescence_proven")? != 0,
+            remaining_active_processes: row.try_get("remaining_active_processes")?,
+        })
+    }
+}
+
+impl<'r> FromRow<'r, SqliteRow> for ExecutionRecoveryResolutionRecord {
+    fn from_row(row: &'r SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            execution_id: row.try_get("execution_id")?,
+            workspace_id: row.try_get("workspace_id")?,
+            actor: row.try_get("actor")?,
+            evidence_kind: row.try_get("evidence_kind")?,
+            evidence_digest: row.try_get("evidence_digest")?,
+            resolved_at: row.try_get("resolved_at")?,
         })
     }
 }

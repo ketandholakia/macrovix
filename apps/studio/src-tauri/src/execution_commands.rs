@@ -14,7 +14,7 @@
 use crate::{BROKER_ACTOR, Studio, WORKSPACE};
 use macrovix_database::execution::{
     BatchItemPersistence, ExternalBatchItemInit, ExternalBatchItemUpdate, NewExecutionRun,
-    NewRuntimeConsent, RuntimeConsentConsumeRequest, now_unix_ms,
+    NewRuntimeConsent, RecoveryWitnessToken, RuntimeConsentConsumeRequest, now_unix_ms,
 };
 use macrovix_database::sqlx;
 use macrovix_execution_manager::ExecutionManager;
@@ -23,7 +23,8 @@ use macrovix_execution_manager::csharp_build::validate_build_identifier;
 use macrovix_execution_manager::external_batch::MAX_EXTERNAL_BATCH_CONCURRENCY;
 use macrovix_execution_manager::external_worker::{
     ContainedWorker, EXPECTED_DOTNET_EXE, EXPECTED_DOTNET_SHA256, EXPECTED_NODE_EXE,
-    EXPECTED_NODE_SHA256, sha256_hex_bytes, sha256_hex_file,
+    EXPECTED_NODE_SHA256, ProcessExitVerification, WorkerTerminationWitness, sha256_hex_bytes,
+    sha256_hex_file, verify_process_identity_exited,
 };
 use macrovix_execution_manager::limits::{BoundedLogBuffer, MAX_BATCH_ITEMS};
 use macrovix_execution_manager::mock_dap::MockDebugAdapter;
@@ -45,7 +46,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 use tauri::State;
 
@@ -764,6 +766,54 @@ async fn build_authoritative_execution_preview(
     Ok(preview)
 }
 
+/// Persist the durable execution process witness for a dispatched contained
+/// worker before its main thread resumes (ADR-049). Runs inside the dispatch
+/// `spawn_blocking` closure; a persistence failure fails the dispatch closed
+/// so no contained worker is ever untracked.
+fn execution_witness_persistence_hook(
+    store: macrovix_database::Store,
+    execution_id: String,
+    witness_id_cell: Arc<AtomicI64>,
+) -> impl FnOnce(u32, u64) -> Result<(), String> {
+    let runtime = tokio::runtime::Handle::current();
+    move |root_pid, creation_time_100ns| {
+        let witness_id = runtime
+            .block_on(store.record_execution_process_witness(
+                &execution_id,
+                root_pid,
+                creation_time_100ns,
+                now_unix_ms(),
+            ))
+            .map_err(|e| format!("Failed to persist execution process witness: {e}"))?;
+        witness_id_cell.store(witness_id, Ordering::Release);
+        Ok(())
+    }
+}
+
+/// Finalize the durable execution process witness row after an in-session
+/// termination (every dispatch path proves or attempts quiescence). A failed
+/// finalize is not fatal for recovery: the row remains unfinalized and the
+/// recovery resolver re-verifies the persisted identity via OS kernel exit.
+async fn finalize_execution_witness_record(
+    studio: &Studio,
+    witness_id: i64,
+    witness: Option<&WorkerTerminationWitness>,
+) {
+    if witness_id == 0 {
+        return;
+    }
+    let _ = studio
+        .store
+        .finalize_execution_process_witness(
+            witness_id,
+            now_unix_ms(),
+            witness.map(|w| i64::from(w.exit_code)),
+            witness.is_some_and(|w| w.quiescence_proven),
+            witness.map(|w| w.remaining_active_processes),
+        )
+        .await;
+}
+
 async fn execution_run_external_stage_b(
     studio: &Studio,
     input: StageAExecutionRunInput,
@@ -1021,9 +1071,15 @@ async fn execution_run_external_stage_b(
     );
 
     let runtime_permit = acquire_external_runtime_permit(studio).await?;
+    let execution_witness_id = Arc::new(AtomicI64::new(0));
+    let execution_witness_cell = Arc::new(Mutex::new(None::<WorkerTerminationWitness>));
+    let witness_id_for_spawn = Arc::clone(&execution_witness_id);
+    let witness_cell_for_spawn = Arc::clone(&execution_witness_cell);
+    let witness_hook_store = studio.store.clone();
+    let witness_hook_exec = exec_id.clone();
     let worker_res = tokio::task::spawn_blocking(move || {
         spawn_counter.fetch_add(1, Ordering::AcqRel);
-        let mut worker = match ContainedWorker::spawn_verified(
+        let mut worker = match ContainedWorker::spawn_verified_with_witness_hook(
             &exe_path,
             exe_sha,
             &launch_path,
@@ -1032,6 +1088,12 @@ async fn execution_run_external_stage_b(
             &work_dir,
             8,
             256 * 1024 * 1024,
+            &[],
+            execution_witness_persistence_hook(
+                witness_hook_store,
+                witness_hook_exec,
+                witness_id_for_spawn,
+            ),
         ) {
             Ok(w) => w,
             Err(err) => return Err(format!("PRE_LAUNCH_FAIL:{err}")),
@@ -1046,7 +1108,10 @@ async fn execution_run_external_stage_b(
             "durationMs": timeout_ms.saturating_add(2000),
         });
         if let Err(err) = worker.send_line(&frame.to_string()) {
-            let _ = worker.terminate_and_prove_quiescence(1, Duration::from_secs(2));
+            let term = worker.terminate_and_prove_quiescence(1, Duration::from_secs(2));
+            *witness_cell_for_spawn
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(term);
             return Ok((false, true, "IO_WRITE_ERROR".to_string(), err));
         }
 
@@ -1054,7 +1119,10 @@ async fn execution_run_external_stage_b(
         let deadline = Duration::from_millis(u64::from(timeout_ms));
         while start.elapsed() < deadline {
             if cancel_bg.load(Ordering::Acquire) {
-                let _ = worker.terminate_and_prove_quiescence(1, Duration::from_secs(2));
+                let term = worker.terminate_and_prove_quiescence(1, Duration::from_secs(2));
+                *witness_cell_for_spawn
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(term);
                 return Ok((
                     false,
                     true,
@@ -1069,7 +1137,10 @@ async fn execution_run_external_stage_b(
         }
 
         if (action == "sleep" || action == "spawnDescendant") && start.elapsed() >= deadline {
-            let _ = worker.terminate_and_prove_quiescence(1, Duration::from_secs(2));
+            let term = worker.terminate_and_prove_quiescence(1, Duration::from_secs(2));
+            *witness_cell_for_spawn
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(term);
             return Ok((
                 false,
                 true,
@@ -1083,17 +1154,37 @@ async fn execution_run_external_stage_b(
                 let ok = reply["ok"].as_bool().unwrap_or(false);
                 let err_code = reply["errorCode"].as_str().unwrap_or("").to_string();
                 let err_msg = reply["errorMessage"].as_str().unwrap_or("").to_string();
-                let _ = worker.terminate_and_prove_quiescence(1, Duration::from_secs(2));
+                let term = worker.terminate_and_prove_quiescence(1, Duration::from_secs(2));
+                *witness_cell_for_spawn
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(term);
                 Ok((ok, false, err_code, err_msg))
             }
             Err(err) => {
-                let _ = worker.terminate_and_prove_quiescence(1, Duration::from_secs(2));
+                let term = worker.terminate_and_prove_quiescence(1, Duration::from_secs(2));
+                *witness_cell_for_spawn
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(term);
                 Ok((false, true, "PROTOCOL_ERROR".to_string(), err))
             }
         }
     })
     .await
     .map_err(|_| "External worker task panicked.")?;
+
+    // Finalize the durable execution process witness for every in-session
+    // termination path (ADR-049). Rows left unfinalized by a Studio crash are
+    // resolved later via OS-verified process exit of the persisted identity.
+    let execution_witness = execution_witness_cell
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take();
+    finalize_execution_witness_record(
+        studio,
+        execution_witness_id.load(Ordering::Acquire),
+        execution_witness.as_ref(),
+    )
+    .await;
     drop(runtime_permit);
 
     studio
@@ -1342,9 +1433,15 @@ async fn execution_run_workspace_nodejs(
     );
 
     let runtime_permit = acquire_external_runtime_permit(studio).await?;
+    let execution_witness_id = Arc::new(AtomicI64::new(0));
+    let execution_witness_cell = Arc::new(Mutex::new(None::<WorkerTerminationWitness>));
+    let witness_id_for_spawn = Arc::clone(&execution_witness_id);
+    let witness_cell_for_spawn = Arc::clone(&execution_witness_cell);
+    let witness_hook_store = studio.store.clone();
+    let witness_hook_exec = input.request.execution_id.clone();
     let worker_res = tokio::task::spawn_blocking(move || {
         spawn_counter.fetch_add(1, Ordering::AcqRel);
-        let worker = ContainedWorker::spawn_verified(
+        let worker = ContainedWorker::spawn_verified_with_witness_hook(
             &exe_path,
             EXPECTED_NODE_SHA256,
             &launch_path,
@@ -1353,14 +1450,36 @@ async fn execution_run_workspace_nodejs(
             &work_dir,
             8,
             256 * 1024 * 1024,
+            &[],
+            execution_witness_persistence_hook(
+                witness_hook_store,
+                witness_hook_exec,
+                witness_id_for_spawn,
+            ),
         )?;
-        Ok::<_, String>(
-            worker
-                .wait_and_collect_output(Duration::from_millis(u64::from(timeout_ms)), &cancel_bg),
-        )
+        let outcome = worker
+            .wait_and_collect_output(Duration::from_millis(u64::from(timeout_ms)), &cancel_bg);
+        *witness_cell_for_spawn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(outcome.witness.clone());
+        Ok::<_, String>(outcome)
     })
     .await
     .map_err(|_| "Workspace script task panicked.")?;
+
+    // Finalize the durable execution process witness for every in-session
+    // termination path (ADR-049). Rows left unfinalized by a Studio crash are
+    // resolved later via OS-verified process exit of the persisted identity.
+    let execution_witness = execution_witness_cell
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take();
+    finalize_execution_witness_record(
+        studio,
+        execution_witness_id.load(Ordering::Acquire),
+        execution_witness.as_ref(),
+    )
+    .await;
     drop(runtime_permit);
 
     studio
@@ -1617,9 +1736,15 @@ async fn execution_run_workspace_python(
     );
 
     let runtime_permit = acquire_external_runtime_permit(studio).await?;
+    let execution_witness_id = Arc::new(AtomicI64::new(0));
+    let execution_witness_cell = Arc::new(Mutex::new(None::<WorkerTerminationWitness>));
+    let witness_id_for_spawn = Arc::clone(&execution_witness_id);
+    let witness_cell_for_spawn = Arc::clone(&execution_witness_cell);
+    let witness_hook_store = studio.store.clone();
+    let witness_hook_exec = input.request.execution_id.clone();
     let worker_res = tokio::task::spawn_blocking(move || {
         spawn_counter.fetch_add(1, Ordering::AcqRel);
-        let worker = ContainedWorker::spawn_verified(
+        let worker = ContainedWorker::spawn_verified_with_witness_hook(
             &exe_path,
             EXPECTED_PYTHON_313_16_SHA256,
             &launch_path,
@@ -1628,14 +1753,36 @@ async fn execution_run_workspace_python(
             &work_dir,
             8,
             256 * 1024 * 1024,
+            &[],
+            execution_witness_persistence_hook(
+                witness_hook_store,
+                witness_hook_exec,
+                witness_id_for_spawn,
+            ),
         )?;
-        Ok::<_, String>(
-            worker
-                .wait_and_collect_output(Duration::from_millis(u64::from(timeout_ms)), &cancel_bg),
-        )
+        let outcome = worker
+            .wait_and_collect_output(Duration::from_millis(u64::from(timeout_ms)), &cancel_bg);
+        *witness_cell_for_spawn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(outcome.witness.clone());
+        Ok::<_, String>(outcome)
     })
     .await
     .map_err(|_| "Workspace Python script task panicked.")?;
+
+    // Finalize the durable execution process witness for every in-session
+    // termination path (ADR-049). Rows left unfinalized by a Studio crash are
+    // resolved later via OS-verified process exit of the persisted identity.
+    let execution_witness = execution_witness_cell
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take();
+    finalize_execution_witness_record(
+        studio,
+        execution_witness_id.load(Ordering::Acquire),
+        execution_witness.as_ref(),
+    )
+    .await;
     drop(runtime_permit);
 
     studio
@@ -1887,9 +2034,15 @@ async fn execution_run_workspace_dotnet(
     );
 
     let runtime_permit = acquire_external_runtime_permit(studio).await?;
+    let execution_witness_id = Arc::new(AtomicI64::new(0));
+    let execution_witness_cell = Arc::new(Mutex::new(None::<WorkerTerminationWitness>));
+    let witness_id_for_spawn = Arc::clone(&execution_witness_id);
+    let witness_cell_for_spawn = Arc::clone(&execution_witness_cell);
+    let witness_hook_store = studio.store.clone();
+    let witness_hook_exec = input.request.execution_id.clone();
     let worker_res = tokio::task::spawn_blocking(move || {
         spawn_counter.fetch_add(1, Ordering::AcqRel);
-        let worker = ContainedWorker::spawn_verified(
+        let worker = ContainedWorker::spawn_verified_with_witness_hook(
             &exe_path,
             EXPECTED_DOTNET_SHA256,
             &launch_path,
@@ -1898,14 +2051,36 @@ async fn execution_run_workspace_dotnet(
             &work_dir,
             8,
             512 * 1024 * 1024,
+            &[],
+            execution_witness_persistence_hook(
+                witness_hook_store,
+                witness_hook_exec,
+                witness_id_for_spawn,
+            ),
         )?;
-        Ok::<_, String>(
-            worker
-                .wait_and_collect_output(Duration::from_millis(u64::from(timeout_ms)), &cancel_bg),
-        )
+        let outcome = worker
+            .wait_and_collect_output(Duration::from_millis(u64::from(timeout_ms)), &cancel_bg);
+        *witness_cell_for_spawn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(outcome.witness.clone());
+        Ok::<_, String>(outcome)
     })
     .await
     .map_err(|_| "Prebuilt .NET task panicked.")?;
+
+    // Finalize the durable execution process witness for every in-session
+    // termination path (ADR-049). Rows left unfinalized by a Studio crash are
+    // resolved later via OS-verified process exit of the persisted identity.
+    let execution_witness = execution_witness_cell
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take();
+    finalize_execution_witness_record(
+        studio,
+        execution_witness_id.load(Ordering::Acquire),
+        execution_witness.as_ref(),
+    )
+    .await;
     drop(runtime_permit);
 
     studio
@@ -3013,6 +3188,174 @@ pub async fn batch_external_run(
     request: BatchExternalRunInput,
 ) -> Result<BatchExternalRunOutput, &'static str> {
     batch_external_run_inner(&studio, request, ExternalBatchPolicy::production()).await
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecutionResolveRecoveryInput {
+    pub execution_id: String,
+    pub operator_confirmed: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecutionResolveRecoveryOutput {
+    pub execution_id: String,
+    pub resolved: bool,
+    pub historical_lifecycle: String,
+    pub evidence_kind: String,
+    pub evidence_digest: String,
+    pub resolved_at: i64,
+}
+
+/// Operator-gated recovery resolution for interrupted external execution runs
+/// (ADR-049). Deliberately NOT gated on any feature dispatch flag: recovery
+/// must remain possible while external runtimes stay disabled, mirroring
+/// `build_workspace_resolve_recovery` and `debug_external_resolve_recovery`.
+#[tauri::command]
+pub async fn execution_resolve_recovery(
+    studio: tauri::State<'_, Studio>,
+    request: ExecutionResolveRecoveryInput,
+) -> Result<ExecutionResolveRecoveryOutput, &'static str> {
+    execution_resolve_recovery_inner(&studio, &request.execution_id, request.operator_confirmed)
+        .await
+}
+
+async fn execution_resolve_recovery_inner(
+    studio: &Studio,
+    execution_id: &str,
+    operator_confirmed: bool,
+) -> Result<ExecutionResolveRecoveryOutput, &'static str> {
+    if !operator_confirmed {
+        return Err("Explicit operator execution recovery confirmation is required.");
+    }
+    validate_build_identifier(execution_id)?;
+    let known = studio
+        .store
+        .workspace_known(WORKSPACE)
+        .await
+        .map_err(|_| "Workspace state unavailable.")?;
+    if !known {
+        return Err("Workspace is not registered.");
+    }
+    let trust = studio
+        .store
+        .trust(WORKSPACE)
+        .await
+        .map_err(|_| "Workspace trust unavailable.")?;
+    if trust != WorkspaceTrust::Trusted {
+        return Err("Restricted workspaces cannot resolve execution recovery.");
+    }
+    let Some((_grant_id, _grant)) = studio
+        .store
+        .active_grant_with_id(
+            BROKER_ACTOR,
+            WORKSPACE,
+            Scope::ExecuteRuntime,
+            SystemTime::now(),
+        )
+        .await
+        .map_err(|_| "Execution authorization unavailable.")?
+    else {
+        return Err("A live, unexpired execute_runtime grant is required.");
+    };
+    {
+        let state = studio.execution_state.lock().await;
+        if state.cancel_tokens.contains_key(execution_id) {
+            return Err("Cannot resolve recovery while execution is still active.");
+        }
+    }
+
+    let row = studio
+        .store
+        .get_execution_run(execution_id, WORKSPACE)
+        .await
+        .map_err(|_| "Execution run record unavailable.")?
+        .ok_or("Execution run record not found.")?;
+    if row.workspace_id != WORKSPACE || row.actor != BROKER_ACTOR {
+        return Err("Execution run does not belong to the active workspace or actor.");
+    }
+
+    let witnesses = studio
+        .store
+        .list_execution_process_witnesses(execution_id)
+        .await
+        .map_err(|_| "Execution process witnesses unavailable.")?;
+    if witnesses.is_empty() {
+        return Err("Cannot resolve recovery without a durable execution process witness.");
+    }
+    let now = now_unix_ms();
+    const STILL_ACTIVE: i64 = 259;
+    let proven = |w: &macrovix_database::execution::ExecutionProcessWitnessRecord| {
+        w.exited_at.is_some()
+            && w.quiescence_proven
+            && w.remaining_active_processes == Some(0)
+            && w.exit_code.is_some_and(|code| code != STILL_ACTIVE)
+    };
+    let all_proven = witnesses.iter().all(&proven);
+    let token = if all_proven {
+        let last = witnesses.last().expect("witnesses verified non-empty");
+        let code = last
+            .exit_code
+            .and_then(|c| u32::try_from(c).ok())
+            .ok_or("Durable execution witness carries an invalid exit code.")?;
+        RecoveryWitnessToken::from_root_exit_witness(
+            execution_id,
+            "job_object_quiescence_witness",
+            last.root_pid,
+            last.creation_time_100ns,
+            Some(code),
+        )
+        .map_err(|_| "Execution recovery evidence construction failed.")?
+    } else {
+        // Crash window / unproven termination: every unproven witness identity
+        // must be OS-verified as definitively exited before the operator
+        // confirmation-backed resolution is minted (ADR-049).
+        for w in &witnesses {
+            if proven(w) {
+                continue;
+            }
+            match verify_process_identity_exited(w.root_pid, w.creation_time_100ns) {
+                Ok(ProcessExitVerification::Exited { .. })
+                | Ok(ProcessExitVerification::NotFound) => {}
+                Ok(ProcessExitVerification::PidReused { .. }) => {
+                    return Err(
+                        "Cannot resolve recovery: process identity was reused; exit cannot be verified.",
+                    );
+                }
+                Ok(ProcessExitVerification::StillActive) => {
+                    return Err(
+                        "Cannot resolve recovery: contained execution worker is still active.",
+                    );
+                }
+                Err(_) => return Err("Execution process exit verification failed."),
+            }
+        }
+        let last = witnesses.last().expect("witnesses verified non-empty");
+        RecoveryWitnessToken::from_root_exit_witness(
+            execution_id,
+            "os_kernel_process_exit_verified",
+            last.root_pid,
+            last.creation_time_100ns,
+            None,
+        )
+        .map_err(|_| "Execution recovery evidence construction failed.")?
+    };
+
+    studio
+        .store
+        .resolve_execution_recovery(WORKSPACE, BROKER_ACTOR, &token, now)
+        .await
+        .map_err(|_| "Could not persist execution recovery resolution.")?;
+
+    Ok(ExecutionResolveRecoveryOutput {
+        execution_id: execution_id.to_string(),
+        resolved: true,
+        historical_lifecycle: row.lifecycle.clone(),
+        evidence_kind: token.evidence_kind().to_string(),
+        evidence_digest: token.evidence_digest().to_string(),
+        resolved_at: now,
+    })
 }
 
 // The module is crate-visible so `build_commands` tests can reuse the owner-helper
@@ -5365,6 +5708,241 @@ pub(crate) mod tests {
 
             drop(studio);
             let _ = std::fs::remove_dir_all(dir);
+        });
+    }
+
+    /// Seed an execution run in the interrupted (UNKNOWN, recovery-required) state
+    /// that the in-session UNKNOWN path and startup reconciliation produce.
+    async fn seed_unknown_execution_run(
+        studio: &Studio,
+        execution_id: &str,
+        project_id: &str,
+        grant_id: i64,
+    ) {
+        studio
+            .store
+            .create_execution_run(&NewExecutionRun {
+                execution_id,
+                workspace_id: WORKSPACE,
+                project_id,
+                actor: BROKER_ACTOR,
+                runtime: "mock",
+                session_id: "sess_rec",
+                generation: 1,
+                grant_id,
+                grant_scope: "execute_mock",
+                context_id: "ctx_rec",
+                created_at: 1000,
+            })
+            .await
+            .unwrap();
+        studio
+            .store
+            .record_dispatch_intent(execution_id, 1, 1005)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE execution_runs
+             SET lifecycle = 'unknown', rpc_outcome = 'UNKNOWN', recovery_required = 1,
+                 error_code = 'EXECUTION_CANCELLED', updated_at = 1010
+             WHERE execution_id = ?",
+        )
+        .bind(execution_id)
+        .execute(studio.store.pool_handle())
+        .await
+        .unwrap();
+    }
+
+    #[test]
+    fn execution_recovery_resolution_refusals_then_quiescence_resolution() {
+        run_disposable_test(|res| async move {
+            let (studio, _dir, proj_id) = disposable_studio("exec_recovery_resolver").await;
+            res.own_pool(studio.store.pool_handle());
+            studio
+                .store
+                .set_trust(WORKSPACE, WorkspaceTrust::Trusted)
+                .await
+                .unwrap();
+
+            let exec_id = "exec_recovery_resolver_1";
+            let future = SystemTime::now() + std::time::Duration::from_secs(600);
+            let mock_grant = studio
+                .store
+                .issue_grant(BROKER_ACTOR, WORKSPACE, Scope::ExecuteMock, future)
+                .await
+                .unwrap();
+            seed_unknown_execution_run(&studio, exec_id, &proj_id, mock_grant).await;
+
+            // Refusal: operator confirmation is mandatory.
+            let err = execution_resolve_recovery_inner(&studio, exec_id, false)
+                .await
+                .unwrap_err();
+            assert!(
+                err.contains("operator execution recovery confirmation"),
+                "unexpected error: {err}"
+            );
+
+            // Refusal: a live, unexpired execute_runtime grant is required.
+            let err = execution_resolve_recovery_inner(&studio, exec_id, true)
+                .await
+                .unwrap_err();
+            assert!(err.contains("execute_runtime grant is required"), "{err}");
+            studio
+                .store
+                .issue_grant(BROKER_ACTOR, WORKSPACE, Scope::ExecuteRuntime, future)
+                .await
+                .unwrap();
+
+            // Refusal: no durable witness, no resolution.
+            let err = execution_resolve_recovery_inner(&studio, exec_id, true)
+                .await
+                .unwrap_err();
+            assert!(
+                err.contains("without a durable execution process witness"),
+                "unexpected error: {err}"
+            );
+
+            // Durable proven quiescence witness -> resolution clears the gate.
+            let witness_id = studio
+                .store
+                .record_execution_process_witness(exec_id, 4242, 99999, 1020)
+                .await
+                .unwrap();
+            studio
+                .store
+                .finalize_execution_process_witness(witness_id, 1025, Some(1), true, Some(0))
+                .await
+                .unwrap();
+            let output = execution_resolve_recovery_inner(&studio, exec_id, true)
+                .await
+                .unwrap();
+            assert!(output.resolved);
+            assert_eq!(output.evidence_kind, "job_object_quiescence_witness");
+            assert_eq!(output.historical_lifecycle, "unknown");
+            assert!(
+                studio
+                    .store
+                    .unresolved_recovery_runs(WORKSPACE)
+                    .await
+                    .unwrap()
+                    .is_empty(),
+                "resolution must clear the unresolved recovery gate"
+            );
+
+            // Single-shot: a second resolution attempt is refused.
+            assert!(
+                execution_resolve_recovery_inner(&studio, exec_id, true)
+                    .await
+                    .is_err()
+            );
+        });
+    }
+
+    #[test]
+    fn execution_recovery_live_worker_refused_then_crash_window_resolved_by_os_exit() {
+        use macrovix_execution_manager::external_worker::RetainedProcessHandle;
+        use std::path::Path;
+
+        run_disposable_test(|res| async move {
+            let (studio, dir, proj_id) = disposable_studio("exec_recovery_crash").await;
+            res.own_dir(dir.clone());
+            res.own_pool(studio.store.pool_handle());
+            studio
+                .store
+                .set_trust(WORKSPACE, WorkspaceTrust::Trusted)
+                .await
+                .unwrap();
+            let future = SystemTime::now() + std::time::Duration::from_secs(600);
+            let mock_grant = studio
+                .store
+                .issue_grant(BROKER_ACTOR, WORKSPACE, Scope::ExecuteMock, future)
+                .await
+                .unwrap();
+            studio
+                .store
+                .issue_grant(BROKER_ACTOR, WORKSPACE, Scope::ExecuteRuntime, future)
+                .await
+                .unwrap();
+
+            let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap();
+            let helper_exe = repo_root.join(r"target\debug\examples\worker_owner_helper.exe");
+            let node_mjs = repo_root.join(r"tools\workers\synthetic-node-worker.mjs");
+            assert!(helper_exe.exists() && node_mjs.exists());
+
+            let work_dir = dir.join("crash_work");
+            std::fs::create_dir_all(&work_dir).unwrap();
+            let ready_file = work_dir.join("ready.json");
+            let late_target = work_dir.join("late_node.txt");
+
+            let mut helper = spawn_owner_helper(
+                &helper_exe,
+                &[
+                    Path::new("javascript"),
+                    &node_mjs,
+                    &work_dir,
+                    &ready_file,
+                    &late_target,
+                ],
+            );
+            let (ready, _) =
+                await_owner_helper_ready(&mut helper, &ready_file, OWNER_HELPER_READY_TIMEOUT)
+                    .await;
+            let worker_pid = ready_pid(&ready, "workerPid");
+            // The retained kernel handle pins the process record, so the identity
+            // stays observable across both the live check and the post-exit check.
+            let worker_handle = RetainedProcessHandle::retain(worker_pid).unwrap();
+            let worker_ctime = worker_handle.creation_time_100ns;
+
+            // Live contained worker: recovery resolution must be refused.
+            let exec_live = "exec_recovery_crash_live";
+            seed_unknown_execution_run(&studio, exec_live, &proj_id, mock_grant).await;
+            studio
+                .store
+                .record_execution_process_witness(exec_live, worker_pid, worker_ctime, 1020)
+                .await
+                .unwrap();
+            let err = execution_resolve_recovery_inner(&studio, exec_live, true)
+                .await
+                .unwrap_err();
+            assert!(err.contains("still active"), "unexpected error: {err}");
+
+            // Crash window: the worker dies with its owner; the unfinalized witness
+            // identity is OS-verified as exited and the resolution mints
+            // os_kernel_process_exit_verified evidence.
+            helper.kill().unwrap();
+            let _ = helper.wait();
+            let _ = worker_handle
+                .wait_signalled(std::time::Duration::from_secs(3))
+                .expect("contained worker exited with its owner");
+            let exec_crash = "exec_recovery_crash_win";
+            seed_unknown_execution_run(&studio, exec_crash, &proj_id, mock_grant).await;
+            studio
+                .store
+                .record_execution_process_witness(exec_crash, worker_pid, worker_ctime, 1030)
+                .await
+                .unwrap();
+            let output = execution_resolve_recovery_inner(&studio, exec_crash, true)
+                .await
+                .unwrap();
+            assert_eq!(output.evidence_kind, "os_kernel_process_exit_verified");
+            assert_eq!(output.historical_lifecycle, "unknown");
+            let remaining = studio
+                .store
+                .unresolved_recovery_runs(WORKSPACE)
+                .await
+                .unwrap();
+            assert_eq!(
+                remaining.len(),
+                1,
+                "only the still-unresolved live run remains"
+            );
+            assert_eq!(remaining[0].execution_id, exec_live);
         });
     }
 }

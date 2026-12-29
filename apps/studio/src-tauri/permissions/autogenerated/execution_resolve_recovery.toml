@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-execution-resolve-recovery"
+description = "Enables the execution_resolve_recovery command without any pre-configured scope."
+commands.allow = ["execution_resolve_recovery"]
+
+[[permission]]
+identifier = "deny-execution-resolve-recovery"
+description = "Denies the execution_resolve_recovery command without any pre-configured scope."
+commands.deny = ["execution_resolve_recovery"]
