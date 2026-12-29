@@ -228,9 +228,9 @@ try {
   await w1.page.locator('[aria-label="C# Workspace Build (Stage F1)"]').waitFor({ timeout: 10_000 });
   assertCheck(true, "Studio Build tab renders Stage F1 controls");
 
-  // 8. Exact 49-entry ACL
+  // 8. Exact 50-entry ACL
   const acl = JSON.parse(await readFile(path.join(root, "apps", "studio", "src-tauri", "capabilities", "main.json"), "utf8"));
-  assertCheck(Array.isArray(acl.permissions) && acl.permissions.length === 49, "capabilities/main.json ACL is exact 49 entries");
+  assertCheck(Array.isArray(acl.permissions) && acl.permissions.length === 50, "capabilities/main.json ACL is exact 50 entries");
 } finally {
   await closeStudioWindow(w1);
 }

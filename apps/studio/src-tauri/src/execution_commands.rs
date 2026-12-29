@@ -14,7 +14,8 @@
 use crate::{BROKER_ACTOR, Studio, WORKSPACE};
 use macrovix_database::execution::{
     BatchItemPersistence, ExternalBatchItemInit, ExternalBatchItemUpdate, NewExecutionRun,
-    NewRuntimeConsent, RecoveryWitnessToken, RuntimeConsentConsumeRequest, now_unix_ms,
+    NewRuntimeConsent, RecoveryWitnessToken, RuntimeConsentConsumeRequest,
+    VerifiedBatchRecoveryEvidence, now_unix_ms,
 };
 use macrovix_database::sqlx;
 use macrovix_execution_manager::ExecutionManager;
@@ -3358,6 +3359,142 @@ async fn execution_resolve_recovery_inner(
     })
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchExternalResolveRecoveryInput {
+    pub batch_id: String,
+    pub operator_confirmed: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchExternalResolveRecoveryOutput {
+    pub batch_id: String,
+    pub resolved: bool,
+    pub historical_lifecycle: String,
+    pub halted_on_unknown: bool,
+    pub evidence_digest: String,
+    pub resolved_at: i64,
+}
+
+/// Operator-gated recovery resolution for interrupted external batch runs
+/// (ADR-050). Deliberately NOT gated on `EXTERNAL_BATCH_ENABLED`: recovery
+/// cleanup must remain possible while external batch dispatch stays disabled,
+/// mirroring `execution_resolve_recovery`, `build_workspace_resolve_recovery`,
+/// and `debug_external_resolve_recovery`.
+///
+/// The durable evidence chain is the per-execution `execution_recovery_resolutions`
+/// rows the store requires for every linked interrupted execution; batch
+/// clearance itself is recorded by clearing `recovery_required` on
+/// `batch_runs`/`batch_items` (the historical `unknown` lifecycle is preserved).
+/// `quiescence_confirmed` is grounded by the store's transactional re-checks:
+/// no items remain queued or running and all linked execution recoveries are
+/// resolved, so every contained worker identity is accounted for by kind A
+/// proven-quiescence witnesses or kind B OS-verified exits.
+#[tauri::command]
+pub async fn batch_external_resolve_recovery(
+    studio: tauri::State<'_, Studio>,
+    request: BatchExternalResolveRecoveryInput,
+) -> Result<BatchExternalResolveRecoveryOutput, &'static str> {
+    batch_external_resolve_recovery_inner(&studio, &request.batch_id, request.operator_confirmed)
+        .await
+}
+
+async fn batch_external_resolve_recovery_inner(
+    studio: &Studio,
+    batch_id: &str,
+    operator_confirmed: bool,
+) -> Result<BatchExternalResolveRecoveryOutput, &'static str> {
+    if !operator_confirmed {
+        return Err("Explicit operator batch recovery confirmation is required.");
+    }
+    validate_build_identifier(batch_id)?;
+    let known = studio
+        .store
+        .workspace_known(WORKSPACE)
+        .await
+        .map_err(|_| "Workspace state unavailable.")?;
+    if !known {
+        return Err("Workspace is not registered.");
+    }
+    let trust = studio
+        .store
+        .trust(WORKSPACE)
+        .await
+        .map_err(|_| "Workspace trust unavailable.")?;
+    if trust != WorkspaceTrust::Trusted {
+        return Err("Restricted workspaces cannot resolve batch recovery.");
+    }
+    let Some((_grant_id, _grant)) = studio
+        .store
+        .active_grant_with_id(
+            BROKER_ACTOR,
+            WORKSPACE,
+            Scope::ExecuteRuntime,
+            SystemTime::now(),
+        )
+        .await
+        .map_err(|_| "Execution authorization unavailable.")?
+    else {
+        return Err("A live, unexpired execute_runtime grant is required.");
+    };
+    {
+        let state = studio.execution_state.lock().await;
+        if state.cancel_tokens.contains_key(batch_id) {
+            return Err("Cannot resolve recovery while the batch is still active.");
+        }
+    }
+
+    let row = studio
+        .store
+        .get_batch_run(batch_id, WORKSPACE, BROKER_ACTOR)
+        .await
+        .map_err(|_| "External batch run record unavailable.")?
+        .ok_or("External batch run record not found.")?;
+    if row.workspace_id != WORKSPACE || row.actor != BROKER_ACTOR {
+        return Err("External batch run does not belong to the active workspace or actor.");
+    }
+    if !row.recovery_required {
+        return Err("External batch run is not awaiting recovery.");
+    }
+
+    // Zero-item refusal: a batch in recovery always carries at least one linked
+    // item (creation enforces 1..=256); an empty recovery row carries no
+    // reconcilable evidence.
+    let items = studio
+        .store
+        .list_batch_items(batch_id)
+        .await
+        .map_err(|_| "External batch items are unavailable.")?;
+    if items.is_empty() {
+        return Err("Cannot resolve batch recovery without linked batch items.");
+    }
+
+    let now = now_unix_ms();
+    let evidence = VerifiedBatchRecoveryEvidence::from_reconciled_batch(
+        batch_id.to_string(),
+        WORKSPACE.to_string(),
+        now,
+        true,
+    )
+    .map_err(|_| "Batch recovery evidence construction failed.")?;
+
+    studio
+        .store
+        .resolve_external_batch_recovery(batch_id, WORKSPACE, BROKER_ACTOR, &evidence, now)
+        .await
+        .map_err(|_| "Could not persist batch recovery resolution.")?;
+
+    Ok(BatchExternalResolveRecoveryOutput {
+        batch_id: batch_id.to_string(),
+        resolved: true,
+        historical_lifecycle: row.lifecycle.clone(),
+        halted_on_unknown: row.halted_on_unknown,
+        evidence_digest: evidence.evidence_digest().to_string(),
+        resolved_at: now,
+    })
+}
+
 // The module is crate-visible so `build_commands` tests can reuse the owner-helper
 // readiness helpers instead of divergent copies.
 #[cfg(test)]
@@ -5943,6 +6080,261 @@ pub(crate) mod tests {
                 "only the still-unresolved live run remains"
             );
             assert_eq!(remaining[0].execution_id, exec_live);
+        });
+    }
+
+    #[test]
+    fn batch_recovery_resolution_refusals_then_clearance() {
+        run_disposable_test(|res| async move {
+            let (studio, _dir, proj_id) = disposable_studio("batch_recovery_resolver").await;
+            res.own_pool(studio.store.pool_handle());
+            studio
+                .store
+                .set_trust(WORKSPACE, WorkspaceTrust::Trusted)
+                .await
+                .unwrap();
+
+            let future = SystemTime::now() + std::time::Duration::from_secs(600);
+            let mock_grant = studio
+                .store
+                .issue_grant(BROKER_ACTOR, WORKSPACE, Scope::ExecuteMock, future)
+                .await
+                .unwrap();
+
+            // The recovery batch is created before any unresolved recovery gate
+            // exists (creation refuses while a gate is present).
+            let items = vec![ExternalBatchItemInit {
+                item_id: "i1",
+                runtime: "nodejs",
+                item_order: 0,
+                source_path: "worker.mjs",
+                output_path: "out/i1.json",
+            }];
+            studio
+                .store
+                .create_external_batch_run(
+                    "b_rec",
+                    WORKSPACE,
+                    &proj_id,
+                    BROKER_ACTOR,
+                    "nodejs",
+                    "fail",
+                    1,
+                    1000,
+                    &items,
+                )
+                .await
+                .unwrap();
+
+            // A finished batch is not awaiting recovery and must be refused.
+            let clean_items = vec![ExternalBatchItemInit {
+                item_id: "c1",
+                runtime: "nodejs",
+                item_order: 0,
+                source_path: "worker.mjs",
+                output_path: "out/c1.json",
+            }];
+            studio
+                .store
+                .create_external_batch_run(
+                    "b_clean",
+                    WORKSPACE,
+                    &proj_id,
+                    BROKER_ACTOR,
+                    "nodejs",
+                    "fail",
+                    1,
+                    1000,
+                    &clean_items,
+                )
+                .await
+                .unwrap();
+            studio
+                .store
+                .finalize_external_batch_run(
+                    "b_clean",
+                    WORKSPACE,
+                    BROKER_ACTOR,
+                    "completed",
+                    false,
+                    false,
+                    1,
+                    0,
+                    1010,
+                )
+                .await
+                .unwrap();
+
+            // Refusal: a live, unexpired execute_runtime grant is required.
+            let err = batch_external_resolve_recovery_inner(&studio, "b_clean", true)
+                .await
+                .unwrap_err();
+            assert!(err.contains("execute_runtime grant is required"), "{err}");
+            studio
+                .store
+                .issue_grant(BROKER_ACTOR, WORKSPACE, Scope::ExecuteRuntime, future)
+                .await
+                .unwrap();
+
+            // Refusal: the batch is not awaiting recovery.
+            let err = batch_external_resolve_recovery_inner(&studio, "b_clean", true)
+                .await
+                .unwrap_err();
+            assert!(
+                err.contains("not awaiting recovery"),
+                "unexpected error: {err}"
+            );
+
+            // Link the recovery batch to an interrupted execution and finalize it
+            // into the unknown/recovery state the crash path produces.
+            let exec_id = "exec_batch_rec_link";
+            seed_unknown_execution_run(&studio, exec_id, &proj_id, mock_grant).await;
+            studio
+                .store
+                .update_external_batch_item(ExternalBatchItemUpdate {
+                    batch_id: "b_rec",
+                    item_id: "i1",
+                    execution_id: Some(exec_id),
+                    consent_id: None,
+                    lifecycle: "unknown",
+                    rpc_outcome: "UNKNOWN",
+                    partial_completion: false,
+                    recovery_required: true,
+                    detail: "Interrupted while running.",
+                })
+                .await
+                .unwrap();
+            studio
+                .store
+                .finalize_external_batch_run(
+                    "b_rec",
+                    WORKSPACE,
+                    BROKER_ACTOR,
+                    "unknown",
+                    true,
+                    true,
+                    0,
+                    0,
+                    1020,
+                )
+                .await
+                .unwrap();
+
+            // Refusal: operator confirmation is mandatory.
+            let err = batch_external_resolve_recovery_inner(&studio, "b_rec", false)
+                .await
+                .unwrap_err();
+            assert!(
+                err.contains("operator batch recovery confirmation"),
+                "unexpected error: {err}"
+            );
+
+            // Refusal: the batch coordinator still holds a live batch token.
+            studio
+                .execution_state
+                .lock()
+                .await
+                .cancel_tokens
+                .insert("b_rec".to_string(), Arc::new(AtomicBool::new(false)));
+            let err = batch_external_resolve_recovery_inner(&studio, "b_rec", true)
+                .await
+                .unwrap_err();
+            assert!(err.contains("still active"), "unexpected error: {err}");
+            studio
+                .execution_state
+                .lock()
+                .await
+                .cancel_tokens
+                .remove("b_rec");
+
+            // Refusal: the linked execution recovery gate must be resolved first;
+            // the store carries the specific cause.
+            let evidence = VerifiedBatchRecoveryEvidence::from_reconciled_batch(
+                "b_rec".to_string(),
+                WORKSPACE.to_string(),
+                1030,
+                true,
+            )
+            .unwrap();
+            let store_err = studio
+                .store
+                .resolve_external_batch_recovery("b_rec", WORKSPACE, BROKER_ACTOR, &evidence, 1030)
+                .await
+                .unwrap_err();
+            assert!(
+                store_err
+                    .to_string()
+                    .contains("linked execution recovery gates"),
+                "unexpected error: {store_err}"
+            );
+            let err = batch_external_resolve_recovery_inner(&studio, "b_rec", true)
+                .await
+                .unwrap_err();
+            assert!(
+                err.contains("Could not persist batch recovery resolution"),
+                "unexpected error: {err}"
+            );
+
+            // Resolve the linked execution with proven quiescence (kind A), then
+            // the batch clearance succeeds with reconciled-quiescence evidence.
+            let witness_id = studio
+                .store
+                .record_execution_process_witness(exec_id, 4242, 99999, 1020)
+                .await
+                .unwrap();
+            studio
+                .store
+                .finalize_execution_process_witness(witness_id, 1025, Some(1), true, Some(0))
+                .await
+                .unwrap();
+            let exec_out = execution_resolve_recovery_inner(&studio, exec_id, true)
+                .await
+                .unwrap();
+            assert_eq!(exec_out.evidence_kind, "job_object_quiescence_witness");
+
+            let output = batch_external_resolve_recovery_inner(&studio, "b_rec", true)
+                .await
+                .unwrap();
+            assert!(output.resolved);
+            assert_eq!(output.historical_lifecycle, "unknown");
+            assert!(output.halted_on_unknown);
+            assert_eq!(output.evidence_digest.len(), 64);
+
+            // The historical lifecycle is preserved; only the recovery gates clear.
+            let row = studio
+                .store
+                .get_batch_run("b_rec", WORKSPACE, BROKER_ACTOR)
+                .await
+                .unwrap()
+                .expect("batch row remains");
+            assert!(!row.recovery_required);
+            assert_eq!(row.lifecycle, "unknown");
+            let items_after = studio.store.list_batch_items("b_rec").await.unwrap();
+            assert!(items_after.iter().all(|it| !it.recovery_required));
+
+            // Single-shot: a second resolution attempt is refused.
+            assert!(
+                batch_external_resolve_recovery_inner(&studio, "b_rec", true)
+                    .await
+                    .is_err()
+            );
+
+            // The cleared batch no longer blocks new batch dispatch.
+            studio
+                .store
+                .create_external_batch_run(
+                    "b_after",
+                    WORKSPACE,
+                    &proj_id,
+                    BROKER_ACTOR,
+                    "nodejs",
+                    "fail",
+                    1,
+                    1100,
+                    &items,
+                )
+                .await
+                .unwrap();
         });
     }
 }

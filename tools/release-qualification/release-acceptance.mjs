@@ -145,7 +145,7 @@ async function partBuild(env, scratch) {
     check(true, "Studio Build tab renders Stage F1 controls");
 
     const acl = JSON.parse(await readFile(path.join(root, "apps", "studio", "src-tauri", "capabilities", "main.json"), "utf8"));
-    check(acl.permissions?.length === 49, "capabilities/main.json ACL in this checkout has exactly 49 entries");
+    check(acl.permissions?.length === 50, "capabilities/main.json ACL in this checkout has exactly 50 entries");
   } finally {
     await closeStudio(studio);
     studio = null;

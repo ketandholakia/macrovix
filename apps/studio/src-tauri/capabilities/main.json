@@ -42,6 +42,7 @@
                         "allow-execution-cancel",
                         "allow-execution-status",
                         "allow-execution-resolve-recovery",
+                        "allow-batch-external-resolve-recovery",
                         "allow-debug-session-start",
                         "allow-debug-session-step",
                         "allow-batch-run",

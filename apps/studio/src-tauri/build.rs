@@ -262,6 +262,7 @@ fn main() {
             "debug_external_command",
             "debug_external_resolve_recovery",
             "batch_external_run",
+            "batch_external_resolve_recovery",
             "execution_cancel",
             "execution_status",
             "execution_resolve_recovery",

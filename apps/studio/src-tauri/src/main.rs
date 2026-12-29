@@ -380,6 +380,7 @@ fn main() {
             debug_commands::debug_external_command,
             debug_commands::debug_external_resolve_recovery,
             execution_commands::batch_external_run,
+            execution_commands::batch_external_resolve_recovery,
             execution_commands::execution_cancel,
             execution_commands::execution_status,
             execution_commands::execution_resolve_recovery,
@@ -470,6 +471,7 @@ mod security_tests {
         assert_eq!(
             permissions,
             [
+                "allow-batch-external-resolve-recovery",
                 "allow-batch-external-run",
                 "allow-batch-run",
                 "allow-build-workspace-cancel",
@@ -773,7 +775,7 @@ mod security_tests {
             assert!(main.contains(&format!("git_mutation_commands::{command}")));
         }
         assert!(!build.contains(r#""git_file_history""#));
-        assert_eq!(capabilities["permissions"].as_array().unwrap().len(), 49);
+        assert_eq!(capabilities["permissions"].as_array().unwrap().len(), 50);
     }
 
     /// The registry admission gate as wired into `connect_mock`: a mock report stays
