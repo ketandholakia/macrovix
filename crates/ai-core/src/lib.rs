@@ -1,0 +1,31 @@
+//! Phase 6 AI domain core: provider-adapter abstraction, bounded envelopes,
+//! deterministic errors, budget accounting, and offline provider-frame
+//! detection.
+//!
+//! Policy (deny-by-default tool authorization, egress control, consent) lives
+//! in Rust services built on top of this crate; the adapters here carry
+//! envelope data only and never touch the network. The mock adapter is the
+//! Tier-1 offline provider; local/cloud transports join behind the same
+//! [`ProviderAdapter`] trait in later slices, each activation gated separately.
+
+pub mod adapter;
+pub mod budget;
+pub mod detection;
+pub mod envelope;
+pub mod error;
+pub mod mock;
+
+pub use adapter::ProviderAdapter;
+pub use budget::{AiBudget, DEFAULT_MAX_EVENTS, DEFAULT_MAX_STREAM_BYTES, DEFAULT_MAX_TOOL_CALLS};
+pub use detection::{
+    MAX_FRAME_BYTES, MAX_STRUCTURED_BYTES, MAX_TEXT_DELTA_BYTES, ProviderFrame, frame_to_event,
+    parse_provider_frame, tool_name_wire,
+};
+pub use envelope::{
+    AiCompletionRequest, AiStreamSummary, DeclaredToolCall, MAX_PROMPT_BYTES, event_payload_bytes,
+};
+pub use error::AiProviderError;
+pub use mock::{MOCK_PROVENANCE, MockProviderAdapter, MockToolCallSpec, MockTurn};
+
+#[cfg(test)]
+mod ai_tests;
