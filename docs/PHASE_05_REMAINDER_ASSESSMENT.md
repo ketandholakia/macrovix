@@ -1,6 +1,6 @@
 # Phase 5 — Remainder Assessment (post F3-R1)
 
-Status: **Decision Required (Operator Gate).** Assessment as of 2026-12-29, after Slice F3-R1 (commits `aa390af`, `695eee2`, `0b7fe40`, `cc823b7`; main-window ACL exactly 50 per [ADR-050](adr/ADR-050.md)). This doc inventories the authoritative Phase 5 scope against delivered state, classifies what remains, and lays out the concrete paths to the T5-12 exit review. It preserves — does not modify — [ADR-044](adr/ADR-044.md) (proposed Option B) and the native gates of [ADR-041](adr/ADR-041.md)/[ADR-042](adr/ADR-042.md).
+Status: **Decided (2026-12-29, operator gate closed).** Decisions: Path 1; A1/F1-R8 completed (`6305afe`, `86c7df5`, `83990b1`); ADR-044 Option B accepted; A2-prep/A3 deferred as declared limitations (T5-12 + backlog); production dispatch gates remain `false`; formal F1 sign-off remains pending. Assessment as of 2026-12-29, after Slice F3-R1 (commits `aa390af`, `695eee2`, `0b7fe40`, `cc823b7`; main-window ACL exactly 50 per [ADR-050](adr/ADR-050.md)). This doc inventories the authoritative Phase 5 scope against delivered state, classifies what remains, and lays out the concrete paths to the T5-12 exit review. It preserves — does not modify — [ADR-044](adr/ADR-044.md) (proposed Option B) and the native gates of [ADR-041](adr/ADR-041.md)/[ADR-042](adr/ADR-042.md).
 
 ## 1. Authoritative scope vs delivered state
 

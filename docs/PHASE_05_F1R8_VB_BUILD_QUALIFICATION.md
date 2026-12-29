@@ -54,4 +54,4 @@ Harness: [stage-f1-vb-build-acceptance.mjs](../apps/studio/e2e/stage-f1-vb-build
 - Execution of the produced VB assembly reuses the qualified Stage D prebuilt path; this harness does not re-run it (language-agnostic by construction).
 - All production dispatch gates remain `false` at HEAD (`NETCOREDBG_DEBUGGER_ENABLED`, `DEBUGPY_DEBUGGER_ENABLED`, `EXTERNAL_BATCH_ENABLED`, `EXTERNAL_DEBUGGER_ENABLED`); the workspace-build family gate (`CSHARP_WORKSPACE_BUILD_ENABLED = true`) now covers both languages and remains **NOT SIGNED OFF** pending operator review.
 - ACL remains exactly 50 ([ADR-050](adr/ADR-050.md)); no permission added or removed.
-- Native gates `NQ-03b`, `NQ-07`, `NQ-08` remain open; [ADR-044](adr/ADR-044.md) remains proposed/unapproved.
+- Native gates `NQ-03b`, `NQ-07`, `NQ-08` remain open; [ADR-044](adr/ADR-044.md) was accepted 2026-12-29 (same day, after this record was written; Option B).
