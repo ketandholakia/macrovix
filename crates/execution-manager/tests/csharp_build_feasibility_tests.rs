@@ -468,3 +468,146 @@ fn stage_f_csharp_build_service_lifecycle_denials_and_diagnostics() {
     assert!(sentinel_outside.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn stage_f_vb_build_service_language_partition_and_live_vbproj_build() {
+    use macrovix_execution_manager::csharp_build::{CSharpBuildPreviewRequest, CSharpBuildService};
+    use macrovix_execution_manager::runtime_consent::BuildLanguage;
+
+    assert!(CSharpBuildService::is_production_enabled());
+    let svc = CSharpBuildService::default();
+
+    let dir = temp_dir("vb-svc");
+    let ws = dir.join("ws");
+    let stg_base = dir.join("stg-base");
+    std::fs::create_dir_all(ws.join("src")).unwrap();
+
+    let exec_sentinel = dir.join("vb_should_never_execute.txt");
+    let program_src = format!(
+        "Option Strict On\nImports System.IO\nModule Program\n    Sub Main()\n        File.WriteAllText(\"{}\", \"EXECUTED\")\n        Console.WriteLine(Util.Add(2, 3))\n    End Sub\nEnd Module\n",
+        exec_sentinel.display()
+    );
+    std::fs::write(ws.join("src/Program.vb"), program_src.as_bytes()).unwrap();
+    std::fs::write(
+        ws.join("src/Util.vb"),
+        b"Option Strict On\nModule Util\n    Public Function Add(a As Integer, b As Integer) As Integer\n        Return a + b\n    End Function\nEnd Module\n",
+    )
+    .unwrap();
+
+    let base_req = CSharpBuildPreviewRequest {
+        actor: "op@local".into(),
+        workspace_id: "ws_f".into(),
+        project_id: "proj_vb".into(),
+        build_id: "b_vb".into(),
+        assembly_name: "StageFVbApp".into(),
+        target_framework: "net10.0".into(),
+        source_rel_paths: vec!["src/Program.vb".into(), "src/Util.vb".into()],
+        timeout_ms: 60_000,
+        now_epoch_ms: 1_000,
+    };
+
+    // 1. Language partition: VB preview issued, generated project binds the .vb items
+    let prev = svc.prepare_preview(&ws, &base_req).expect("VB preview");
+    assert_eq!(prev.language, BuildLanguage::Vb);
+    assert!(prev.generated_csproj.contains("src/Program.vb"));
+    assert!(prev.generated_csproj.contains("src/Util.vb"));
+
+    // 2. Mixed C#/VB sets refused; unrecognized extensions in a VB set keep fail-closed behavior
+    let mut mixed = base_req.clone();
+    mixed.source_rel_paths = vec!["src/Program.vb".into(), "src/Util.cs".into()];
+    assert!(svc.prepare_preview(&ws, &mixed).is_err());
+
+    let mut unrecognized = base_req.clone();
+    unrecognized.source_rel_paths = vec!["src/Program.vb".into(), "src/readme.txt".into()];
+    assert!(svc.prepare_preview(&ws, &unrecognized).is_err());
+
+    // 3. VB path gauntlet (traversal, absolute paths, reserved names, injection) refused
+    for bad_src in [
+        "../escape.vb",
+        "C:\\abs.vb",
+        "CON.vb",
+        "src/$(Injected).vb",
+        "src/*.vb",
+    ] {
+        let mut r = base_req.clone();
+        r.source_rel_paths = vec![bad_src.into()];
+        assert!(
+            svc.prepare_preview(&ws, &r).is_err(),
+            "expected invalid VB path: {bad_src}"
+        );
+    }
+
+    // 4. Live VB.NET build inside Job Object containment (generous budget: load-robust).
+    //    Staging ancestors stay outside the workspace: MSBuild must not import their config.
+    std::fs::create_dir_all(&stg_base).unwrap();
+    std::fs::write(
+        stg_base.join("global.json"),
+        r#"{"sdk":{"version":"0.0.001","rollForward":"disable"}}"#,
+    )
+    .unwrap();
+    for inherited in [
+        "Directory.Build.props",
+        "Directory.Build.targets",
+        "Directory.Packages.props",
+    ] {
+        std::fs::write(
+            stg_base.join(inherited),
+            "<Project><PropertyGroup><TargetFramework>net0.0</TargetFramework></PropertyGroup><Target Name=\"RejectInheritedImport\" BeforeTargets=\"Restore;Build\"><Error Text=\"Staging ancestor configuration was imported\" /></Target></Project>",
+        )
+        .unwrap();
+    }
+    let cancel = AtomicBool::new(false);
+    let res = svc
+        .execute_build(
+            &ws, &stg_base, &prev, "op@local", "ws_f", true, 1_500, &cancel,
+        )
+        .expect("live VB build completes");
+    assert_eq!(
+        res.lifecycle, "completed",
+        "err={} diags={:?}",
+        res.error_message, res.diagnostics
+    );
+    let manifest = res.output_manifest.expect("output manifest");
+    assert_eq!(manifest.dll_sha256.len(), 64);
+    assert_eq!(manifest.runtimeconfig_sha256.len(), 64);
+    assert_eq!(manifest.deps_sha256.len(), 64);
+    assert!(
+        !exec_sentinel.exists(),
+        "Build must never auto-execute compiled output"
+    );
+
+    // 5. Staged project file uses the .vbproj extension; compiled artifacts landed in staging
+    let staging_root = stg_base.join(&prev.staging_dir_name);
+    assert!(staging_root.join("StageFVbApp.vbproj").is_file());
+    assert!(
+        staging_root
+            .join("bin/Debug/net10.0/StageFVbApp.dll")
+            .is_file()
+    );
+
+    // 6. VB compiler diagnostics flow back cleanly (BC-coded MSBuild diagnostics)
+    std::fs::write(
+        ws.join("src/Program.vb"),
+        b"Option Strict On\nModule Program\n    Sub Main()\n        Console.WriteLine(UndefinedName)\n    End Sub\nEnd Module\n",
+    )
+    .unwrap();
+    let prev_err = svc
+        .prepare_preview(&ws, &base_req)
+        .expect("VB error preview");
+    let res_err = svc
+        .execute_build(
+            &ws, &stg_base, &prev_err, "op@local", "ws_f", true, 1_500, &cancel,
+        )
+        .expect("VB build fails cleanly");
+    assert_eq!(res_err.lifecycle, "failed");
+    assert!(
+        res_err
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == "error" && d.code.starts_with("BC")),
+        "expected VB compiler diagnostic, got {:?}",
+        res_err.diagnostics
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

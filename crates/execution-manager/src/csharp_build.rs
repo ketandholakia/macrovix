@@ -1,6 +1,6 @@
 //! Controlled C# workspace build service (gated behind `CSHARP_WORKSPACE_BUILD_ENABLED`).
 //!
-//! Uses backend-generated minimal SDK `.csproj` files, backend-generated unpredictable
+//! Uses backend-generated minimal SDK `.csproj`/`.vbproj` files, backend-generated unpredictable
 //! staging directory names, immutable staged source snapshots with Windows handle locks,
 //! controlled offline asset preparation (`--configfile` with cleared `<packageSources>`),
 //! pinned `dotnet.exe` (`EXPECTED_DOTNET_SHA256`), Job Object containment, bounded diagnostics,
@@ -11,8 +11,8 @@ use crate::external_worker::{
     WorkerTerminationWitness, sha256_hex_bytes, sha256_hex_file,
 };
 use crate::runtime_consent::{
-    CSHARP_WORKSPACE_BUILD_ENABLED, generate_restricted_sdk_csproj, generate_unpredictable_token,
-    lock_ancestor_directories, normalize_cs_rel_path, open_directory_no_delete_lock,
+    BuildLanguage, CSHARP_WORKSPACE_BUILD_ENABLED, generate_restricted_sdk_project,
+    generate_unpredictable_token, lock_ancestor_directories, open_directory_no_delete_lock,
     open_share_read_lock, read_verified_regular_file, reject_hard_links, reject_reparse_ancestors,
     validate_restricted_sdk_csproj_text,
 };
@@ -50,6 +50,7 @@ pub struct CSharpBuildPreview {
     pub build_id: String,
     pub assembly_name: String,
     pub target_framework: String,
+    pub language: BuildLanguage,
     pub source_hashes: BTreeMap<String, String>,
     pub source_revision: String,
     pub generated_csproj: String,
@@ -300,13 +301,15 @@ impl CSharpBuildService {
         let canonical_project_root =
             std::fs::canonicalize(project_root).map_err(|_| "Project root does not exist.")?;
 
+        let language = BuildLanguage::from_source_rel_paths(&req.source_rel_paths)?;
         let norm_paths: Vec<String> = req
             .source_rel_paths
             .iter()
-            .map(|s| normalize_cs_rel_path(s))
+            .map(|s| language.normalize_rel(s))
             .collect::<Result<Vec<_>, _>>()?;
         let rel_refs: Vec<&str> = norm_paths.iter().map(|s| s.as_str()).collect();
-        let generated_csproj = generate_restricted_sdk_csproj(&req.assembly_name, &rel_refs)?;
+        let generated_csproj =
+            generate_restricted_sdk_project(&req.assembly_name, &rel_refs, language)?;
         validate_restricted_sdk_csproj_text(&canonical_project_root, &generated_csproj)?;
 
         let mut source_hashes = BTreeMap::new();
@@ -347,6 +350,7 @@ impl CSharpBuildService {
             build_id: req.build_id.clone(),
             assembly_name: req.assembly_name.clone(),
             target_framework: req.target_framework.clone(),
+            language,
             source_hashes,
             source_revision,
             generated_csproj,
@@ -489,7 +493,7 @@ impl CSharpBuildService {
 
         let mut total_bytes: usize = 0;
         for (rel, expected_sha) in &preview.source_hashes {
-            let norm = normalize_cs_rel_path(rel)?;
+            let norm = preview.language.normalize_rel(rel)?;
             let src = canonical_project_root.join(norm.replace('/', "\\"));
             let (_abs, bytes, actual_sha) =
                 read_verified_regular_file(canonical_project_root, &src, &mut total_bytes)?;
@@ -512,13 +516,17 @@ impl CSharpBuildService {
             file_locks.push(lock);
         }
 
-        let csproj_path = canonical_staging.join(format!("{}.csproj", preview.assembly_name));
+        let csproj_path = canonical_staging.join(format!(
+            "{}.{}",
+            preview.assembly_name,
+            preview.language.project_file_ext()
+        ));
         let csproj_lock =
             write_readonly_locked_file(&csproj_path, preview.generated_csproj.as_bytes())?;
         let staged_csproj_sha =
-            sha256_hex_file(&csproj_path).map_err(|_| "Failed to hash staged .csproj.")?;
+            sha256_hex_file(&csproj_path).map_err(|_| "Failed to hash staged project file.")?;
         if !staged_csproj_sha.eq_ignore_ascii_case(&preview.csproj_sha256) {
-            return Err("Staged .csproj hash mismatch.");
+            return Err("Staged project file hash mismatch.");
         }
         file_locks.push(csproj_lock);
 
@@ -559,7 +567,11 @@ impl CSharpBuildService {
         file_locks.push(dotnet_lock);
 
         let msbuild_staging = strip_verbatim_prefix(canonical_staging);
-        let msbuild_csproj = msbuild_staging.join(format!("{}.csproj", preview.assembly_name));
+        let msbuild_csproj = msbuild_staging.join(format!(
+            "{}.{}",
+            preview.assembly_name,
+            preview.language.project_file_ext()
+        ));
         let msbuild_nuget_config = msbuild_staging.join(".dotnet-home").join("NuGet.Config");
         let msbuild_dotnet_home = msbuild_staging.join(".dotnet-home");
         let msbuild_nuget_empty = msbuild_staging.join(".nuget-empty");

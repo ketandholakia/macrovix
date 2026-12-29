@@ -1892,7 +1892,7 @@ impl StagedWorkspacePython {
     }
 }
 
-/// Stage F1 feature gate: controlled C# workspace compilation.
+/// Stage F1 feature gate: controlled C#/VB.NET workspace compilation.
 pub const CSHARP_WORKSPACE_BUILD_ENABLED: bool = true;
 
 /// Stage F feature gate: external DAP debugging remains inactive until Stage F authorization.
@@ -1999,8 +1999,13 @@ pub fn normalize_workspace_rel_source_path(rel: &str) -> Result<String, &'static
     Ok(parts.join("/"))
 }
 
-/// Validate and normalize a workspace-relative C# source path.
-pub fn normalize_cs_rel_path(rel: &str) -> Result<String, &'static str> {
+/// Validate and normalize a workspace-relative source path against the shared
+/// path-safety gauntlet, requiring the given file extension.
+fn normalize_source_rel_path(
+    rel: &str,
+    allowed_ext: &str,
+    invalid_message: &'static str,
+) -> Result<String, &'static str> {
     let trimmed = rel.trim();
     if trimmed.is_empty()
         || trimmed.len() > 260
@@ -2018,7 +2023,7 @@ pub fn normalize_cs_rel_path(rel: &str) -> Result<String, &'static str> {
             .chars()
             .any(|c| c.is_control() || matches!(c, '$' | '%' | '*' | '?'))
     {
-        return Err("Invalid C# source relative path.");
+        return Err(invalid_message);
     }
     let norm = trimmed.replace('\\', "/");
     let mut parts = Vec::new();
@@ -2030,21 +2035,106 @@ pub fn normalize_cs_rel_path(rel: &str) -> Result<String, &'static str> {
             || seg.ends_with(' ')
             || is_windows_reserved_device_name(seg)
         {
-            return Err("Invalid C# source relative path.");
+            return Err(invalid_message);
         }
         parts.push(seg);
     }
     let normalized = parts.join("/");
-    if !normalized.to_ascii_lowercase().ends_with(".cs") {
-        return Err("Invalid C# source relative path.");
+    if !normalized.to_ascii_lowercase().ends_with(allowed_ext) {
+        return Err(invalid_message);
     }
     Ok(normalized)
 }
 
-/// Generate a backend-controlled minimal SDK `.csproj` for an approved `.cs` file list.
-pub fn generate_restricted_sdk_csproj(
+/// Normalize a C# source relative path (`.cs` files only).
+pub fn normalize_cs_rel_path(rel: &str) -> Result<String, &'static str> {
+    normalize_source_rel_path(rel, ".cs", "Invalid C# source relative path.")
+}
+
+/// Normalize a VB.NET source relative path (`.vb` files only).
+pub fn normalize_vb_rel_path(rel: &str) -> Result<String, &'static str> {
+    normalize_source_rel_path(rel, ".vb", "Invalid VB.NET source relative path.")
+}
+
+/// Source language of a controlled workspace build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildLanguage {
+    CSharp,
+    Vb,
+}
+
+impl BuildLanguage {
+    /// Determine the build language from a raw source relative path list.
+    /// Unrecognized extensions do not influence detection (the language normalizer
+    /// rejects them with the language-specific message); sets mixing `.cs` and `.vb`
+    /// sources are refused.
+    pub fn from_source_rel_paths(paths: &[String]) -> Result<Self, &'static str> {
+        let mut has_cs = false;
+        let mut has_vb = false;
+        for rel in paths {
+            match rel
+                .rsplit('.')
+                .next()
+                .map(str::to_ascii_lowercase)
+                .as_deref()
+            {
+                Some("cs") => has_cs = true,
+                Some("vb") => has_vb = true,
+                _ => {}
+            }
+        }
+        if has_cs && has_vb {
+            return Err("Mixed C# and VB.NET source sets are not permitted in one build.");
+        }
+        if has_vb {
+            Ok(Self::Vb)
+        } else {
+            Ok(Self::CSharp)
+        }
+    }
+
+    /// Staged project file extension for this language (`.csproj` vs `.vbproj`).
+    pub fn project_file_ext(self) -> &'static str {
+        match self {
+            Self::CSharp => "csproj",
+            Self::Vb => "vbproj",
+        }
+    }
+
+    /// Normalize one source relative path for this language.
+    pub fn normalize_rel(self, rel: &str) -> Result<String, &'static str> {
+        match self {
+            Self::CSharp => normalize_cs_rel_path(rel),
+            Self::Vb => normalize_vb_rel_path(rel),
+        }
+    }
+}
+
+/// Language-specific generator messages (static strings; the error type is `&'static str`).
+fn restricted_sdk_project_messages(
+    language: BuildLanguage,
+) -> (&'static str, &'static str, &'static str) {
+    match language {
+        BuildLanguage::CSharp => (
+            "At least one .cs source file is required.",
+            "Too many C# source files (max 64).",
+            "Duplicate C# source relative path.",
+        ),
+        BuildLanguage::Vb => (
+            "At least one .vb source file is required.",
+            "Too many VB.NET source files (max 64).",
+            "Duplicate VB.NET source relative path.",
+        ),
+    }
+}
+
+/// Generate a backend-controlled minimal SDK project for an approved source file list
+/// (`.cs` files for C# builds, `.vb` files for VB.NET builds). Callers stage the returned
+/// text under the matching project file extension (`BuildLanguage::project_file_ext`).
+pub fn generate_restricted_sdk_project(
     assembly_name: &str,
-    cs_rel_paths: &[&str],
+    source_rel_paths: &[&str],
+    language: BuildLanguage,
 ) -> Result<String, &'static str> {
     if assembly_name.is_empty()
         || assembly_name.len() > 64
@@ -2056,20 +2146,22 @@ pub fn generate_restricted_sdk_csproj(
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
     {
-        return Err("Invalid C# assembly name.");
+        return Err("Invalid assembly name.");
     }
-    if cs_rel_paths.is_empty() {
-        return Err("At least one .cs source file is required.");
+    let (empty_message, too_many_message, duplicate_message) =
+        restricted_sdk_project_messages(language);
+    if source_rel_paths.is_empty() {
+        return Err(empty_message);
     }
-    if cs_rel_paths.len() > 64 {
-        return Err("Too many C# source files (max 64).");
+    if source_rel_paths.len() > 64 {
+        return Err(too_many_message);
     }
     let mut seen = BTreeSet::new();
     let mut compile_items = String::new();
-    for rel in cs_rel_paths {
-        let norm = normalize_cs_rel_path(rel)?;
+    for rel in source_rel_paths {
+        let norm = language.normalize_rel(rel)?;
         if !seen.insert(norm.to_ascii_lowercase()) {
-            return Err("Duplicate C# source relative path.");
+            return Err(duplicate_message);
         }
         compile_items.push_str(&format!("    <Compile Include=\"{}\" />\n", norm));
     }
