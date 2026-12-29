@@ -25,10 +25,10 @@ Status: Phase 0–4 COMPLETE ([ADR-031](adr/ADR-031.md), [ADR-034](adr/ADR-034.m
 | MVX-0019 | 5 | DAP | **Complete (delivered scope, Phase 5 exit review)**: mock DAP adapter + Debug UI (T5-03/T5-07); F2-R1 live `netcoredbg 3.2.0-1092` host qualification **33/33** ([ADR-048](adr/ADR-048.md)); production dispatch gate `NETCOREDBG_DEBUGGER_ENABLED = false`; debugpy live-qual prep (A2-prep, MVX-0059) and Node `--inspect` adapter (A3, MVX-0060) deferred as accepted limitations ([ADR-044](adr/ADR-044.md)). |
 | MVX-0020 | 5 | batch | **Complete (delivered scope, Phase 5 exit review)**: mock batch engine (T5-06) + Batch UI (T5-07); external mixed-runtime batch implemented with the durable recovery chain ([ADR-047](adr/ADR-047.md); F3-R0 26/26, F3-R1 31/31); production dispatch gate `EXTERNAL_BATCH_ENABLED = false` (activation is a separate operator decision). |
 | MVX-0021 | 5 | verified GMS | **Complete (delivered scope, Phase 5 exit review)**: T5-08 native qualification not executed; verified GMS remains disabled under Option B ([ADR-044](adr/ADR-044.md), [ADR-053](adr/ADR-053.md)); native gates `NQ-03b`/`NQ-07`/`NQ-08` preserved as mandatory gates; deferred items MVX-0037/0038/0040/0041 unchanged. |
-| MVX-0022 | 6 | Provider adapters | Planned |
-| MVX-0023 | 6 | context | Planned |
-| MVX-0024 | 6 | tools | Planned |
-| MVX-0025 | 6 | diff approval | Planned |
+| MVX-0022 | 6 | Provider adapters | Planned ([PHASE_06_PLAN.md](PHASE_06_PLAN.md) proposed — awaiting operator approval; providers disabled by default, offline-first) |
+| MVX-0023 | 6 | context | Planned ([PHASE_06_PLAN.md](PHASE_06_PLAN.md) T6-04: bounded, redacted, provenance-labeled; outbound context consent-gated) |
+| MVX-0024 | 6 | tools | Planned ([PHASE_06_PLAN.md](PHASE_06_PLAN.md) T6-05: deny-by-default typed tool registry; `run macro`/terminal refused in Phase 6) |
+| MVX-0025 | 6 | diff approval | Planned ([PHASE_06_PLAN.md](PHASE_06_PLAN.md) T6-06: revision-token-bound proposals; apply only via two-gated mutation flows) |
 | MVX-0026 | 7 | Packages | Planned |
 | MVX-0027 | 7 | extensions | Planned |
 | MVX-0028 | 7 | CLI | Planned |

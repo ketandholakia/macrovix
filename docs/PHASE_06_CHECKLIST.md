@@ -1,0 +1,29 @@
+# Phase 6 — AI checklist (provider adapters, context, tools, diff approval)
+
+Status: **PLAN APPROVED — IMPLEMENTATION NOT STARTED** (plan approved 2026-12-29, operator Gate 1; [ADR-017](adr/ADR-017.md) accepted). Implementation (`T6-01` onward) requires a separate operator go. Active production ACL is exactly **50** (main-window only); all four production dispatch gates remain `false`; native gates `NQ-03b`/`NQ-07`/`NQ-08` remain open ([ADR-044](adr/ADR-044.md)).
+
+## Planning deliverables
+
+- [x] Read `prompts/phase-06.md`, [AI_AGENT_SPEC.md](AI_AGENT_SPEC.md), [ADR-017](adr/ADR-017.md), [SECURITY_MODEL.md](SECURITY_MODEL.md), [ARCHITECTURE.md](ARCHITECTURE.md), [UI_UX_SPEC.md](UI_UX_SPEC.md), [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md), [TEST_STRATEGY.md](TEST_STRATEGY.md), and Phase 0–5 closure records.
+- [x] Record formal Phase 5 closure ([ADR-053](adr/ADR-053.md), [PHASE_05_EXIT_REVIEW.md](PHASE_05_EXIT_REVIEW.md)).
+- [x] Prepare dependency-ordered Phase 6 plan (`T6-01`..`T6-10`), capability tiers, tool policy matrix, threat model, and approval gates ([PHASE_06_PLAN.md](PHASE_06_PLAN.md)).
+- [x] Operator approval of `PHASE_06_PLAN.md` (approved 2026-12-29, Gate 1, including acceptance of [ADR-017](adr/ADR-017.md) provider independence).
+
+## Implementation tasks
+
+- [ ] T6-01 AI contracts + codegen (`contracts/ai.schema.json`, `tools/codegen/ai.mjs`, TS/Rust/C# fixtures).
+- [ ] T6-02 `crates/ai-core` provider abstraction (`ProviderAdapter` trait, streaming/tool-call/structured-output detection, budgets, cancellation).
+- [ ] T6-03 Secrets vault + settings (DPAPI/Credential Manager, validation, redaction).
+- [ ] T6-04 Context engine (bounded workspace-scoped assembly, redaction, provenance, outbound-context preview).
+- [ ] T6-05 Tool policy registry + mock provider loop (deny-by-default allowlist, audited typed tool calls, bounded agent mode).
+- [ ] T6-06 Diff proposal pipeline (revision-token-bound proposals, Monaco review, apply only via two-gated mutation flows).
+- [ ] T6-07 Studio AI panel UI (AI view/sidebar, modes, consent surfaces, offline-first).
+- [ ] T6-08 Tauri commands & permission-diff gate (`ai_commands.rs`, ACL increment proposal, migration `0017_ai_history.sql`) — **separate ACL/migration approval**.
+- [ ] T6-09 Permission & privacy test suite + real-window acceptance (positive/failure/denied/unsupported/injection, egress-disabled and secrets-redaction proofs).
+- [ ] T6-10 Full regression, `verify.ps1`, clean-checkout, exit review + closure ADR.
+
+## Boundaries (unchanged from the plan)
+
+- No AI path activates CorelDRAW/VBA/GMS execution; `run macro` and terminal/shell tools are refused.
+- Providers disabled by default; all egress from Rust only; secrets only in the OS vault; Studio remains fully functional offline.
+- ACL stays exactly **50** until a separately approved permission-diff gate; no dispatch authority is created by AI surfaces.
