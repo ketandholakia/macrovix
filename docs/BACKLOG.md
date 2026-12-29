@@ -57,6 +57,7 @@ Tasks depend on previous phase gate. Each task requires relevant tests, document
 |---|---|---|---|
 | MVX-0059 | debugpy live-qualification preparation (A2-prep, deferred with [ADR-044](adr/ADR-044.md)/[ADR-053](adr/ADR-053.md)) | Prepare and qualify a scoped debugpy adapter under the existing containment/recovery model (loopback bind, venv SHA lock, DAP lifecycle, watchdog evidence); production activation remains a separate operator decision. | Phase 5+ backlog / on demand |
 | MVX-0060 | Node `--inspect` debugger adapter (A3, deferred with [ADR-044](adr/ADR-044.md)/[ADR-053](adr/ADR-053.md)) | Restricted Node inspector adapter with F2-R1-parity containment, deadlines, and recovery gates; production activation remains a separate operator decision. | Phase 5+ backlog / on demand |
+| MVX-0061 | Sibling codegen generators: latent 53-bit bound-emission gap (found by T6-01 drift fixtures) | Align `protocol/bridge/workbench/language/visual/execution.mjs` with the corrected `ai.mjs` conditions: the C# inline-integer branch skips bounds when `max >= INT_MAX` (workbench `size` `0..2^53-1` is currently unbounded in C#), and the Rust/C# `$ref`-referenced integer branches skip when a declared `maximum` equals `2^53-1` (no current schema user; `TimeoutMs` is unaffected). No fixture drift exists today; fix requires regeneration plus full-suite re-run. | Phase 6 backlog / before any schema reuses those shapes |
 
 ## Deferred native qualification
 

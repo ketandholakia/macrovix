@@ -1,0 +1,268 @@
+{
+  "types": [
+    { "type": "AiMode", "value": "agent", "accept": true },
+    { "type": "AiMode", "value": "auto", "accept": false },
+    { "type": "ProviderKind", "value": "mock", "accept": true },
+    { "type": "ProviderKind", "value": "openai", "accept": false },
+    { "type": "AiEgressState", "value": "disabled", "accept": true },
+    { "type": "AiEgressState", "value": "enabled", "accept": false },
+    { "type": "AiSessionState", "value": "awaitingContextConsent", "accept": true },
+    { "type": "AiSessionState", "value": "running", "accept": false },
+    { "type": "ContextProvenance", "value": "gitDiff", "accept": true },
+    { "type": "ContextProvenance", "value": "clipboard", "accept": false },
+    { "type": "ConsentDecision", "value": "approved", "accept": true },
+    { "type": "ConsentDecision", "value": "approvedOnce", "accept": false },
+    { "type": "AiToolName", "value": "terminal", "accept": true },
+    { "type": "AiToolName", "value": "shell", "accept": false },
+    { "type": "AiToolCallStatus", "value": "refusedUnsupported", "accept": true },
+    { "type": "AiToolCallStatus", "value": "autoApproved", "accept": false },
+    { "type": "AiStreamEventKind", "value": "toolCall", "accept": true },
+    { "type": "AiStreamEventKind", "value": "thinking", "accept": false },
+    { "type": "AiDiffProposalStatus", "value": "conflict", "accept": true },
+    { "type": "AiDiffProposalStatus", "value": "appliedSilently", "accept": false },
+    { "type": "AiIdentifier", "value": "a", "accept": true },
+    {
+      "type": "AiIdentifier",
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "accept": false
+    },
+    { "type": "RevisionToken", "value": 9007199254740991, "accept": true },
+    { "type": "RevisionToken", "value": 9007199254740992, "accept": false }
+  ],
+  "objects": [
+    {
+      "type": "AiSessionStartRequest",
+      "value": {
+        "schemaVersion": 1,
+        "sessionId": "ais_1",
+        "mode": "ask",
+        "providerKind": "mock",
+        "projectId": ""
+      },
+      "accept": true
+    },
+    {
+      "type": "AiSessionStartRequest",
+      "value": {
+        "schemaVersion": 2,
+        "sessionId": "ais_1",
+        "mode": "ask",
+        "providerKind": "mock",
+        "projectId": ""
+      },
+      "accept": false
+    },
+    {
+      "type": "AiSessionStartRequest",
+      "value": {
+        "schemaVersion": 1,
+        "sessionId": "ais_1",
+        "mode": "ask",
+        "providerKind": "mock",
+        "projectId": "",
+        "systemPrompt": "you are helpful"
+      },
+      "accept": false
+    },
+    {
+      "type": "AiSessionStatus",
+      "value": {
+        "sessionId": "ais_1",
+        "mode": "plan",
+        "providerKind": "localEndpoint",
+        "egressState": "localEndpointOnly",
+        "state": "awaitingContextConsent",
+        "message": "Outbound context preview requires consent."
+      },
+      "accept": true
+    },
+    {
+      "type": "AiSessionStatus",
+      "value": {
+        "sessionId": "ais_1",
+        "mode": "plan",
+        "providerKind": "cloud",
+        "egressState": "cloudEnabled",
+        "state": "streaming",
+        "message": ""
+      },
+      "accept": true
+    },
+    {
+      "type": "ContextPack",
+      "value": {
+        "contextPackId": "ctx_1",
+        "sessionId": "ais_1",
+        "items": [
+          {
+            "sourcePath": "src/main.bas",
+            "provenance": "projectFile",
+            "redacted": false,
+            "byteCount": 1204
+          },
+          {
+            "sourcePath": "",
+            "provenance": "diagnostics",
+            "redacted": true,
+            "byteCount": 96
+          }
+        ],
+        "totalBytes": 1300,
+        "requiresConsent": true,
+        "truncated": false
+      },
+      "accept": true
+    },
+    {
+      "type": "ContextItem",
+      "value": {
+        "sourcePath": "src/main.bas",
+        "provenance": "projectFile",
+        "redacted": false,
+        "byteCount": 1048577
+      },
+      "accept": false
+    },
+    {
+      "type": "AiToolCall",
+      "value": {
+        "toolCallId": "tc_1",
+        "sessionId": "ais_1",
+        "name": "proposePatch",
+        "status": "completed",
+        "detail": "1 proposal created"
+      },
+      "accept": true
+    },
+    {
+      "type": "AiToolCall",
+      "value": {
+        "toolCallId": "tc_7",
+        "sessionId": "ais_1",
+        "name": "terminal",
+        "status": "refusedUnsupported",
+        "detail": "No arbitrary shell tool exists in any phase."
+      },
+      "accept": true
+    },
+    {
+      "type": "AiToolCall",
+      "value": {
+        "toolCallId": "tc_8",
+        "sessionId": "ais_1",
+        "name": "runMacro",
+        "status": "denied",
+        "detail": "Native execution requires NQ-07 qualification."
+      },
+      "accept": true
+    },
+    {
+      "type": "AiToolCall",
+      "value": {
+        "toolCallId": "tc_9",
+        "sessionId": "ais_1",
+        "name": "runMacro",
+        "status": "approved",
+        "detail": ""
+      },
+      "accept": true
+    },
+    {
+      "type": "AiStreamEvent",
+      "value": {
+        "sequence": 1,
+        "sessionId": "ais_1",
+        "kind": "textDelta",
+        "textDelta": "Plan: ",
+        "toolCallId": "",
+        "detail": ""
+      },
+      "accept": true
+    },
+    {
+      "type": "AiStreamEvent",
+      "value": {
+        "sequence": 0,
+        "sessionId": "ais_1",
+        "kind": "done",
+        "textDelta": "",
+        "toolCallId": "",
+        "detail": ""
+      },
+      "accept": false
+    },
+    {
+      "type": "AiDiffProposal",
+      "value": {
+        "proposalId": "prop_1",
+        "sessionId": "ais_1",
+        "targetPath": "src/main.bas",
+        "baseRevisionToken": 281474976710655,
+        "hunks": [
+          { "startLine": 10, "lineCount": 3, "replacement": "Dim total As Long\ntotal = 42" }
+        ],
+        "summary": "Replace implicit Variant with Long",
+        "status": "underReview"
+      },
+      "accept": true
+    },
+    {
+      "type": "AiDiffProposal",
+      "value": {
+        "proposalId": "prop_1",
+        "sessionId": "ais_1",
+        "targetPath": "src/main.bas",
+        "baseRevisionToken": 9007199254740992,
+        "hunks": [
+          { "startLine": 10, "lineCount": 1, "replacement": "x" }
+        ],
+        "summary": "Boundary violation",
+        "status": "proposed"
+      },
+      "accept": false
+    },
+    {
+      "type": "AiDiffProposal",
+      "value": {
+        "proposalId": "prop_1",
+        "sessionId": "ais_1",
+        "targetPath": "",
+        "baseRevisionToken": 1,
+        "hunks": [
+          { "startLine": 1, "lineCount": 1, "replacement": "x" }
+        ],
+        "summary": "Empty target path",
+        "status": "proposed"
+      },
+      "accept": false
+    },
+    {
+      "type": "AiDiffProposal",
+      "value": {
+        "proposalId": "prop_1",
+        "sessionId": "ais_1",
+        "targetPath": "src/main.bas",
+        "baseRevisionToken": 1,
+        "hunks": [
+          { "startLine": 0, "lineCount": 1, "replacement": "x" }
+        ],
+        "summary": "Start line below one",
+        "status": "proposed"
+      },
+      "accept": false
+    },
+    {
+      "type": "AiDiffHunk",
+      "value": { "startLine": 1, "lineCount": 0, "replacement": "" },
+      "accept": true
+    },
+    {
+      "type": "AiDiffHunk",
+      "value": { "startLine": 1000001, "lineCount": 0, "replacement": "" },
+      "accept": false
+    }
+  ],
+  "unknown": [
+    { "type": "UnknownAiType", "value": {}, "accept": false }
+  ]
+}

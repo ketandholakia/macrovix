@@ -1,3 +1,4 @@
+mod ai_generated;
 mod bridge_generated;
 mod execution_generated;
 mod language_generated;
@@ -24,6 +25,13 @@ pub mod visual {
 /// Namespace for Phase 5 execution, debug, and batch runtime contracts.
 pub mod execution {
     pub use crate::execution_generated::*;
+}
+
+/// Namespace for Phase 6 consent-first AI contracts. Policy (deny-by-default
+/// tool authorization, egress control) lives in Rust services; these types
+/// carry envelope data only.
+pub mod ai {
+    pub use crate::ai_generated::*;
 }
 
 pub fn negotiate(local: ProtocolVersion, peer: ProtocolVersion) -> Option<ProtocolVersion> {
@@ -157,6 +165,24 @@ mod tests {
         }
         assert!(execution::is_known_execution_type("ExecutionRequest"));
         assert!(!execution::is_known_execution_type("UnknownExecutionType"));
+    }
+
+    #[test]
+    fn ai_fixtures_match_rust_contracts() {
+        let fixtures: Value =
+            serde_json::from_str(include_str!("../../../tests/contract/fixtures/ai.json")).unwrap();
+        for group in ["types", "objects", "unknown"] {
+            for fixture in fixtures[group].as_array().unwrap() {
+                let type_ = fixture["type"].as_str().unwrap();
+                let accepted = ai::check_ai_value(type_, &fixture["value"]).is_ok();
+                assert_eq!(accepted, fixture["accept"].as_bool().unwrap(), "{fixture}");
+            }
+        }
+        assert!(ai::is_known_ai_type("AiDiffProposal"));
+        assert!(!ai::is_known_ai_type("UnknownAiType"));
+        // 53-bit revision tokens must stay JS-safe: both boundary directions reject.
+        assert!(ai::check_ai_value("RevisionToken", &json!(9007199254740991u64)).is_ok());
+        assert!(ai::check_ai_value("RevisionToken", &json!(9007199254740992u64)).is_err());
     }
 
     #[test]

@@ -11,7 +11,7 @@ Status: **PLAN APPROVED — IMPLEMENTATION NOT STARTED** (plan approved 2026-12-
 
 ## Implementation tasks
 
-- [ ] T6-01 AI contracts + codegen (`contracts/ai.schema.json`, `tools/codegen/ai.mjs`, TS/Rust/C# fixtures).
+- [x] T6-01 AI contracts + codegen (2026-12-29): `contracts/ai.schema.json` (20 typed defs — sessions/modes, provider envelopes, consent-gated context packs, brokered tool calls, revision-token-bound diff proposals; `x-protocol` 1.0), `tools/codegen/ai.mjs` (family generator; corrected the 53-bit bound-emission conditions), generated TS/Rust/C# bindings registered in `packages/protocol` (`ai` namespace), `crates/protocol` (`ai` module), and `MacroVix.Protocol`. Shared `ai.json` fixtures (44 accept/deny cases) judged identically by JSON Schema (`Test-Phase06Contracts.ps1` PASS), TypeScript (`@macrovix/protocol` **22/22**), Rust (`macrovix-protocol` **8/8**), and C# (`MacroVix.Protocol.Tests` PASS); `pnpm lint` drift checks pass for all seven generators; `cargo fmt`/`clippy -D warnings` clean; `dotnet build -warnaserror` 0 warnings. Sibling-generator latent gap recorded as [MVX-0061](BACKLOG.md).
 - [ ] T6-02 `crates/ai-core` provider abstraction (`ProviderAdapter` trait, streaming/tool-call/structured-output detection, budgets, cancellation).
 - [ ] T6-03 Secrets vault + settings (DPAPI/Credential Manager, validation, redaction).
 - [ ] T6-04 Context engine (bounded workspace-scoped assembly, redaction, provenance, outbound-context preview).

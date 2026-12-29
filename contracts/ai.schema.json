@@ -1,0 +1,203 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://macrovix.local/contracts/ai.schema.json",
+  "title": "MacroVix Phase 6 AI contracts",
+  "description": "Typed cross-language contracts for the consent-first AI layer: sessions and modes, provider adapter envelopes (mock, local endpoint, cloud), context packs with outbound consent, brokered tool calls, and revision-token-bound diff proposals. Providers are disabled by default and all egress originates in Rust; these contracts carry no execution authority and enforce no policy — refusals are recorded as outcomes (refusedUnsupported, denied) while the deny-by-default policy lives in the Rust tool registry.",
+  "x-protocol": { "major": 1, "minor": 0 },
+  "$defs": {
+    "AiIdentifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "AiMode": {
+      "type": "string",
+      "enum": ["ask", "plan", "edit", "agent", "debug", "review"]
+    },
+    "ProviderKind": {
+      "type": "string",
+      "enum": ["mock", "localEndpoint", "cloud"]
+    },
+    "AiEgressState": {
+      "type": "string",
+      "enum": ["disabled", "localEndpointOnly", "cloudEnabled"]
+    },
+    "AiSessionState": {
+      "type": "string",
+      "enum": [
+        "idle",
+        "awaitingContextConsent",
+        "streaming",
+        "awaitingToolApproval",
+        "awaitingDiffApproval",
+        "closed",
+        "error"
+      ]
+    },
+    "AiSessionStartRequest": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": { "type": "integer", "minimum": 1, "maximum": 1 },
+        "sessionId": { "$ref": "#/$defs/AiIdentifier" },
+        "mode": { "$ref": "#/$defs/AiMode" },
+        "providerKind": { "$ref": "#/$defs/ProviderKind" },
+        "projectId": { "type": "string", "minLength": 0, "maxLength": 64 }
+      },
+      "required": ["schemaVersion", "sessionId", "mode", "providerKind", "projectId"],
+      "additionalProperties": false
+    },
+    "AiSessionStatus": {
+      "type": "object",
+      "properties": {
+        "sessionId": { "$ref": "#/$defs/AiIdentifier" },
+        "mode": { "$ref": "#/$defs/AiMode" },
+        "providerKind": { "$ref": "#/$defs/ProviderKind" },
+        "egressState": { "$ref": "#/$defs/AiEgressState" },
+        "state": { "$ref": "#/$defs/AiSessionState" },
+        "message": { "type": "string", "minLength": 0, "maxLength": 256 }
+      },
+      "required": ["sessionId", "mode", "providerKind", "egressState", "state", "message"],
+      "additionalProperties": false
+    },
+    "ContextProvenance": {
+      "type": "string",
+      "enum": ["projectFile", "diagnostics", "gitDiff", "apiMetadata", "editorSelection"]
+    },
+    "ContextItem": {
+      "type": "object",
+      "properties": {
+        "sourcePath": { "type": "string", "minLength": 0, "maxLength": 260 },
+        "provenance": { "$ref": "#/$defs/ContextProvenance" },
+        "redacted": { "type": "boolean" },
+        "byteCount": { "type": "integer", "minimum": 0, "maximum": 1048576 }
+      },
+      "required": ["sourcePath", "provenance", "redacted", "byteCount"],
+      "additionalProperties": false
+    },
+    "ContextPack": {
+      "type": "object",
+      "properties": {
+        "contextPackId": { "$ref": "#/$defs/AiIdentifier" },
+        "sessionId": { "$ref": "#/$defs/AiIdentifier" },
+        "items": {
+          "type": "array",
+          "maxItems": 128,
+          "items": { "$ref": "#/$defs/ContextItem" }
+        },
+        "totalBytes": { "type": "integer", "minimum": 0, "maximum": 16777216 },
+        "requiresConsent": { "type": "boolean" },
+        "truncated": { "type": "boolean" }
+      },
+      "required": ["contextPackId", "sessionId", "items", "totalBytes", "requiresConsent", "truncated"],
+      "additionalProperties": false
+    },
+    "ConsentDecision": {
+      "type": "string",
+      "enum": ["approved", "rejected"]
+    },
+    "AiToolName": {
+      "type": "string",
+      "enum": ["readSearch", "apiLookup", "inspectSelection", "proposePatch", "validateBuild", "runMacro", "terminal"]
+    },
+    "AiToolCallStatus": {
+      "type": "string",
+      "enum": [
+        "pendingApproval",
+        "approved",
+        "denied",
+        "executing",
+        "completed",
+        "failed",
+        "refusedUnsupported"
+      ]
+    },
+    "AiToolCall": {
+      "type": "object",
+      "properties": {
+        "toolCallId": { "$ref": "#/$defs/AiIdentifier" },
+        "sessionId": { "$ref": "#/$defs/AiIdentifier" },
+        "name": { "$ref": "#/$defs/AiToolName" },
+        "status": { "$ref": "#/$defs/AiToolCallStatus" },
+        "detail": { "type": "string", "minLength": 0, "maxLength": 256 }
+      },
+      "required": ["toolCallId", "sessionId", "name", "status", "detail"],
+      "additionalProperties": false
+    },
+    "AiStreamEventKind": {
+      "type": "string",
+      "enum": ["textDelta", "toolCall", "structuredOutput", "usage", "done", "error"]
+    },
+    "AiStreamEvent": {
+      "type": "object",
+      "properties": {
+        "sequence": { "type": "integer", "minimum": 1, "maximum": 100000 },
+        "sessionId": { "$ref": "#/$defs/AiIdentifier" },
+        "kind": { "$ref": "#/$defs/AiStreamEventKind" },
+        "textDelta": { "type": "string", "minLength": 0, "maxLength": 1024 },
+        "toolCallId": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "detail": { "type": "string", "minLength": 0, "maxLength": 256 }
+      },
+      "required": ["sequence", "sessionId", "kind", "textDelta", "toolCallId", "detail"],
+      "additionalProperties": false
+    },
+    "RevisionToken": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "AiDiffProposalStatus": {
+      "type": "string",
+      "enum": ["proposed", "underReview", "approved", "rejected", "applied", "expired", "conflict"]
+    },
+    "AiDiffHunk": {
+      "type": "object",
+      "properties": {
+        "startLine": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+        "lineCount": { "type": "integer", "minimum": 0, "maximum": 10000 },
+        "replacement": { "type": "string", "minLength": 0, "maxLength": 8192 }
+      },
+      "required": ["startLine", "lineCount", "replacement"],
+      "additionalProperties": false
+    },
+    "AiDiffProposal": {
+      "type": "object",
+      "properties": {
+        "proposalId": { "$ref": "#/$defs/AiIdentifier" },
+        "sessionId": { "$ref": "#/$defs/AiIdentifier" },
+        "targetPath": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "baseRevisionToken": { "$ref": "#/$defs/RevisionToken" },
+        "hunks": {
+          "type": "array",
+          "maxItems": 256,
+          "items": { "$ref": "#/$defs/AiDiffHunk" }
+        },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "status": { "$ref": "#/$defs/AiDiffProposalStatus" }
+      },
+      "required": ["proposalId", "sessionId", "targetPath", "baseRevisionToken", "hunks", "summary", "status"],
+      "additionalProperties": false
+    }
+  },
+  "x-types": [
+    "AiIdentifier",
+    "AiMode",
+    "ProviderKind",
+    "AiEgressState",
+    "AiSessionState",
+    "AiSessionStartRequest",
+    "AiSessionStatus",
+    "ContextProvenance",
+    "ContextItem",
+    "ContextPack",
+    "ConsentDecision",
+    "AiToolName",
+    "AiToolCallStatus",
+    "AiToolCall",
+    "AiStreamEventKind",
+    "AiStreamEvent",
+    "RevisionToken",
+    "AiDiffProposalStatus",
+    "AiDiffHunk",
+    "AiDiffProposal"
+  ]
+}

@@ -11,7 +11,8 @@
     "generate:language": "node tools/codegen/language.mjs",
     "generate:visual": "node tools/codegen/visual.mjs",
     "generate:execution": "node tools/codegen/execution.mjs",
-    "lint": "node tools/codegen/protocol.mjs --check && node tools/codegen/bridge.mjs --check && node tools/codegen/workbench.mjs --check && node tools/codegen/language.mjs --check && node tools/codegen/visual.mjs --check && node tools/codegen/execution.mjs --check",
+    "generate:ai": "node tools/codegen/ai.mjs",
+    "lint": "node tools/codegen/protocol.mjs --check && node tools/codegen/bridge.mjs --check && node tools/codegen/workbench.mjs --check && node tools/codegen/language.mjs --check && node tools/codegen/visual.mjs --check && node tools/codegen/execution.mjs --check && node tools/codegen/ai.mjs --check",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test"
   }
