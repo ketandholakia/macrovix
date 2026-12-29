@@ -343,9 +343,9 @@ try {
     `Quiescence evidence recorded (${cleanQuiescence?.evidence_source ?? "missing"}) on clean disconnect`,
   );
 
-  // 9. Exact 48-entry ACL
+  // 9. Exact 49-entry ACL
   const acl = JSON.parse(await readFile(path.join(root, "apps", "studio", "src-tauri", "capabilities", "main.json"), "utf8"));
-  assertCheck(Array.isArray(acl.permissions) && acl.permissions.length === 48, "capabilities/main.json ACL is exact 48 entries");
+  assertCheck(Array.isArray(acl.permissions) && acl.permissions.length === 49, "capabilities/main.json ACL is exact 49 entries");
 } finally {
   await closeStudioWindow(w1);
 }
