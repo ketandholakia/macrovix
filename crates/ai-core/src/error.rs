@@ -18,6 +18,8 @@ pub enum AiProviderError {
     MalformedFrame(&'static str),
     /// The mock script has no further turns.
     ScriptExhausted,
+    /// The request text contains a vaulted provider key.
+    SecretInRequest,
 }
 
 impl AiProviderError {
@@ -29,6 +31,7 @@ impl AiProviderError {
             AiProviderError::BudgetExhausted(_) => "budgetExhausted",
             AiProviderError::MalformedFrame(_) => "malformedFrame",
             AiProviderError::ScriptExhausted => "scriptExhausted",
+            AiProviderError::SecretInRequest => "secretInRequest",
         }
     }
 
@@ -45,6 +48,7 @@ impl AiProviderError {
             },
             AiProviderError::MalformedFrame(reason) => reason,
             AiProviderError::ScriptExhausted => "Mock AI script has no further turns.",
+            AiProviderError::SecretInRequest => "The request contains a stored provider key.",
         }
     }
 }

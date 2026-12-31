@@ -5,6 +5,8 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+macrovix-platform-core = { path = "../platform-core" }
 macrovix-protocol = { path = "../protocol" }
+macrovix-security = { path = "../security" }
 serde.workspace = true
 serde_json.workspace = true

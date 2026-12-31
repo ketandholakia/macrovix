@@ -1,3 +1,5 @@
+pub mod secrets;
+
 use macrovix_platform_core::WorkspaceTrust;
 use std::{
     io,

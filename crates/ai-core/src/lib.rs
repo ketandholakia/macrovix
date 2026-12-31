@@ -14,6 +14,8 @@ pub mod detection;
 pub mod envelope;
 pub mod error;
 pub mod mock;
+pub mod redaction;
+pub mod settings;
 
 pub use adapter::ProviderAdapter;
 pub use budget::{AiBudget, DEFAULT_MAX_EVENTS, DEFAULT_MAX_STREAM_BYTES, DEFAULT_MAX_TOOL_CALLS};
@@ -26,6 +28,10 @@ pub use envelope::{
 };
 pub use error::AiProviderError;
 pub use mock::{MOCK_PROVENANCE, MockProviderAdapter, MockToolCallSpec, MockTurn};
+pub use redaction::{PROVIDER_SECRET_NAMES, RedactingAdapter, Redactor};
+pub use settings::{AiSettings, EndpointSettings, MAX_SETTINGS_BYTES, SettingsError};
 
 #[cfg(test)]
 mod ai_tests;
+#[cfg(test)]
+mod secret_tests;
