@@ -292,6 +292,7 @@ footer {
 .ai-panel select, .ai-panel textarea { width: 100%; font: inherit; }
 .ai-hint { margin: 0; opacity: 0.75; }
 .ai-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 14rem; overflow: auto; margin: 0.3rem 0; }
+.ai-panel .ai-check { display: flex; align-items: center; gap: 0.3rem; }
 .ai-actions { display: flex; flex-wrap: wrap; gap: 0.3rem; }
 /* Shared by the save-conflict and AI proposal dialogs. */
 .conflict-dialog {

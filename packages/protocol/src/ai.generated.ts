@@ -218,6 +218,184 @@ export function isAiDiffProposal(value: unknown): value is AiDiffProposal {
   return true;
 }
 
+export interface AiContextFile {
+  readonly path: string;
+}
+export function isAiContextFile(value: unknown): value is AiContextFile {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["path"].includes(key))) return false;
+  if (!(isStringLength(value.path, 1, 260))) return false;
+  return true;
+}
+
+export interface AiContextPreviewRequest {
+  readonly schemaVersion: number;
+  readonly projectId: string;
+  readonly mode: AiMode;
+  readonly prompt: string;
+  readonly files: readonly AiContextFile[];
+  readonly includeGitDiff: boolean;
+}
+export function isAiContextPreviewRequest(value: unknown): value is AiContextPreviewRequest {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["schemaVersion","projectId","mode","prompt","files","includeGitDiff"].includes(key))) return false;
+  if (!(isIntegerIn(value.schemaVersion, 1, 1))) return false;
+  if (!(isStringLength(value.projectId, 1, 64))) return false;
+  if (!(isAiMode(value.mode))) return false;
+  if (!(isStringLength(value.prompt, 1, 16384))) return false;
+  if (!(Array.isArray(value.files) && value.files.every(isAiContextFile))) return false;
+  if (!(typeof value.includeGitDiff === "boolean")) return false;
+  return true;
+}
+
+export interface AiContextDecisionRequest {
+  readonly sessionId: AiIdentifier;
+  readonly digest: string;
+  readonly decision: ConsentDecision;
+}
+export function isAiContextDecisionRequest(value: unknown): value is AiContextDecisionRequest {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["sessionId","digest","decision"].includes(key))) return false;
+  if (!(isAiIdentifier(value.sessionId))) return false;
+  if (!(isStringLength(value.digest, 64, 64))) return false;
+  if (!(isConsentDecision(value.decision))) return false;
+  return true;
+}
+
+export interface AiToolDecisionRequest {
+  readonly sessionId: AiIdentifier;
+  readonly toolCallId: AiIdentifier;
+  readonly decision: ConsentDecision;
+}
+export function isAiToolDecisionRequest(value: unknown): value is AiToolDecisionRequest {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["sessionId","toolCallId","decision"].includes(key))) return false;
+  if (!(isAiIdentifier(value.sessionId))) return false;
+  if (!(isAiIdentifier(value.toolCallId))) return false;
+  if (!(isConsentDecision(value.decision))) return false;
+  return true;
+}
+
+export interface AiProposalDecisionRequest {
+  readonly sessionId: AiIdentifier;
+  readonly proposalId: AiIdentifier;
+  readonly digest: string;
+  readonly decision: ConsentDecision;
+}
+export function isAiProposalDecisionRequest(value: unknown): value is AiProposalDecisionRequest {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["sessionId","proposalId","digest","decision"].includes(key))) return false;
+  if (!(isAiIdentifier(value.sessionId))) return false;
+  if (!(isAiIdentifier(value.proposalId))) return false;
+  if (!(isStringLength(value.digest, 64, 64))) return false;
+  if (!(isConsentDecision(value.decision))) return false;
+  return true;
+}
+
+export interface AiProposalApplyRequest {
+  readonly sessionId: AiIdentifier;
+  readonly proposalId: AiIdentifier;
+}
+export function isAiProposalApplyRequest(value: unknown): value is AiProposalApplyRequest {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["sessionId","proposalId"].includes(key))) return false;
+  if (!(isAiIdentifier(value.sessionId))) return false;
+  if (!(isAiIdentifier(value.proposalId))) return false;
+  return true;
+}
+
+export interface AiCancelRequest {
+  readonly sessionId: string;
+}
+export function isAiCancelRequest(value: unknown): value is AiCancelRequest {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["sessionId"].includes(key))) return false;
+  if (!(isStringLength(value.sessionId, 0, 64))) return false;
+  return true;
+}
+
+export interface AiContextEntry {
+  readonly item: ContextItem;
+  readonly content: string;
+}
+export function isAiContextEntry(value: unknown): value is AiContextEntry {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["item","content"].includes(key))) return false;
+  if (!(isContextItem(value.item))) return false;
+  if (!(isStringLength(value.content, 0, 65536))) return false;
+  return true;
+}
+
+export interface AiContextStep {
+  readonly sessionId: AiIdentifier;
+  readonly kind: string;
+  readonly digest: string;
+  readonly pack: ContextPack;
+  readonly entries: readonly AiContextEntry[];
+}
+export function isAiContextStep(value: unknown): value is AiContextStep {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["sessionId","kind","digest","pack","entries"].includes(key))) return false;
+  if (!(isAiIdentifier(value.sessionId))) return false;
+  if (!(isStringLength(value.kind, 1, 16))) return false;
+  if (!(isStringLength(value.digest, 64, 64))) return false;
+  if (!(isContextPack(value.pack))) return false;
+  if (!(Array.isArray(value.entries) && value.entries.every(isAiContextEntry))) return false;
+  return true;
+}
+
+export interface AiToolStep {
+  readonly sessionId: AiIdentifier;
+  readonly kind: string;
+  readonly call: AiToolCall;
+  readonly arguments: string;
+}
+export function isAiToolStep(value: unknown): value is AiToolStep {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["sessionId","kind","call","arguments"].includes(key))) return false;
+  if (!(isAiIdentifier(value.sessionId))) return false;
+  if (!(isStringLength(value.kind, 1, 16))) return false;
+  if (!(isAiToolCall(value.call))) return false;
+  if (!(isStringLength(value.arguments, 0, 2048))) return false;
+  return true;
+}
+
+export interface AiDiffStep {
+  readonly sessionId: AiIdentifier;
+  readonly kind: string;
+  readonly proposal: AiDiffProposal;
+  readonly before: string;
+  readonly after: string;
+  readonly digest: string;
+}
+export function isAiDiffStep(value: unknown): value is AiDiffStep {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["sessionId","kind","proposal","before","after","digest"].includes(key))) return false;
+  if (!(isAiIdentifier(value.sessionId))) return false;
+  if (!(isStringLength(value.kind, 1, 16))) return false;
+  if (!(isAiDiffProposal(value.proposal))) return false;
+  if (!(isStringLength(value.before, 0, 1048576))) return false;
+  if (!(isStringLength(value.after, 0, 1048576))) return false;
+  if (!(isStringLength(value.digest, 64, 64))) return false;
+  return true;
+}
+
+export interface AiDoneStep {
+  readonly sessionId: AiIdentifier;
+  readonly kind: string;
+  readonly text: string;
+  readonly simulated: boolean;
+}
+export function isAiDoneStep(value: unknown): value is AiDoneStep {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["sessionId","kind","text","simulated"].includes(key))) return false;
+  if (!(isAiIdentifier(value.sessionId))) return false;
+  if (!(isStringLength(value.kind, 1, 16))) return false;
+  if (!(isStringLength(value.text, 0, 65536))) return false;
+  if (!(typeof value.simulated === "boolean")) return false;
+  return true;
+}
+
 export const AI_TYPES = [
   "AiIdentifier",
   "AiMode",
@@ -239,6 +417,18 @@ export const AI_TYPES = [
   "AiDiffProposalStatus",
   "AiDiffHunk",
   "AiDiffProposal",
+  "AiContextFile",
+  "AiContextPreviewRequest",
+  "AiContextDecisionRequest",
+  "AiToolDecisionRequest",
+  "AiProposalDecisionRequest",
+  "AiProposalApplyRequest",
+  "AiCancelRequest",
+  "AiContextEntry",
+  "AiContextStep",
+  "AiToolStep",
+  "AiDiffStep",
+  "AiDoneStep",
 ] as const;
 
 export type AiType = (typeof AI_TYPES)[number];
@@ -296,6 +486,18 @@ export function checkAiValue(type: AiType, value: unknown): boolean {
     case "AiDiffProposalStatus": return isAiDiffProposalStatus(value);
     case "AiDiffHunk": return isAiDiffHunk(value);
     case "AiDiffProposal": return isAiDiffProposal(value);
+    case "AiContextFile": return isAiContextFile(value);
+    case "AiContextPreviewRequest": return isAiContextPreviewRequest(value);
+    case "AiContextDecisionRequest": return isAiContextDecisionRequest(value);
+    case "AiToolDecisionRequest": return isAiToolDecisionRequest(value);
+    case "AiProposalDecisionRequest": return isAiProposalDecisionRequest(value);
+    case "AiProposalApplyRequest": return isAiProposalApplyRequest(value);
+    case "AiCancelRequest": return isAiCancelRequest(value);
+    case "AiContextEntry": return isAiContextEntry(value);
+    case "AiContextStep": return isAiContextStep(value);
+    case "AiToolStep": return isAiToolStep(value);
+    case "AiDiffStep": return isAiDiffStep(value);
+    case "AiDoneStep": return isAiDoneStep(value);
     default: return false;
   }
 }

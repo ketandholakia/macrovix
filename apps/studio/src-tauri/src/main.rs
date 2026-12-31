@@ -12,6 +12,7 @@ use std::time::SystemTime;
 use tauri::{Manager, State, Url, WebviewWindowBuilder};
 use tokio::sync::Mutex;
 
+mod ai_commands;
 mod build_commands;
 mod debug_commands;
 mod execution_commands;
@@ -305,6 +306,7 @@ fn main() {
             .map_err(|_| {
                 std::io::Error::other("Could not reconcile interrupted execution and build runs.")
             })?;
+            app.manage(ai_commands::AiSlot::default());
             app.manage(Studio {
                 store,
                 data_directory: directory.clone(),
@@ -387,6 +389,12 @@ fn main() {
             execution_commands::debug_session_start,
             execution_commands::debug_session_step,
             execution_commands::batch_run,
+            ai_commands::ai_context_preview,
+            ai_commands::ai_context_decide,
+            ai_commands::ai_tool_decide,
+            ai_commands::ai_proposal_decide,
+            ai_commands::ai_proposal_apply,
+            ai_commands::ai_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("Studio desktop runtime");
@@ -449,7 +457,7 @@ mod security_tests {
     /// Stage F1 build-recovery commands were activated after operator approval
     /// of their reviewed diffs (ADR-045/ADR-046); the Stage F2 debug recovery
     /// resolution was added under ADR-048; the execution recovery resolution
-    /// was added under ADR-049 — 49 explicit permissions in total:
+    /// was added under ADR-049 and six AI commands under ADR-059 — 56 in total:
     /// main window only, no wildcards, no shell, filesystem-plugin, HTTP,
     /// dialog or process permissions.
     #[test]
@@ -471,6 +479,12 @@ mod security_tests {
         assert_eq!(
             permissions,
             [
+                "allow-ai-cancel",
+                "allow-ai-context-decide",
+                "allow-ai-context-preview",
+                "allow-ai-proposal-apply",
+                "allow-ai-proposal-decide",
+                "allow-ai-tool-decide",
                 "allow-batch-external-resolve-recovery",
                 "allow-batch-external-run",
                 "allow-batch-run",
@@ -775,7 +789,18 @@ mod security_tests {
             assert!(main.contains(&format!("git_mutation_commands::{command}")));
         }
         assert!(!build.contains(r#""git_file_history""#));
-        assert_eq!(capabilities["permissions"].as_array().unwrap().len(), 50);
+        for command in [
+            "ai_context_preview",
+            "ai_context_decide",
+            "ai_tool_decide",
+            "ai_proposal_decide",
+            "ai_proposal_apply",
+            "ai_cancel",
+        ] {
+            assert!(build.contains(&format!(r#""{command}""#)));
+            assert!(main.contains(&format!("ai_commands::{command}")));
+        }
+        assert_eq!(capabilities["permissions"].as_array().unwrap().len(), 56);
     }
 
     /// The registry admission gate as wired into `connect_mock`: a mock report stays

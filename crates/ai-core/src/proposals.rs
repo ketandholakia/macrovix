@@ -117,6 +117,10 @@ impl ProposalStore {
         &self.history
     }
 
+    pub fn review(&self, proposal_id: &str) -> Option<&Review> {
+        self.entries.get(proposal_id).map(|entry| &entry.review)
+    }
+
     pub fn status(&self, proposal_id: &str) -> Option<AiDiffProposalStatus> {
         self.entries.get(proposal_id).map(|entry| entry.status)
     }

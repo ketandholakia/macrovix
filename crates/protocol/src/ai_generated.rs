@@ -237,6 +237,107 @@ pub struct AiDiffProposal {
     pub status: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiContextFile {
+    pub path: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiContextPreviewRequest {
+    pub schema_version: u32,
+    pub project_id: String,
+    pub mode: String,
+    pub prompt: String,
+    pub files: Vec<AiContextFile>,
+    pub include_git_diff: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiContextDecisionRequest {
+    pub session_id: String,
+    pub digest: String,
+    pub decision: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiToolDecisionRequest {
+    pub session_id: String,
+    pub tool_call_id: String,
+    pub decision: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiProposalDecisionRequest {
+    pub session_id: String,
+    pub proposal_id: String,
+    pub digest: String,
+    pub decision: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiProposalApplyRequest {
+    pub session_id: String,
+    pub proposal_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiCancelRequest {
+    pub session_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiContextEntry {
+    pub item: ContextItem,
+    pub content: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiContextStep {
+    pub session_id: String,
+    pub kind: String,
+    pub digest: String,
+    pub pack: ContextPack,
+    pub entries: Vec<AiContextEntry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiToolStep {
+    pub session_id: String,
+    pub kind: String,
+    pub call: AiToolCall,
+    pub arguments: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiDiffStep {
+    pub session_id: String,
+    pub kind: String,
+    pub proposal: AiDiffProposal,
+    pub before: String,
+    pub after: String,
+    pub digest: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiDoneStep {
+    pub session_id: String,
+    pub kind: String,
+    pub text: String,
+    pub simulated: bool,
+}
+
 pub const AI_TYPES: &[&str] = &[
     "AiIdentifier",
     "AiMode",
@@ -258,6 +359,18 @@ pub const AI_TYPES: &[&str] = &[
     "AiDiffProposalStatus",
     "AiDiffHunk",
     "AiDiffProposal",
+    "AiContextFile",
+    "AiContextPreviewRequest",
+    "AiContextDecisionRequest",
+    "AiToolDecisionRequest",
+    "AiProposalDecisionRequest",
+    "AiProposalApplyRequest",
+    "AiCancelRequest",
+    "AiContextEntry",
+    "AiContextStep",
+    "AiToolStep",
+    "AiDiffStep",
+    "AiDoneStep",
 ];
 
 pub fn is_known_ai_type(type_: &str) -> bool {
@@ -313,6 +426,54 @@ pub fn check_ai_value(type_: &str, value: &serde_json::Value) -> Result<(), &'st
         "AiDiffProposal" => {
             let parsed = object::<AiDiffProposal>(value)?;
             bounds_ai_diff_proposal(&parsed)
+        }
+        "AiContextFile" => {
+            let parsed = object::<AiContextFile>(value)?;
+            bounds_ai_context_file(&parsed)
+        }
+        "AiContextPreviewRequest" => {
+            let parsed = object::<AiContextPreviewRequest>(value)?;
+            bounds_ai_context_preview_request(&parsed)
+        }
+        "AiContextDecisionRequest" => {
+            let parsed = object::<AiContextDecisionRequest>(value)?;
+            bounds_ai_context_decision_request(&parsed)
+        }
+        "AiToolDecisionRequest" => {
+            let parsed = object::<AiToolDecisionRequest>(value)?;
+            bounds_ai_tool_decision_request(&parsed)
+        }
+        "AiProposalDecisionRequest" => {
+            let parsed = object::<AiProposalDecisionRequest>(value)?;
+            bounds_ai_proposal_decision_request(&parsed)
+        }
+        "AiProposalApplyRequest" => {
+            let parsed = object::<AiProposalApplyRequest>(value)?;
+            bounds_ai_proposal_apply_request(&parsed)
+        }
+        "AiCancelRequest" => {
+            let parsed = object::<AiCancelRequest>(value)?;
+            bounds_ai_cancel_request(&parsed)
+        }
+        "AiContextEntry" => {
+            let parsed = object::<AiContextEntry>(value)?;
+            bounds_ai_context_entry(&parsed)
+        }
+        "AiContextStep" => {
+            let parsed = object::<AiContextStep>(value)?;
+            bounds_ai_context_step(&parsed)
+        }
+        "AiToolStep" => {
+            let parsed = object::<AiToolStep>(value)?;
+            bounds_ai_tool_step(&parsed)
+        }
+        "AiDiffStep" => {
+            let parsed = object::<AiDiffStep>(value)?;
+            bounds_ai_diff_step(&parsed)
+        }
+        "AiDoneStep" => {
+            let parsed = object::<AiDoneStep>(value)?;
+            bounds_ai_done_step(&parsed)
         }
         _ => Err("unknown workbench type"),
     }
@@ -442,5 +603,96 @@ fn bounds_ai_diff_proposal(value: &AiDiffProposal) -> Result<(), &'static str> {
         bounds_ai_diff_hunk(item)?;
     }
     bounded(&value.summary, 1, 512)?;
+    Ok(())
+}
+
+fn bounds_ai_context_file(value: &AiContextFile) -> Result<(), &'static str> {
+    bounded(&value.path, 1, 260)?;
+    Ok(())
+}
+
+fn bounds_ai_context_preview_request(value: &AiContextPreviewRequest) -> Result<(), &'static str> {
+    bounded_u32(value.schema_version, 1, 1)?;
+    bounded(&value.project_id, 1, 64)?;
+    bounded(&value.prompt, 1, 16384)?;
+    for item in &value.files {
+        bounds_ai_context_file(item)?;
+    }
+    Ok(())
+}
+
+fn bounds_ai_context_decision_request(
+    value: &AiContextDecisionRequest,
+) -> Result<(), &'static str> {
+    bounded(&value.session_id, 1, 64)?;
+    bounded(&value.digest, 64, 64)?;
+    Ok(())
+}
+
+fn bounds_ai_tool_decision_request(value: &AiToolDecisionRequest) -> Result<(), &'static str> {
+    bounded(&value.session_id, 1, 64)?;
+    bounded(&value.tool_call_id, 1, 64)?;
+    Ok(())
+}
+
+fn bounds_ai_proposal_decision_request(
+    value: &AiProposalDecisionRequest,
+) -> Result<(), &'static str> {
+    bounded(&value.session_id, 1, 64)?;
+    bounded(&value.proposal_id, 1, 64)?;
+    bounded(&value.digest, 64, 64)?;
+    Ok(())
+}
+
+fn bounds_ai_proposal_apply_request(value: &AiProposalApplyRequest) -> Result<(), &'static str> {
+    bounded(&value.session_id, 1, 64)?;
+    bounded(&value.proposal_id, 1, 64)?;
+    Ok(())
+}
+
+fn bounds_ai_cancel_request(value: &AiCancelRequest) -> Result<(), &'static str> {
+    bounded(&value.session_id, 0, 64)?;
+    Ok(())
+}
+
+fn bounds_ai_context_entry(value: &AiContextEntry) -> Result<(), &'static str> {
+    bounds_context_item(&value.item)?;
+    bounded(&value.content, 0, 65536)?;
+    Ok(())
+}
+
+fn bounds_ai_context_step(value: &AiContextStep) -> Result<(), &'static str> {
+    bounded(&value.session_id, 1, 64)?;
+    bounded(&value.kind, 1, 16)?;
+    bounded(&value.digest, 64, 64)?;
+    bounds_context_pack(&value.pack)?;
+    for item in &value.entries {
+        bounds_ai_context_entry(item)?;
+    }
+    Ok(())
+}
+
+fn bounds_ai_tool_step(value: &AiToolStep) -> Result<(), &'static str> {
+    bounded(&value.session_id, 1, 64)?;
+    bounded(&value.kind, 1, 16)?;
+    bounds_ai_tool_call(&value.call)?;
+    bounded(&value.arguments, 0, 2048)?;
+    Ok(())
+}
+
+fn bounds_ai_diff_step(value: &AiDiffStep) -> Result<(), &'static str> {
+    bounded(&value.session_id, 1, 64)?;
+    bounded(&value.kind, 1, 16)?;
+    bounds_ai_diff_proposal(&value.proposal)?;
+    bounded(&value.before, 0, 1048576)?;
+    bounded(&value.after, 0, 1048576)?;
+    bounded(&value.digest, 64, 64)?;
+    Ok(())
+}
+
+fn bounds_ai_done_step(value: &AiDoneStep) -> Result<(), &'static str> {
+    bounded(&value.session_id, 1, 64)?;
+    bounded(&value.kind, 1, 16)?;
+    bounded(&value.text, 0, 65536)?;
     Ok(())
 }

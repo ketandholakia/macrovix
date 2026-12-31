@@ -327,6 +327,177 @@ public sealed record AiDiffProposal
     public required string Status { get; init; }
 }
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record AiContextFile
+{
+    [JsonPropertyName("path")]
+    public required string Path { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record AiContextPreviewRequest
+{
+    [JsonPropertyName("schemaVersion")]
+    public required uint SchemaVersion { get; init; }
+
+    [JsonPropertyName("projectId")]
+    public required string ProjectId { get; init; }
+
+    [JsonPropertyName("mode")]
+    public required string Mode { get; init; }
+
+    [JsonPropertyName("prompt")]
+    public required string Prompt { get; init; }
+
+    [JsonPropertyName("files")]
+    public required IReadOnlyList<AiContextFile> Files { get; init; }
+
+    [JsonPropertyName("includeGitDiff")]
+    public required bool IncludeGitDiff { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record AiContextDecisionRequest
+{
+    [JsonPropertyName("sessionId")]
+    public required string SessionId { get; init; }
+
+    [JsonPropertyName("digest")]
+    public required string Digest { get; init; }
+
+    [JsonPropertyName("decision")]
+    public required string Decision { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record AiToolDecisionRequest
+{
+    [JsonPropertyName("sessionId")]
+    public required string SessionId { get; init; }
+
+    [JsonPropertyName("toolCallId")]
+    public required string ToolCallId { get; init; }
+
+    [JsonPropertyName("decision")]
+    public required string Decision { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record AiProposalDecisionRequest
+{
+    [JsonPropertyName("sessionId")]
+    public required string SessionId { get; init; }
+
+    [JsonPropertyName("proposalId")]
+    public required string ProposalId { get; init; }
+
+    [JsonPropertyName("digest")]
+    public required string Digest { get; init; }
+
+    [JsonPropertyName("decision")]
+    public required string Decision { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record AiProposalApplyRequest
+{
+    [JsonPropertyName("sessionId")]
+    public required string SessionId { get; init; }
+
+    [JsonPropertyName("proposalId")]
+    public required string ProposalId { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record AiCancelRequest
+{
+    [JsonPropertyName("sessionId")]
+    public required string SessionId { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record AiContextEntry
+{
+    [JsonPropertyName("item")]
+    public required ContextItem Item { get; init; }
+
+    [JsonPropertyName("content")]
+    public required string Content { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record AiContextStep
+{
+    [JsonPropertyName("sessionId")]
+    public required string SessionId { get; init; }
+
+    [JsonPropertyName("kind")]
+    public required string Kind { get; init; }
+
+    [JsonPropertyName("digest")]
+    public required string Digest { get; init; }
+
+    [JsonPropertyName("pack")]
+    public required ContextPack Pack { get; init; }
+
+    [JsonPropertyName("entries")]
+    public required IReadOnlyList<AiContextEntry> Entries { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record AiToolStep
+{
+    [JsonPropertyName("sessionId")]
+    public required string SessionId { get; init; }
+
+    [JsonPropertyName("kind")]
+    public required string Kind { get; init; }
+
+    [JsonPropertyName("call")]
+    public required AiToolCall Call { get; init; }
+
+    [JsonPropertyName("arguments")]
+    public required string Arguments { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record AiDiffStep
+{
+    [JsonPropertyName("sessionId")]
+    public required string SessionId { get; init; }
+
+    [JsonPropertyName("kind")]
+    public required string Kind { get; init; }
+
+    [JsonPropertyName("proposal")]
+    public required AiDiffProposal Proposal { get; init; }
+
+    [JsonPropertyName("before")]
+    public required string Before { get; init; }
+
+    [JsonPropertyName("after")]
+    public required string After { get; init; }
+
+    [JsonPropertyName("digest")]
+    public required string Digest { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record AiDoneStep
+{
+    [JsonPropertyName("sessionId")]
+    public required string SessionId { get; init; }
+
+    [JsonPropertyName("kind")]
+    public required string Kind { get; init; }
+
+    [JsonPropertyName("text")]
+    public required string Text { get; init; }
+
+    [JsonPropertyName("simulated")]
+    public required bool Simulated { get; init; }
+}
+
 public static class AiTypes
 {
     public static readonly string[] TypeNames = new[]
@@ -351,6 +522,18 @@ public static class AiTypes
         "AiDiffProposalStatus",
         "AiDiffHunk",
         "AiDiffProposal",
+        "AiContextFile",
+        "AiContextPreviewRequest",
+        "AiContextDecisionRequest",
+        "AiToolDecisionRequest",
+        "AiProposalDecisionRequest",
+        "AiProposalApplyRequest",
+        "AiCancelRequest",
+        "AiContextEntry",
+        "AiContextStep",
+        "AiToolStep",
+        "AiDiffStep",
+        "AiDoneStep",
     };
 
     public static bool IsKnown(string type) => TypeNames.Contains(type);
@@ -379,6 +562,18 @@ public static class AiTypes
             "AiDiffProposalStatus" => CheckAiDiffProposalStatus(value),
             "AiDiffHunk" => Try<AiDiffHunk>(value, BoundsAiDiffHunk),
             "AiDiffProposal" => Try<AiDiffProposal>(value, BoundsAiDiffProposal),
+            "AiContextFile" => Try<AiContextFile>(value, BoundsAiContextFile),
+            "AiContextPreviewRequest" => Try<AiContextPreviewRequest>(value, BoundsAiContextPreviewRequest),
+            "AiContextDecisionRequest" => Try<AiContextDecisionRequest>(value, BoundsAiContextDecisionRequest),
+            "AiToolDecisionRequest" => Try<AiToolDecisionRequest>(value, BoundsAiToolDecisionRequest),
+            "AiProposalDecisionRequest" => Try<AiProposalDecisionRequest>(value, BoundsAiProposalDecisionRequest),
+            "AiProposalApplyRequest" => Try<AiProposalApplyRequest>(value, BoundsAiProposalApplyRequest),
+            "AiCancelRequest" => Try<AiCancelRequest>(value, BoundsAiCancelRequest),
+            "AiContextEntry" => Try<AiContextEntry>(value, BoundsAiContextEntry),
+            "AiContextStep" => Try<AiContextStep>(value, BoundsAiContextStep),
+            "AiToolStep" => Try<AiToolStep>(value, BoundsAiToolStep),
+            "AiDiffStep" => Try<AiDiffStep>(value, BoundsAiDiffStep),
+            "AiDoneStep" => Try<AiDoneStep>(value, BoundsAiDoneStep),
             _ => false
         };
     }
@@ -565,4 +760,28 @@ public static class AiTypes
     private static bool BoundsAiDiffHunk(AiDiffHunk value) => (value.StartLine >= 1 && value.StartLine <= 1000000) && (value.LineCount <= 10000) && (value.Replacement.EnumerateRunes().Count() <= 8192);
 
     private static bool BoundsAiDiffProposal(AiDiffProposal value) => (value.ProposalId.EnumerateRunes().Count() >= 1 && value.ProposalId.EnumerateRunes().Count() <= 64) && (value.SessionId.EnumerateRunes().Count() >= 1 && value.SessionId.EnumerateRunes().Count() <= 64) && (value.TargetPath.EnumerateRunes().Count() >= 1 && value.TargetPath.EnumerateRunes().Count() <= 260) && (value.BaseRevisionToken.EnumerateRunes().Count() >= 71 && value.BaseRevisionToken.EnumerateRunes().Count() <= 71 && value.BaseRevisionToken.StartsWith("mvxrev-", System.StringComparison.Ordinal) && value.BaseRevisionToken.Substring("mvxrev-".Length).All(character => "0123456789abcdef".Contains(character))) && (value.Hunks.All(BoundsAiDiffHunk)) && (value.Summary.EnumerateRunes().Count() >= 1 && value.Summary.EnumerateRunes().Count() <= 512);
+
+    private static bool BoundsAiContextFile(AiContextFile value) => (value.Path.EnumerateRunes().Count() >= 1 && value.Path.EnumerateRunes().Count() <= 260);
+
+    private static bool BoundsAiContextPreviewRequest(AiContextPreviewRequest value) => (value.SchemaVersion >= 1 && value.SchemaVersion <= 1) && (value.ProjectId.EnumerateRunes().Count() >= 1 && value.ProjectId.EnumerateRunes().Count() <= 64) && (value.Prompt.EnumerateRunes().Count() >= 1 && value.Prompt.EnumerateRunes().Count() <= 16384) && (value.Files.All(BoundsAiContextFile));
+
+    private static bool BoundsAiContextDecisionRequest(AiContextDecisionRequest value) => (value.SessionId.EnumerateRunes().Count() >= 1 && value.SessionId.EnumerateRunes().Count() <= 64) && (value.Digest.EnumerateRunes().Count() >= 64 && value.Digest.EnumerateRunes().Count() <= 64);
+
+    private static bool BoundsAiToolDecisionRequest(AiToolDecisionRequest value) => (value.SessionId.EnumerateRunes().Count() >= 1 && value.SessionId.EnumerateRunes().Count() <= 64) && (value.ToolCallId.EnumerateRunes().Count() >= 1 && value.ToolCallId.EnumerateRunes().Count() <= 64);
+
+    private static bool BoundsAiProposalDecisionRequest(AiProposalDecisionRequest value) => (value.SessionId.EnumerateRunes().Count() >= 1 && value.SessionId.EnumerateRunes().Count() <= 64) && (value.ProposalId.EnumerateRunes().Count() >= 1 && value.ProposalId.EnumerateRunes().Count() <= 64) && (value.Digest.EnumerateRunes().Count() >= 64 && value.Digest.EnumerateRunes().Count() <= 64);
+
+    private static bool BoundsAiProposalApplyRequest(AiProposalApplyRequest value) => (value.SessionId.EnumerateRunes().Count() >= 1 && value.SessionId.EnumerateRunes().Count() <= 64) && (value.ProposalId.EnumerateRunes().Count() >= 1 && value.ProposalId.EnumerateRunes().Count() <= 64);
+
+    private static bool BoundsAiCancelRequest(AiCancelRequest value) => (value.SessionId.EnumerateRunes().Count() <= 64);
+
+    private static bool BoundsAiContextEntry(AiContextEntry value) => (BoundsContextItem(value.Item)) && (value.Content.EnumerateRunes().Count() <= 65536);
+
+    private static bool BoundsAiContextStep(AiContextStep value) => (value.SessionId.EnumerateRunes().Count() >= 1 && value.SessionId.EnumerateRunes().Count() <= 64) && (value.Kind.EnumerateRunes().Count() >= 1 && value.Kind.EnumerateRunes().Count() <= 16) && (value.Digest.EnumerateRunes().Count() >= 64 && value.Digest.EnumerateRunes().Count() <= 64) && (BoundsContextPack(value.Pack)) && (value.Entries.All(BoundsAiContextEntry));
+
+    private static bool BoundsAiToolStep(AiToolStep value) => (value.SessionId.EnumerateRunes().Count() >= 1 && value.SessionId.EnumerateRunes().Count() <= 64) && (value.Kind.EnumerateRunes().Count() >= 1 && value.Kind.EnumerateRunes().Count() <= 16) && (BoundsAiToolCall(value.Call)) && (value.Arguments.EnumerateRunes().Count() <= 2048);
+
+    private static bool BoundsAiDiffStep(AiDiffStep value) => (value.SessionId.EnumerateRunes().Count() >= 1 && value.SessionId.EnumerateRunes().Count() <= 64) && (value.Kind.EnumerateRunes().Count() >= 1 && value.Kind.EnumerateRunes().Count() <= 16) && (BoundsAiDiffProposal(value.Proposal)) && (value.Before.EnumerateRunes().Count() <= 1048576) && (value.After.EnumerateRunes().Count() <= 1048576) && (value.Digest.EnumerateRunes().Count() >= 64 && value.Digest.EnumerateRunes().Count() <= 64);
+
+    private static bool BoundsAiDoneStep(AiDoneStep value) => (value.SessionId.EnumerateRunes().Count() >= 1 && value.SessionId.EnumerateRunes().Count() <= 64) && (value.Kind.EnumerateRunes().Count() >= 1 && value.Kind.EnumerateRunes().Count() <= 16) && (value.Text.EnumerateRunes().Count() <= 65536);
 }

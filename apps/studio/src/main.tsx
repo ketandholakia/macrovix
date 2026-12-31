@@ -13,6 +13,7 @@ import { ModelRegistry, VBA_LANGUAGE_CONFIG, VBA_MONARCH_LANGUAGE } from "./edit
 import { LanguageProviders } from "./language-providers";
 import type { RenameImpactResult } from "../../../packages/protocol/src/language.generated";
 import { AiPanel } from "./ai/AiPanel";
+import { createAiClient } from "./ai/client";
 import { DiffView } from "./ai/DiffView";
 import { AiController } from "./ai/model";
 import { ApiBrowserPanel } from "./api-browser-panel";
@@ -41,8 +42,8 @@ const adapter = import.meta.env.VITE_MOCK_WORKBENCH === "1"
   ? new MockWorkbenchAdapter()
   : new ProductionWorkbenchAdapter();
 
-// No AI commands exist until the T6-08 permission gate, so there is no client.
-const aiController = new AiController(undefined);
+// The only provider is the offline mock; Rust owns every AI decision.
+const aiController = new AiController(createAiClient());
 
 type DirEntries = { relativePath: string; isDirectory: boolean }[];
 
@@ -1489,6 +1490,8 @@ function Workbench() {
             DiffView={DiffView}
             hasUnsavedChanges={(path) =>
               tabs.some((tab) => tab.dirty && tab.relativePath.toLowerCase() === path.toLowerCase())}
+            projectId={adapter instanceof ProductionWorkbenchAdapter ? adapter.currentProjectId : undefined}
+            openFile={activeTab?.relativePath}
           />
         )}
         {view === "forms" && (

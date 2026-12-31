@@ -269,6 +269,12 @@ fn main() {
             "debug_session_start",
             "debug_session_step",
             "batch_run",
+            "ai_context_preview",
+            "ai_context_decide",
+            "ai_tool_decide",
+            "ai_proposal_decide",
+            "ai_proposal_apply",
+            "ai_cancel",
         ]),
     ))
     .expect("Studio Tauri build configuration");

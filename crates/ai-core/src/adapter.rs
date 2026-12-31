@@ -10,6 +10,26 @@ use crate::error::AiProviderError;
 use macrovix_protocol::ai::{AiStreamEvent, ProviderKind};
 use std::sync::atomic::AtomicBool;
 
+impl<A: ProviderAdapter + ?Sized> ProviderAdapter for Box<A> {
+    fn kind(&self) -> ProviderKind {
+        (**self).kind()
+    }
+
+    fn provenance(&self) -> &'static str {
+        (**self).provenance()
+    }
+
+    fn stream(
+        &self,
+        request: &AiCompletionRequest,
+        budget: &mut AiBudget,
+        cancel: &AtomicBool,
+        sink: &mut dyn FnMut(AiStreamEvent),
+    ) -> Result<AiStreamSummary, AiProviderError> {
+        (**self).stream(request, budget, cancel, sink)
+    }
+}
+
 pub trait ProviderAdapter {
     /// The provider kind this adapter serves.
     fn kind(&self) -> ProviderKind;

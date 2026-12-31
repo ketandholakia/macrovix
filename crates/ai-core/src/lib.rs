@@ -17,7 +17,9 @@ pub mod error;
 pub mod mock;
 pub mod proposals;
 pub mod redaction;
+pub mod session;
 pub mod settings;
+mod studio_tools;
 pub mod tools;
 
 pub use adapter::ProviderAdapter;
@@ -40,10 +42,11 @@ pub use proposals::{
     ProposalError, ProposalStore, Review,
 };
 pub use redaction::{PROVIDER_SECRET_NAMES, RedactingAdapter, Redactor};
+pub use session::{AiSession, BoxedAdapter, MAX_CONTEXT_FILES, SessionError, Step};
 pub use settings::{AiSettings, EndpointSettings, MAX_SETTINGS_BYTES, SettingsError};
 pub use tools::{
-    AgentRun, AuditLog, Gates, MAX_AGENT_TURNS, MAX_AUDIT_RECORDS, Refusal, StopReason,
-    ToolFailure, ToolHost, ToolOutcome, decide, run_agent_loop,
+    Advance, AgentRun, AgentRunner, AuditLog, Gates, MAX_AGENT_TURNS, MAX_AUDIT_RECORDS, Refusal,
+    StopReason, ToolFailure, ToolHost, ToolOutcome, decide, run_agent_loop,
 };
 
 #[cfg(test)]
@@ -54,5 +57,7 @@ mod context_tests;
 mod proposal_tests;
 #[cfg(test)]
 mod secret_tests;
+#[cfg(test)]
+mod session_tests;
 #[cfg(test)]
 mod tool_tests;

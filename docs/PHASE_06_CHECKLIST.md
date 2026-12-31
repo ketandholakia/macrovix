@@ -1,6 +1,6 @@
 # Phase 6 — AI checklist (provider adapters, context, tools, diff approval)
 
-Status: **IN PROGRESS — T6-01..T6-07 delivered** (plan approved 2026-12-29, operator Gate 1; [ADR-017](adr/ADR-017.md) accepted). Implementation (`T6-01` onward) requires a separate operator go. Active production ACL is exactly **50** (main-window only); all four production dispatch gates remain `false`; native gates `NQ-03b`/`NQ-07`/`NQ-08` remain open ([ADR-044](adr/ADR-044.md)).
+Status: **IN PROGRESS — T6-01..T6-08 delivered** (plan approved 2026-12-29, operator Gate 1; [ADR-017](adr/ADR-017.md) accepted). Implementation (`T6-01` onward) requires a separate operator go. Active production ACL is exactly **56** (main-window only); all four production dispatch gates remain `false`; native gates `NQ-03b`/`NQ-07`/`NQ-08` remain open ([ADR-044](adr/ADR-044.md)).
 
 ## Planning deliverables
 
@@ -18,7 +18,7 @@ Status: **IN PROGRESS — T6-01..T6-07 delivered** (plan approved 2026-12-29, op
 - [x] T6-05 Tool policy registry + mock provider loop (2026-12-31, [ADR-056](adr/ADR-056.md)): deny-by-default policy, per-call approval, bounded audit and agent loop in `crates/ai-core`, tested with the mock provider and a fake tool host. `cargo fmt --check` and workspace clippy (`-D warnings`) clean; `macrovix-ai-core` **29/29**. No real tool is wired up. No new external dependency, contract, ACL change or migration. Full `verify.ps1` not run for this slice.
 - [x] T6-06 Diff proposal pipeline (revision-token-bound proposals, Monaco review, apply only via two-gated mutation flows). Backend delivered 2026-12-31 ([ADR-057](adr/ADR-057.md)): propose, review, apply in `crates/ai-core`, with the `RevisionToken` contract corrected to the workbench token. `cargo test --workspace` **420/420**, clippy, fmt, `pnpm lint`/`typecheck`/`test` and C# and schema contract checks pass. Monaco review added with `T6-07`; reachable in the app after `T6-08`.
 - [x] T6-07 Studio AI panel (2026-12-31, [ADR-058](adr/ADR-058.md)): AI view with modes, outbound-context consent, tool approval, diff review and unavailable state. No backend client until `T6-08`, so the app shows AI as unavailable.
-- [ ] T6-08 Tauri commands & permission-diff gate (`ai_commands.rs`, ACL increment proposal, migration `0017_ai_history.sql`) — **separate ACL/migration approval**.
+- [x] T6-08 Tauri commands & permission-diff gate (`ai_commands.rs`, ACL increment proposal, migration `0017_ai_history.sql`) — **separate ACL/migration approval**. Approved and delivered 2026-12-31 ([ADR-059](adr/ADR-059.md)); offline mock only.
 - [ ] T6-09 Permission & privacy test suite + real-window acceptance (positive/failure/denied/unsupported/injection, egress-disabled and secrets-redaction proofs).
 - [ ] T6-10 Full regression, `verify.ps1`, clean-checkout, exit review + closure ADR.
 

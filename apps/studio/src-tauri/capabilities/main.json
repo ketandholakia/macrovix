@@ -54,6 +54,12 @@
                         "allow-debug-external-start",
                         "allow-debug-external-command",
                         "allow-debug-external-resolve-recovery",
-                        "allow-batch-external-run"
+                        "allow-batch-external-run",
+                        "allow-ai-context-preview",
+                        "allow-ai-context-decide",
+                        "allow-ai-tool-decide",
+                        "allow-ai-proposal-decide",
+                        "allow-ai-proposal-apply",
+                        "allow-ai-cancel"
                     ]
 }

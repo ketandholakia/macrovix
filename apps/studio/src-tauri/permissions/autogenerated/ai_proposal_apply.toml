@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ai-proposal-apply"
+description = "Enables the ai_proposal_apply command without any pre-configured scope."
+commands.allow = ["ai_proposal_apply"]
+
+[[permission]]
+identifier = "deny-ai-proposal-apply"
+description = "Denies the ai_proposal_apply command without any pre-configured scope."
+commands.deny = ["ai_proposal_apply"]

@@ -25,11 +25,18 @@ export type AiStep =
   | { readonly kind: "context"; readonly preview: ContextPreview }
   | { readonly kind: "tool"; readonly call: AiToolCall; readonly arguments: string }
   | { readonly kind: "diff"; readonly review: DiffReview }
-  | { readonly kind: "done"; readonly text: string };
+  | { readonly kind: "done"; readonly text: string; readonly simulated: boolean };
 
-/** Implemented over Tauri commands once they are approved (T6-08). */
+/** What the operator chose to include besides the request. */
+export interface AiScope {
+  readonly projectId: string;
+  /** Saved project files, by project-relative path. */
+  readonly paths: readonly string[];
+  readonly includeGitDiff: boolean;
+}
+
 export interface AiClient {
-  start(request: { mode: AiMode; prompt: string }): Promise<AiStep>;
+  start(request: AiScope & { mode: AiMode; prompt: string }): Promise<AiStep>;
   decideContext(digest: string, decision: ConsentDecision): Promise<AiStep>;
   decideTool(toolCallId: string, decision: ConsentDecision): Promise<AiStep>;
   decideProposal(proposalId: string, digest: string, decision: ConsentDecision): Promise<void>;
@@ -44,7 +51,7 @@ export type AiState =
   | { readonly phase: "context"; readonly preview: ContextPreview; readonly prompt: string }
   | { readonly phase: "tool"; readonly call: AiToolCall; readonly arguments: string }
   | { readonly phase: "diff"; readonly review: DiffReview; readonly approved: boolean }
-  | { readonly phase: "done"; readonly text: string }
+  | { readonly phase: "done"; readonly text: string; readonly simulated: boolean }
   | { readonly phase: "error"; readonly message: string };
 
 /** A backend answer that does not match the contract is never displayed. */
@@ -79,13 +86,13 @@ export class AiController {
     return () => this.#listeners.delete(listener);
   };
 
-  async start(mode: AiMode, prompt: string): Promise<void> {
+  async start(mode: AiMode, prompt: string, scope: AiScope): Promise<void> {
     const { phase } = this.#state;
     if (phase !== "idle" && phase !== "done" && phase !== "error") return;
     const bytes = new TextEncoder().encode(prompt).length;
     if (!prompt.trim() || bytes > MAX_PROMPT_BYTES) return;
     this.#prompt = prompt;
-    await this.#run("Collecting context…", true, (client) => client.start({ mode, prompt }));
+    await this.#run("Collecting context…", true, (client) => client.start({ ...scope, mode, prompt }));
   }
 
   async decideContext(decision: ConsentDecision): Promise<void> {
@@ -146,7 +153,7 @@ export class AiController {
       if (step.kind === "context") this.#set({ phase: "context", preview: step.preview, prompt: this.#prompt });
       else if (step.kind === "tool") this.#set({ phase: "tool", call: step.call, arguments: step.arguments });
       else if (step.kind === "diff") this.#set({ phase: "diff", review: step.review, approved: false });
-      else this.#set({ phase: "done", text: step.text });
+      else this.#set({ phase: "done", text: step.text, simulated: step.simulated });
     } catch (error) {
       this.#fail(current, error);
     }
@@ -167,6 +174,8 @@ export class AiController {
     if (current !== this.#generation) return;
     const message = typeof error === "string" ? error : error instanceof Error ? error.message : "The AI request failed.";
     this.#set({ phase: "error", message });
+    // The backend may still hold the failed request; release it.
+    void this.client?.cancel().catch(() => undefined);
   }
 
   #set(state: AiState): void {

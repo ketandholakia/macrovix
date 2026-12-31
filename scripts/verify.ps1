@@ -42,6 +42,7 @@ try {
     # Mock-connected UI verification needs the debug build and the .NET mock bridge.
     Invoke-Check cargo @('build', '--locked', '-p', 'macrovix-studio')
     Invoke-Check node @('apps/studio/e2e/desktop-mock.mjs')
+    Invoke-Check node @('apps/studio/e2e/desktop-ai.mjs')
 
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
     $location = & $vswhere -products Microsoft.VisualStudio.Product.BuildTools `

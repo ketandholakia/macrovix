@@ -20,15 +20,22 @@ export function AiPanel({
   controller,
   DiffView,
   hasUnsavedChanges,
+  projectId,
+  openFile,
 }: {
   controller: AiController;
   DiffView: ComponentType<DiffViewProps>;
   /** True when an open editor holds unsaved text for this workspace path. */
   hasUnsavedChanges: (relativePath: string) => boolean;
+  projectId: string | undefined;
+  /** Project-relative path of the file in the active editor. */
+  openFile: string | undefined;
 }) {
   const state = useSyncExternalStore(controller.subscribe, controller.getState, controller.getState);
   const [mode, setMode] = useState<AiMode>("ask");
   const [prompt, setPrompt] = useState("");
+  const [includeFile, setIncludeFile] = useState(false);
+  const [includeDiff, setIncludeDiff] = useState(false);
 
   if (state.phase === "unavailable") {
     return (
@@ -47,11 +54,16 @@ export function AiPanel({
   return (
     <div className="sidebar-section ai-panel">
       <h3>AI</h3>
-      {canStart && (
+      {!projectId && <p className="metadata-state">Open a project to use AI.</p>}
+      {canStart && projectId && (
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            void controller.start(mode, prompt);
+            void controller.start(mode, prompt, {
+              projectId,
+              paths: includeFile && openFile ? [openFile] : [],
+              includeGitDiff: includeDiff,
+            });
           }}
         >
           <label>
@@ -65,12 +77,27 @@ export function AiPanel({
             Request
             <textarea rows={5} value={prompt} onChange={(event) => setPrompt(event.currentTarget.value)} />
           </label>
+          {openFile && (
+            <label className="ai-check">
+              <input type="checkbox" checked={includeFile} onChange={(event) => setIncludeFile(event.currentTarget.checked)} />
+              Include {openFile} (saved version)
+            </label>
+          )}
+          <label className="ai-check">
+            <input type="checkbox" checked={includeDiff} onChange={(event) => setIncludeDiff(event.currentTarget.checked)} />
+            Include Git diff
+          </label>
           {tooLong && <p role="alert">The request is too long (limit {MAX_PROMPT_BYTES} bytes).</p>}
           <button type="submit" disabled={!prompt.trim() || tooLong}>Preview what would be sent</button>
         </form>
       )}
       {state.phase === "idle" && state.notice && <p role="status">{state.notice}</p>}
-      {state.phase === "done" && <pre className="ai-text" role="status">{state.text}</pre>}
+      {state.phase === "done" && (
+        <section role="status">
+          {state.simulated && <p><strong>Simulated</strong> — no AI model is connected.</p>}
+          <pre className="ai-text">{state.text}</pre>
+        </section>
+      )}
       {state.phase === "error" && <p role="alert">{state.message}</p>}
       {state.phase === "working" && (
         <>

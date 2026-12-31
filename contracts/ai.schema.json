@@ -178,7 +178,19 @@
       },
       "required": ["proposalId", "sessionId", "targetPath", "baseRevisionToken", "hunks", "summary", "status"],
       "additionalProperties": false
-    }
+    },
+    "AiContextFile": {"type":"object","properties":{"path":{"type":"string","minLength":1,"maxLength":260}},"required":["path"],"additionalProperties":false},
+    "AiContextPreviewRequest": {"type":"object","properties":{"schemaVersion":{"type":"integer","minimum":1,"maximum":1},"projectId":{"type":"string","minLength":1,"maxLength":64},"mode":{"$ref":"#/$defs/AiMode"},"prompt":{"type":"string","minLength":1,"maxLength":16384},"files":{"type":"array","maxItems":16,"items":{"$ref":"#/$defs/AiContextFile"}},"includeGitDiff":{"type":"boolean"}},"required":["schemaVersion","projectId","mode","prompt","files","includeGitDiff"],"additionalProperties":false},
+    "AiContextDecisionRequest": {"type":"object","properties":{"sessionId":{"$ref":"#/$defs/AiIdentifier"},"digest":{"type":"string","minLength":64,"maxLength":64},"decision":{"$ref":"#/$defs/ConsentDecision"}},"required":["sessionId","digest","decision"],"additionalProperties":false},
+    "AiToolDecisionRequest": {"type":"object","properties":{"sessionId":{"$ref":"#/$defs/AiIdentifier"},"toolCallId":{"$ref":"#/$defs/AiIdentifier"},"decision":{"$ref":"#/$defs/ConsentDecision"}},"required":["sessionId","toolCallId","decision"],"additionalProperties":false},
+    "AiProposalDecisionRequest": {"type":"object","properties":{"sessionId":{"$ref":"#/$defs/AiIdentifier"},"proposalId":{"$ref":"#/$defs/AiIdentifier"},"digest":{"type":"string","minLength":64,"maxLength":64},"decision":{"$ref":"#/$defs/ConsentDecision"}},"required":["sessionId","proposalId","digest","decision"],"additionalProperties":false},
+    "AiProposalApplyRequest": {"type":"object","properties":{"sessionId":{"$ref":"#/$defs/AiIdentifier"},"proposalId":{"$ref":"#/$defs/AiIdentifier"}},"required":["sessionId","proposalId"],"additionalProperties":false},
+    "AiCancelRequest": {"type":"object","properties":{"sessionId":{"type":"string","minLength":0,"maxLength":64}},"required":["sessionId"],"additionalProperties":false},
+    "AiContextEntry": {"type":"object","properties":{"item":{"$ref":"#/$defs/ContextItem"},"content":{"type":"string","minLength":0,"maxLength":65536}},"required":["item","content"],"additionalProperties":false},
+    "AiContextStep": {"type":"object","properties":{"sessionId":{"$ref":"#/$defs/AiIdentifier"},"kind":{"type":"string","minLength":1,"maxLength":16},"digest":{"type":"string","minLength":64,"maxLength":64},"pack":{"$ref":"#/$defs/ContextPack"},"entries":{"type":"array","maxItems":128,"items":{"$ref":"#/$defs/AiContextEntry"}}},"required":["sessionId","kind","digest","pack","entries"],"additionalProperties":false},
+    "AiToolStep": {"type":"object","properties":{"sessionId":{"$ref":"#/$defs/AiIdentifier"},"kind":{"type":"string","minLength":1,"maxLength":16},"call":{"$ref":"#/$defs/AiToolCall"},"arguments":{"type":"string","minLength":0,"maxLength":2048}},"required":["sessionId","kind","call","arguments"],"additionalProperties":false},
+    "AiDiffStep": {"type":"object","properties":{"sessionId":{"$ref":"#/$defs/AiIdentifier"},"kind":{"type":"string","minLength":1,"maxLength":16},"proposal":{"$ref":"#/$defs/AiDiffProposal"},"before":{"type":"string","minLength":0,"maxLength":1048576},"after":{"type":"string","minLength":0,"maxLength":1048576},"digest":{"type":"string","minLength":64,"maxLength":64}},"required":["sessionId","kind","proposal","before","after","digest"],"additionalProperties":false},
+    "AiDoneStep": {"type":"object","properties":{"sessionId":{"$ref":"#/$defs/AiIdentifier"},"kind":{"type":"string","minLength":1,"maxLength":16},"text":{"type":"string","minLength":0,"maxLength":65536},"simulated":{"type":"boolean"}},"required":["sessionId","kind","text","simulated"],"additionalProperties":false}
   },
   "x-types": [
     "AiIdentifier",
@@ -200,6 +212,18 @@
     "RevisionToken",
     "AiDiffProposalStatus",
     "AiDiffHunk",
-    "AiDiffProposal"
+    "AiDiffProposal",
+    "AiContextFile",
+    "AiContextPreviewRequest",
+    "AiContextDecisionRequest",
+    "AiToolDecisionRequest",
+    "AiProposalDecisionRequest",
+    "AiProposalApplyRequest",
+    "AiCancelRequest",
+    "AiContextEntry",
+    "AiContextStep",
+    "AiToolStep",
+    "AiDiffStep",
+    "AiDoneStep"
   ]
 }
