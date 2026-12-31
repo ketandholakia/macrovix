@@ -33,6 +33,7 @@ fn provider_output_echoing_a_key_is_scrubbed_everywhere() {
                 tool_call_id: "tc_1".to_string(),
                 name: AiToolName::ReadSearch,
                 arguments_digest: KEY.to_string(),
+                arguments: String::new(),
             }),
             structured_payload: Some(format!("{{\"k\":\"{KEY}\"}}")),
         }]),

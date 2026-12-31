@@ -254,6 +254,8 @@ impl<A: ProviderAdapter> ProviderAdapter for RedactingAdapter<A> {
         for call in &mut summary.declared_tool_calls {
             call.tool_call_id = self.redactor.scrub(&call.tool_call_id);
             call.arguments_digest = self.redactor.scrub(&call.arguments_digest);
+            // A scrubbed argument no longer matches its digest, so it is never run.
+            call.arguments = self.redactor.scrub(&call.arguments);
         }
         Ok(summary)
     }

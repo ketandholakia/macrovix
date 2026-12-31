@@ -27,6 +27,7 @@ fn scripted_turn_streams_text_tool_and_done_through_detection() {
             tool_call_id: "tc_1".to_string(),
             name: AiToolName::ProposePatch,
             arguments_digest: "digest-1".to_string(),
+            arguments: String::new(),
         }),
         structured_payload: None,
     }]);
@@ -190,6 +191,7 @@ fn budget_exhaustion_is_deterministic_per_dimension() {
             tool_call_id: "tc_1".to_string(),
             name: AiToolName::ReadSearch,
             arguments_digest: "d".to_string(),
+            arguments: String::new(),
         }),
         structured_payload: None,
     }]);

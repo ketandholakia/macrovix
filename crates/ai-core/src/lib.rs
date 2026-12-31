@@ -17,6 +17,7 @@ pub mod error;
 pub mod mock;
 pub mod redaction;
 pub mod settings;
+pub mod tools;
 
 pub use adapter::ProviderAdapter;
 pub use budget::{AiBudget, DEFAULT_MAX_EVENTS, DEFAULT_MAX_STREAM_BYTES, DEFAULT_MAX_TOOL_CALLS};
@@ -25,8 +26,8 @@ pub use context::{
     MAX_PACK_BYTES, OutboundPreview, Sensitivity, is_sensitive_path,
 };
 pub use detection::{
-    MAX_FRAME_BYTES, MAX_STRUCTURED_BYTES, MAX_TEXT_DELTA_BYTES, ProviderFrame, frame_to_event,
-    parse_provider_frame, tool_name_wire,
+    MAX_ARGUMENTS_BYTES, MAX_FRAME_BYTES, MAX_STRUCTURED_BYTES, MAX_TEXT_DELTA_BYTES,
+    ProviderFrame, frame_to_event, parse_provider_frame, tool_name_wire,
 };
 pub use envelope::{
     AiCompletionRequest, AiStreamSummary, DeclaredToolCall, MAX_PROMPT_BYTES, event_payload_bytes,
@@ -35,6 +36,10 @@ pub use error::AiProviderError;
 pub use mock::{MOCK_PROVENANCE, MockProviderAdapter, MockToolCallSpec, MockTurn};
 pub use redaction::{PROVIDER_SECRET_NAMES, RedactingAdapter, Redactor};
 pub use settings::{AiSettings, EndpointSettings, MAX_SETTINGS_BYTES, SettingsError};
+pub use tools::{
+    AgentRun, AuditLog, Gates, MAX_AGENT_TURNS, MAX_AUDIT_RECORDS, Refusal, StopReason,
+    ToolFailure, ToolHost, ToolOutcome, decide, run_agent_loop,
+};
 
 #[cfg(test)]
 mod ai_tests;
@@ -42,3 +47,5 @@ mod ai_tests;
 mod context_tests;
 #[cfg(test)]
 mod secret_tests;
+#[cfg(test)]
+mod tool_tests;

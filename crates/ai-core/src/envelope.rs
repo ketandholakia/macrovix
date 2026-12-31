@@ -69,6 +69,7 @@ pub struct DeclaredToolCall {
     pub name: AiToolName,
     pub name_wire: String,
     pub arguments_digest: String,
+    pub arguments: String,
 }
 
 /// Deterministic outcome of one provider stream.

@@ -20,6 +20,7 @@ pub struct MockToolCallSpec {
     pub tool_call_id: String,
     pub name: macrovix_protocol::ai::AiToolName,
     pub arguments_digest: String,
+    pub arguments: String,
 }
 
 /// One deterministic scripted turn: text chunks, an optional tool call, and
@@ -49,6 +50,7 @@ impl MockTurn {
                     "toolCallId": tool_call.tool_call_id,
                     "name": crate::detection::tool_name_wire(&tool_call.name),
                     "argumentsDigest": tool_call.arguments_digest,
+                    "arguments": tool_call.arguments,
                 })
                 .to_string()
                 .into_bytes(),

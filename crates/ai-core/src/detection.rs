@@ -7,6 +7,7 @@
 use crate::envelope::DeclaredToolCall;
 use crate::error::AiProviderError;
 use macrovix_protocol::ai::{AiStreamEvent, AiStreamEventKind, AiToolName};
+use macrovix_workbench::sha256_hex;
 use serde_json::Value;
 
 /// Maximum bytes of one provider frame.
@@ -20,6 +21,8 @@ pub const MAX_TOOL_CALL_ID_BYTES: usize = 64;
 pub const MAX_TOOL_NAME_BYTES: usize = 64;
 pub const MAX_DIGEST_BYTES: usize = 128;
 pub const MAX_ERROR_CODE_BYTES: usize = 64;
+/// Arguments ride the frame so the operator can see what they approve.
+pub const MAX_ARGUMENTS_BYTES: usize = 2048;
 /// Contract cap for `AiStreamEvent.sequence`.
 pub const MAX_SEQUENCE: u32 = 100000;
 
@@ -33,6 +36,7 @@ pub enum ProviderFrame {
         tool_call_id: String,
         name: AiToolName,
         arguments_digest: String,
+        arguments: String,
     },
     StructuredOutput {
         payload: String,
@@ -107,10 +111,27 @@ pub fn parse_provider_frame(raw: &[u8]) -> Result<ProviderFrame, AiProviderError
                     "arguments digest exceeds the 128-byte limit",
                 ));
             }
+            let arguments = match object.get("arguments") {
+                None => "",
+                Some(value) => value.as_str().ok_or(AiProviderError::MalformedFrame(
+                    "tool call arguments must be a string",
+                ))?,
+            };
+            if arguments.len() > MAX_ARGUMENTS_BYTES {
+                return Err(AiProviderError::MalformedFrame(
+                    "tool call arguments exceed the 2048-byte limit",
+                ));
+            }
+            if !arguments.is_empty() && sha256_hex(arguments.as_bytes()) != arguments_digest {
+                return Err(AiProviderError::MalformedFrame(
+                    "arguments digest does not match the arguments",
+                ));
+            }
             Ok(ProviderFrame::ToolCall {
                 tool_call_id: tool_call_id.to_string(),
                 name,
                 arguments_digest: arguments_digest.to_string(),
+                arguments: arguments.to_string(),
             })
         }
         "structured" => {
@@ -176,6 +197,7 @@ pub fn frame_to_event(frame: ProviderFrame, session_id: &str, sequence: u32) -> 
                 tool_call_id,
                 name,
                 arguments_digest,
+                ..
             } => (
                 AiStreamEventKind::ToolCall,
                 String::new(),
@@ -227,11 +249,13 @@ pub fn declared_tool_call(frame: &ProviderFrame) -> Option<DeclaredToolCall> {
             tool_call_id,
             name,
             arguments_digest,
+            arguments,
         } => Some(DeclaredToolCall {
             tool_call_id: tool_call_id.clone(),
             name: *name,
             name_wire: tool_name_wire(name),
             arguments_digest: arguments_digest.clone(),
+            arguments: arguments.clone(),
         }),
         _ => None,
     }
