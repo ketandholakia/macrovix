@@ -61,6 +61,7 @@ export interface EditorTab {
 
 export type ActivityView =
   | "explorer"
+  | "ai"
   | "search"
   | "settings"
   | "welcome"

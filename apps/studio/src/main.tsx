@@ -12,6 +12,9 @@ import { ProductionWorkbenchAdapter, type WorkbenchLayoutState } from "./workben
 import { ModelRegistry, VBA_LANGUAGE_CONFIG, VBA_MONARCH_LANGUAGE } from "./editor";
 import { LanguageProviders } from "./language-providers";
 import type { RenameImpactResult } from "../../../packages/protocol/src/language.generated";
+import { AiPanel } from "./ai/AiPanel";
+import { DiffView } from "./ai/DiffView";
+import { AiController } from "./ai/model";
 import { ApiBrowserPanel } from "./api-browser-panel";
 import { ExecutionPanel } from "./execution/ExecutionPanel";
 import { FormDesignerPanel } from "./form-designer/FormDesignerPanel";
@@ -37,6 +40,9 @@ monaco.languages.setMonarchTokensProvider("vba", VBA_MONARCH_LANGUAGE);
 const adapter = import.meta.env.VITE_MOCK_WORKBENCH === "1"
   ? new MockWorkbenchAdapter()
   : new ProductionWorkbenchAdapter();
+
+// No AI commands exist until the T6-08 permission gate, so there is no client.
+const aiController = new AiController(undefined);
 
 type DirEntries = { relativePath: string; isDirectory: boolean }[];
 
@@ -1339,6 +1345,7 @@ function Workbench() {
         <button aria-label="Workflows" title="Visual Workflow Designer" aria-current={view === "workflows" ? "page" : undefined} onClick={() => setView("workflows")}>Flow</button>
         <button aria-label="Run" title="Run, Batch & Debug (Mock / Offline)" aria-current={view === "execution" ? "page" : undefined} onClick={() => setView("execution")}>Run</button>
         <button aria-label="Git" title="Read-only Git inspection" aria-current={view === "git" ? "page" : undefined} onClick={() => setView("git")}>Git</button>
+        <button aria-label="AI" title="AI assistant" aria-current={view === "ai" ? "page" : undefined} onClick={() => setView("ai")}>AI</button>
         <button aria-label="Recovery" title="Recovery" aria-current={view === "recovery" ? "page" : undefined} onClick={() => setView("recovery")}>⚑</button>
         <button aria-label="Settings" title="Settings" aria-current={view === "settings" ? "page" : undefined} onClick={() => setView("settings")}>⚙</button>
         <button aria-label="Welcome" title="Welcome" aria-current={view === "welcome" ? "page" : undefined} onClick={() => setView("welcome")}>⌂</button>
@@ -1476,6 +1483,14 @@ function Workbench() {
           </div>
         )}
         {view === "api" && <ApiBrowserPanel state={metadataState} />}
+        {view === "ai" && (
+          <AiPanel
+            controller={aiController}
+            DiffView={DiffView}
+            hasUnsavedChanges={(path) =>
+              tabs.some((tab) => tab.dirty && tab.relativePath.toLowerCase() === path.toLowerCase())}
+          />
+        )}
         {view === "forms" && (
           <FormDesignerPanel
             projectId={adapter instanceof ProductionWorkbenchAdapter ? adapter.currentProjectId : undefined}

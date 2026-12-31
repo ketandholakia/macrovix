@@ -287,3 +287,26 @@ footer {
   border-top: 1px solid ButtonBorder;
   font-size: 0.85rem;
 }
+.ai-panel { overflow: auto; }
+.ai-panel form, .ai-panel section { display: flex; flex-direction: column; gap: 0.5rem; }
+.ai-panel select, .ai-panel textarea { width: 100%; font: inherit; }
+.ai-hint { margin: 0; opacity: 0.75; }
+.ai-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 14rem; overflow: auto; margin: 0.3rem 0; }
+.ai-actions { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+/* Shared by the save-conflict and AI proposal dialogs. */
+.conflict-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  width: min(1100px, 92vw);
+  max-height: calc(100vh - 8rem);
+  overflow: auto;
+  padding: 0.8rem 1rem;
+  background: Canvas;
+  color: CanvasText;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+}
+.conflict-dialog h4, .conflict-dialog p { margin: 0; }
+.conflict-diff { height: min(26rem, 55vh); flex: none; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); }
+.conflict-actions { display: flex; gap: 0.3rem; }
