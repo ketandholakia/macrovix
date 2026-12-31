@@ -54,6 +54,35 @@ impl Redactor {
         clean
     }
 
+    /// For outbound context: vaulted values, private key blocks, recognisable
+    /// tokens, assigned credentials and user profile names. Returns the text and
+    /// whether anything changed. Pattern matching cannot find every secret, so
+    /// the operator preview remains the final check.
+    pub fn for_context(&self, text: &str) -> (String, bool) {
+        let scrubbed = self.scrub(text);
+        let mut clean = String::with_capacity(scrubbed.len());
+        let mut in_key_block = false;
+        for line in scrubbed.split_inclusive('\n') {
+            let body = line.trim_end_matches(['\r', '\n']);
+            let ending = &line[body.len()..];
+            if in_key_block {
+                in_key_block = !(body.contains("-----END") && body.contains("PRIVATE KEY"));
+                continue;
+            }
+            if body.contains("-----BEGIN") && body.contains("PRIVATE KEY") {
+                in_key_block = !body.contains("-----END");
+                clean.push_str(MARK);
+            } else {
+                clean.push_str(&redact_profile_names(&redact_assignment(&redact_tokens(
+                    body,
+                ))));
+            }
+            clean.push_str(ending);
+        }
+        let changed = clean != text;
+        (clean, changed)
+    }
+
     /// For audit and log lines: vaulted values, then the shared diagnostic
     /// rules for tokens, paths and long opaque strings.
     pub fn for_audit(&self, text: &str) -> String {
@@ -63,6 +92,115 @@ impl Redactor {
     fn scrub_bounded(&self, text: &str, max_chars: usize) -> String {
         self.scrub(text).chars().take(max_chars).collect()
     }
+}
+
+const TOKEN_PREFIXES: [&str; 8] = [
+    "sk-",
+    "ghp_",
+    "gho_",
+    "ghs_",
+    "github_pat_",
+    "xoxb-",
+    "AKIA",
+    "eyJ",
+];
+const CREDENTIAL_WORDS: [&str; 9] = [
+    "password",
+    "passwd",
+    "pwd",
+    "secret",
+    "apikey",
+    "api_key",
+    "api-key",
+    "token",
+    "authorization",
+];
+
+/// Replaces long words with a well-known credential prefix, and bearer values.
+fn redact_tokens(line: &str) -> String {
+    let mut clean = String::with_capacity(line.len());
+    let mut bearer = false;
+    let is_token = |c: char| c.is_ascii_alphanumeric() || "-_.+/=".contains(c);
+    let mut rest = line;
+    while !rest.is_empty() {
+        let start = rest.find(is_token).unwrap_or(rest.len());
+        clean.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let end = rest.find(|c| !is_token(c)).unwrap_or(rest.len());
+        let (word, tail) = rest.split_at(end);
+        let secret = (bearer && word.len() >= 8)
+            || (word.len() >= 16 && TOKEN_PREFIXES.iter().any(|p| word.starts_with(p)));
+        clean.push_str(if secret { MARK } else { word });
+        bearer = word.eq_ignore_ascii_case("bearer");
+        rest = tail;
+    }
+    clean
+}
+
+/// Hides the value in `password = "..."`, `"apiKey": "..."`, `API_KEY=...` and
+/// `Pwd=...;`, for every occurrence on the line. Unquoted values need a digit,
+/// so `token = NextToken()` survives.
+fn redact_assignment(line: &str) -> String {
+    let mut clean = line.to_string();
+    let mut from = 0;
+    loop {
+        // ASCII lower-casing keeps byte offsets valid.
+        let lower = clean.to_ascii_lowercase();
+        let Some(keyword) = CREDENTIAL_WORDS
+            .iter()
+            .filter_map(|word| lower[from..].find(word).map(|at| from + at + word.len()))
+            .min()
+        else {
+            return clean;
+        };
+        from = keyword;
+        if let Some((start, length)) = assigned_value(&clean, keyword) {
+            clean.replace_range(start..start + length, MARK);
+            from = start + MARK.len();
+        }
+    }
+}
+
+/// Byte range of a credential-looking value assigned after `keyword`.
+fn assigned_value(line: &str, keyword: usize) -> Option<(usize, usize)> {
+    let mut start = keyword + line[keyword..].find(['=', ':'])? + 1;
+    start += line[start..].len() - line[start..].trim_start_matches(['=', ' ', '\t']).len();
+    let value = &line[start..];
+    let (start, length) = match value.chars().next()? {
+        quote @ ('"' | '\'') => (start + 1, value[1..].find(quote).unwrap_or(value.len() - 1)),
+        _ => {
+            let length = value
+                .find([' ', '\t', ';', ',', '&'])
+                .unwrap_or(value.len());
+            let bare = &value[..length];
+            if bare.len() < 6 || bare.contains('(') || !bare.bytes().any(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            (start, length)
+        }
+    };
+    (length > 0 && &line[start..start + length] != MARK).then_some((start, length))
+}
+
+/// `C:\Users\name\` and `/home/name/` carry the account name.
+fn redact_profile_names(line: &str) -> String {
+    let mut clean = line.to_string();
+    for marker in ["\\Users\\", "\\\\Users\\\\", "/Users/", "/home/"] {
+        let mut from = 0;
+        while let Some(found) = clean[from..].find(marker) {
+            let start = from + found + marker.len();
+            let length = clean[start..]
+                .find(['\\', '/', '"', '\''])
+                .unwrap_or(clean.len() - start);
+            if length > 0 {
+                clean.replace_range(start..start + length, MARK);
+                from = start + MARK.len();
+            } else {
+                from = start;
+            }
+        }
+    }
+    clean
 }
 
 /// Wraps any adapter so redaction cannot be skipped by a caller.

@@ -1967,6 +1967,8 @@ dependencies = [
  "macrovix-platform-core",
  "macrovix-protocol",
  "macrovix-security",
+ "macrovix-vba-language",
+ "macrovix-workbench",
  "serde",
  "serde_json",
 ]

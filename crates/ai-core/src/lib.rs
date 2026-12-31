@@ -10,6 +10,7 @@
 
 pub mod adapter;
 pub mod budget;
+pub mod context;
 pub mod detection;
 pub mod envelope;
 pub mod error;
@@ -19,6 +20,10 @@ pub mod settings;
 
 pub use adapter::ProviderAdapter;
 pub use budget::{AiBudget, DEFAULT_MAX_EVENTS, DEFAULT_MAX_STREAM_BYTES, DEFAULT_MAX_TOOL_CALLS};
+pub use context::{
+    ApprovedContext, ContextBuilder, ContextEntry, ContextError, MAX_CONTEXT_ITEMS, MAX_ITEM_BYTES,
+    MAX_PACK_BYTES, OutboundPreview, Sensitivity, is_sensitive_path,
+};
 pub use detection::{
     MAX_FRAME_BYTES, MAX_STRUCTURED_BYTES, MAX_TEXT_DELTA_BYTES, ProviderFrame, frame_to_event,
     parse_provider_frame, tool_name_wire,
@@ -33,5 +38,7 @@ pub use settings::{AiSettings, EndpointSettings, MAX_SETTINGS_BYTES, SettingsErr
 
 #[cfg(test)]
 mod ai_tests;
+#[cfg(test)]
+mod context_tests;
 #[cfg(test)]
 mod secret_tests;

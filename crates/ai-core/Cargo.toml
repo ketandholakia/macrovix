@@ -8,5 +8,7 @@ rust-version.workspace = true
 macrovix-platform-core = { path = "../platform-core" }
 macrovix-protocol = { path = "../protocol" }
 macrovix-security = { path = "../security" }
+macrovix-vba-language = { path = "../vba-language" }
+macrovix-workbench = { path = "../workbench" }
 serde.workspace = true
 serde_json.workspace = true
