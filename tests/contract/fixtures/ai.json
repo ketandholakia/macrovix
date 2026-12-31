@@ -26,8 +26,8 @@
       "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "accept": false
     },
-    { "type": "RevisionToken", "value": 9007199254740991, "accept": true },
-    { "type": "RevisionToken", "value": 9007199254740992, "accept": false }
+    { "type": "RevisionToken", "value": "mvxrev-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "accept": true },
+    { "type": "RevisionToken", "value": 1, "accept": false }
   ],
   "objects": [
     {
@@ -197,7 +197,7 @@
         "proposalId": "prop_1",
         "sessionId": "ais_1",
         "targetPath": "src/main.bas",
-        "baseRevisionToken": 281474976710655,
+        "baseRevisionToken": "mvxrev-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "hunks": [
           { "startLine": 10, "lineCount": 3, "replacement": "Dim total As Long\ntotal = 42" }
         ],
@@ -212,7 +212,7 @@
         "proposalId": "prop_1",
         "sessionId": "ais_1",
         "targetPath": "src/main.bas",
-        "baseRevisionToken": 9007199254740992,
+        "baseRevisionToken": "mvxrev-abc",
         "hunks": [
           { "startLine": 10, "lineCount": 1, "replacement": "x" }
         ],
@@ -227,7 +227,7 @@
         "proposalId": "prop_1",
         "sessionId": "ais_1",
         "targetPath": "",
-        "baseRevisionToken": 1,
+        "baseRevisionToken": "mvxrev-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "hunks": [
           { "startLine": 1, "lineCount": 1, "replacement": "x" }
         ],
@@ -242,7 +242,7 @@
         "proposalId": "prop_1",
         "sessionId": "ais_1",
         "targetPath": "src/main.bas",
-        "baseRevisionToken": 1,
+        "baseRevisionToken": "mvxrev-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "hunks": [
           { "startLine": 0, "lineCount": 1, "replacement": "x" }
         ],

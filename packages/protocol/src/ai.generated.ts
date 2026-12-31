@@ -167,9 +167,14 @@ export function isAiStreamEvent(value: unknown): value is AiStreamEvent {
   return true;
 }
 
-export type RevisionToken = number;
+export type RevisionToken = string;
 export function isRevisionToken(value: unknown): value is RevisionToken {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 9007199254740991;
+  if (typeof value !== "string") return false;
+  // JSON Schema string lengths count code points, not UTF-16 units.
+  const length = [...value].length;
+  if (length < 71 || length > 71) return false;
+  if (!value.startsWith("mvxrev-")) return false;
+  return [...value.slice("mvxrev-".length)].every((character) => "0123456789abcdef".includes(character));
 }
 
 export type AiDiffProposalStatus = "proposed" | "underReview" | "approved" | "rejected" | "applied" | "expired" | "conflict";

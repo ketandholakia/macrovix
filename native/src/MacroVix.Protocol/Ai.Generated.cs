@@ -315,7 +315,7 @@ public sealed record AiDiffProposal
     public required string TargetPath { get; init; }
 
     [JsonPropertyName("baseRevisionToken")]
-    public required ulong BaseRevisionToken { get; init; }
+    public required string BaseRevisionToken { get; init; }
 
     [JsonPropertyName("hunks")]
     public required IReadOnlyList<AiDiffHunk> Hunks { get; init; }
@@ -375,7 +375,7 @@ public static class AiTypes
             "AiToolCall" => Try<AiToolCall>(value, BoundsAiToolCall),
             "AiStreamEventKind" => CheckAiStreamEventKind(value),
             "AiStreamEvent" => Try<AiStreamEvent>(value, BoundsAiStreamEvent),
-            "RevisionToken" => CheckRevisionToken(value),
+            "RevisionToken" => CheckRevisionToken(ref value),
             "AiDiffProposalStatus" => CheckAiDiffProposalStatus(value),
             "AiDiffHunk" => Try<AiDiffHunk>(value, BoundsAiDiffHunk),
             "AiDiffProposal" => Try<AiDiffProposal>(value, BoundsAiDiffProposal),
@@ -540,10 +540,14 @@ public static class AiTypes
         return true;
     }
 
-    private static bool CheckRevisionToken(JsonElement value)
+    private static bool CheckRevisionToken(ref JsonElement value)
     {
-        if (value.ValueKind != JsonValueKind.Number || !value.TryGetUInt64(out var number)) return false;
-        return number >= 0 && number <= 9007199254740991;
+        if (value.ValueKind != JsonValueKind.String) return false;
+        var text = value.GetString()!;
+        var length = text.EnumerateRunes().Count();
+        if (length < 71 || length > 71) return false;
+        if (!text.StartsWith("mvxrev-", System.StringComparison.Ordinal)) return false;
+        return text.Substring("mvxrev-".Length).All(character => "0123456789abcdef".Contains(character));
     }
 
     private static bool BoundsAiSessionStartRequest(AiSessionStartRequest value) => (value.SchemaVersion >= 1 && value.SchemaVersion <= 1) && (value.SessionId.EnumerateRunes().Count() >= 1 && value.SessionId.EnumerateRunes().Count() <= 64) && (value.ProjectId.EnumerateRunes().Count() <= 64);
@@ -560,5 +564,5 @@ public static class AiTypes
 
     private static bool BoundsAiDiffHunk(AiDiffHunk value) => (value.StartLine >= 1 && value.StartLine <= 1000000) && (value.LineCount <= 10000) && (value.Replacement.EnumerateRunes().Count() <= 8192);
 
-    private static bool BoundsAiDiffProposal(AiDiffProposal value) => (value.ProposalId.EnumerateRunes().Count() >= 1 && value.ProposalId.EnumerateRunes().Count() <= 64) && (value.SessionId.EnumerateRunes().Count() >= 1 && value.SessionId.EnumerateRunes().Count() <= 64) && (value.TargetPath.EnumerateRunes().Count() >= 1 && value.TargetPath.EnumerateRunes().Count() <= 260) && (value.BaseRevisionToken <= 9007199254740991) && (value.Hunks.All(BoundsAiDiffHunk)) && (value.Summary.EnumerateRunes().Count() >= 1 && value.Summary.EnumerateRunes().Count() <= 512);
+    private static bool BoundsAiDiffProposal(AiDiffProposal value) => (value.ProposalId.EnumerateRunes().Count() >= 1 && value.ProposalId.EnumerateRunes().Count() <= 64) && (value.SessionId.EnumerateRunes().Count() >= 1 && value.SessionId.EnumerateRunes().Count() <= 64) && (value.TargetPath.EnumerateRunes().Count() >= 1 && value.TargetPath.EnumerateRunes().Count() <= 260) && (value.BaseRevisionToken.EnumerateRunes().Count() >= 71 && value.BaseRevisionToken.EnumerateRunes().Count() <= 71 && value.BaseRevisionToken.StartsWith("mvxrev-", System.StringComparison.Ordinal) && value.BaseRevisionToken.Substring("mvxrev-".Length).All(character => "0123456789abcdef".Contains(character))) && (value.Hunks.All(BoundsAiDiffHunk)) && (value.Summary.EnumerateRunes().Count() >= 1 && value.Summary.EnumerateRunes().Count() <= 512);
 }

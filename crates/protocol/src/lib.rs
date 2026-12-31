@@ -181,8 +181,9 @@ mod tests {
         assert!(ai::is_known_ai_type("AiDiffProposal"));
         assert!(!ai::is_known_ai_type("UnknownAiType"));
         // 53-bit revision tokens must stay JS-safe: both boundary directions reject.
-        assert!(ai::check_ai_value("RevisionToken", &json!(9007199254740991u64)).is_ok());
-        assert!(ai::check_ai_value("RevisionToken", &json!(9007199254740992u64)).is_err());
+        let token = format!("mvxrev-{}", "0".repeat(64));
+        assert!(ai::check_ai_value("RevisionToken", &json!(token)).is_ok());
+        assert!(ai::check_ai_value("RevisionToken", &json!("mvxrev-0")).is_err());
     }
 
     #[test]

@@ -197,7 +197,7 @@ pub struct AiStreamEvent {
     pub detail: String,
 }
 
-pub type RevisionToken = u64;
+pub type RevisionToken = String;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AiDiffProposalStatus {
@@ -231,7 +231,7 @@ pub struct AiDiffProposal {
     pub proposal_id: String,
     pub session_id: String,
     pub target_path: String,
-    pub base_revision_token: u64,
+    pub base_revision_token: String,
     pub hunks: Vec<AiDiffHunk>,
     pub summary: String,
     pub status: String,
@@ -302,8 +302,8 @@ pub fn check_ai_value(type_: &str, value: &serde_json::Value) -> Result<(), &'st
             let parsed = object::<AiStreamEvent>(value)?;
             bounds_ai_stream_event(&parsed)
         }
-        "RevisionToken" => parse::<u64>(value)
-            .and_then(|parsed| bounded_u64(parsed, 0, 9007199254740991))
+        "RevisionToken" => parse::<String>(value)
+            .and_then(|parsed| shaped(&parsed, 71, 71, "mvxrev-", "0123456789abcdef"))
             .map(drop),
         "AiDiffProposalStatus" => parse::<AiDiffProposalStatus>(value).map(drop),
         "AiDiffHunk" => {
@@ -431,7 +431,13 @@ fn bounds_ai_diff_proposal(value: &AiDiffProposal) -> Result<(), &'static str> {
     bounded(&value.proposal_id, 1, 64)?;
     bounded(&value.session_id, 1, 64)?;
     bounded(&value.target_path, 1, 260)?;
-    bounded_u64(value.base_revision_token, 0, 9007199254740991)?;
+    shaped(
+        &value.base_revision_token,
+        71,
+        71,
+        "mvxrev-",
+        "0123456789abcdef",
+    )?;
     for item in &value.hunks {
         bounds_ai_diff_hunk(item)?;
     }

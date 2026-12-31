@@ -15,6 +15,7 @@ pub mod detection;
 pub mod envelope;
 pub mod error;
 pub mod mock;
+pub mod proposals;
 pub mod redaction;
 pub mod settings;
 pub mod tools;
@@ -34,6 +35,10 @@ pub use envelope::{
 };
 pub use error::AiProviderError;
 pub use mock::{MOCK_PROVENANCE, MockProviderAdapter, MockToolCallSpec, MockTurn};
+pub use proposals::{
+    MAX_PATCH_FILE_BYTES, MAX_PROPOSALS, PATCHABLE_EXTENSIONS, PROPOSAL_LIFETIME, PatchRequest,
+    ProposalError, ProposalStore, Review,
+};
 pub use redaction::{PROVIDER_SECRET_NAMES, RedactingAdapter, Redactor};
 pub use settings::{AiSettings, EndpointSettings, MAX_SETTINGS_BYTES, SettingsError};
 pub use tools::{
@@ -45,6 +50,8 @@ pub use tools::{
 mod ai_tests;
 #[cfg(test)]
 mod context_tests;
+#[cfg(test)]
+mod proposal_tests;
 #[cfg(test)]
 mod secret_tests;
 #[cfg(test)]

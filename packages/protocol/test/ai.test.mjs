@@ -22,7 +22,9 @@ test("ai type registry separates known and unknown types", () => {
   assert.equal(ai.isKnownAiType("UnknownAiType"), false);
 });
 
-test("ai revision token stays within the JS-safe 53-bit range", () => {
-  assert.equal(ai.checkAiValue("RevisionToken", 9007199254740991), true);
-  assert.equal(ai.checkAiValue("RevisionToken", 9007199254740992), false);
+test("ai revision token is the full workbench token", () => {
+  assert.equal(ai.checkAiValue("RevisionToken", `mvxrev-${"0".repeat(64)}`), true);
+  assert.equal(ai.checkAiValue("RevisionToken", `mvxrev-${"0".repeat(63)}`), false);
+  assert.equal(ai.checkAiValue("RevisionToken", 1), false);
+  assert.equal(ai.checkAiValue("RevisionToken", `mvxrev-${"A".repeat(64)}`), false);
 });

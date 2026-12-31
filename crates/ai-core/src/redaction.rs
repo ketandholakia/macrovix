@@ -10,7 +10,7 @@ use macrovix_protocol::ai::{AiStreamEvent, ProviderKind};
 use macrovix_security::secrets::{SecretValue, SecretVault, VaultError};
 use std::sync::atomic::AtomicBool;
 
-const MARK: &str = "[REDACTED]";
+pub(crate) const MARK: &str = "[REDACTED]";
 /// Contract bounds (`contracts/ai.schema.json`) that replacement must respect.
 const MAX_TEXT_DELTA_CHARS: usize = 1024;
 const MAX_DETAIL_CHARS: usize = 256;

@@ -92,7 +92,7 @@ pub fn is_sensitive_path(path: &str) -> bool {
     })
 }
 
-fn valid_relative(path: &str) -> bool {
+pub(crate) fn valid_relative(path: &str) -> bool {
     !path.is_empty()
         && path.chars().count() <= MAX_SOURCE_PATH_CHARS
         && !path.contains(['\\', ':'])
