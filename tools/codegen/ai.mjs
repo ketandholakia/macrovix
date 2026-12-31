@@ -448,7 +448,12 @@ fn bounded_u32(value: u32, minimum: u32, maximum: u32) -> Result<(), &'static st
             out.push(`        ${call}`);
             out.push("    }");
           } else {
-            out.push(`    ${call.replace("item", `&value.${field}`)}`);
+            const line = `    ${call.replace("item", `&value.${field}`)}`;
+            // Wrap as rustfmt would, or `cargo fmt` makes the file drift.
+            // rustfmt breaks a call whose arguments exceed 60 columns.
+            out.push(shape && line.trim().length - "shaped()?;".length > 60
+              ? `    shaped(\n        &value.${field},\n        ${min},\n        ${maxLiteral},\n        ${JSON.stringify(shape.prefix)},\n        ${JSON.stringify(shape.tailCharset)},\n    )?;`
+              : line);
           }
         } else if (refDef.type === "integer") {
           const { min, max } = range(refDef);
