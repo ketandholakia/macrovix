@@ -215,6 +215,19 @@ pub struct OpenProjectRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkspaceAccess {
+    pub trusted: bool,
+    pub write_expires_at: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AccessGrantRequest {
+    pub hours: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OpenProjectResult {
     pub project: ProjectIdentity,
     pub source_dir: String,
@@ -249,6 +262,8 @@ pub const WORKBENCH_TYPES: &[&str] = &[
     "CreateProjectResult",
     "OpenProjectRequest",
     "OpenProjectResult",
+    "WorkspaceAccess",
+    "AccessGrantRequest",
 ];
 
 pub fn is_known_workbench_type(type_: &str) -> bool {
@@ -346,6 +361,11 @@ pub fn check_workbench_value(type_: &str, value: &serde_json::Value) -> Result<(
         "OpenProjectResult" => {
             let parsed = object::<OpenProjectResult>(value)?;
             bounds_open_project_result(&parsed)
+        }
+        "WorkspaceAccess" => object::<WorkspaceAccess>(value).map(drop),
+        "AccessGrantRequest" => {
+            let parsed = object::<AccessGrantRequest>(value)?;
+            bounds_access_grant_request(&parsed)
         }
         _ => Err("unknown workbench type"),
     }
@@ -551,6 +571,11 @@ fn bounds_create_project_result(value: &CreateProjectResult) -> Result<(), &'sta
 
 fn bounds_open_project_request(value: &OpenProjectRequest) -> Result<(), &'static str> {
     bounded(&value.manifest_path, 1, 260)?;
+    Ok(())
+}
+
+fn bounds_access_grant_request(value: &AccessGrantRequest) -> Result<(), &'static str> {
+    bounded_u32(value.hours, 1, 8)?;
     Ok(())
 }
 

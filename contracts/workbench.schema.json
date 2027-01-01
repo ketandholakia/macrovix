@@ -215,6 +215,21 @@
       "required": ["manifestPath"],
       "additionalProperties": false
     },
+    "WorkspaceAccess": {
+      "type": "object",
+      "properties": {
+        "trusted": { "type": "boolean" },
+        "writeExpiresAt": { "type": "integer", "minimum": 0, "maximum": 4294967295 }
+      },
+      "required": ["trusted", "writeExpiresAt"],
+      "additionalProperties": false
+    },
+    "AccessGrantRequest": {
+      "type": "object",
+      "properties": { "hours": { "type": "integer", "minimum": 1, "maximum": 8 } },
+      "required": ["hours"],
+      "additionalProperties": false
+    },
     "OpenProjectResult": {
       "type": "object",
       "properties": {
@@ -253,6 +268,8 @@
     "CreateProjectRequest",
     "CreateProjectResult",
     "OpenProjectRequest",
-    "OpenProjectResult"
+    "OpenProjectResult",
+    "WorkspaceAccess",
+    "AccessGrantRequest"
   ]
 }

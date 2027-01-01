@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workspace-access-revoke"
+description = "Enables the workspace_access_revoke command without any pre-configured scope."
+commands.allow = ["workspace_access_revoke"]
+
+[[permission]]
+identifier = "deny-workspace-access-revoke"
+description = "Denies the workspace_access_revoke command without any pre-configured scope."
+commands.deny = ["workspace_access_revoke"]

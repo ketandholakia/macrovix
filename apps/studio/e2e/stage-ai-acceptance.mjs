@@ -2,6 +2,8 @@
 // Uses the debug build: only it accepts a disposable state directory and a
 // scripted mock (MACROVIX_AI_SCRIPT) that requests tools. Trust is written to
 // the disposable database, never to operator state. No model, no CorelDRAW.
+// MACROVIX_CONFIRM (debug builds only) answers the Windows confirmation box,
+// which this run cannot click, so the box itself is not covered here.
 import { chromium } from "playwright";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -18,6 +20,7 @@ const release = path.join(root, "target", "release", "macrovix-studio.exe");
 const state = await mkdtemp(path.join(tmpdir(), "macrovix-ai-ui-"));
 const script = path.join(state, "mock-script.json");
 const databasePath = path.join(state, "studio.sqlite3");
+const confirmation = path.join(state, "confirm");
 
 // Stands in for a local model server. It proves the protocol handling, not how a
 // real model behaves.
@@ -60,6 +63,7 @@ async function launch() {
       ...process.env,
       MACROVIX_DATA_DIR: state,
       MACROVIX_AI_SCRIPT: script,
+      MACROVIX_CONFIRM: confirmation,
       WEBVIEW2_USER_DATA_FOLDER: webview,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
     },
@@ -338,6 +342,32 @@ try {
   await page.getByText("answer_from_server").waitFor({ timeout: 10_000 });
   await page.getByText("Answer from acceptance-model").waitFor();
   check("Cancel releases a silent model and the next answer is named", true);
+
+  // Workspace access from Studio's own controls.
+  const access = () => database((db) => ({
+    trusted: db.prepare("SELECT trusted FROM workspace_trust WHERE workspace_id = 'studio-local'").get().trusted,
+    live: db.prepare("SELECT scope FROM authorization_grants WHERE revoked_at IS NULL AND expires_at > ?")
+      .all(Date.now()).map((row) => row.scope),
+  }));
+  await page.reload();
+  const until = page.getByText("Write access until");
+  await until.waitFor({ timeout: 20_000 });
+  await page.getByRole("button", { name: "Revoke access" }).click();
+  await page.getByText("Restricted: files cannot be changed").waitFor({ timeout: 10_000 });
+  check("revoking restricts the workspace and ends every grant",
+    access().trusted === 0 && access().live.length === 0);
+  const allow = page.getByRole("button", { name: "Allow writing" });
+  await writeFile(confirmation, "decline");
+  await allow.click();
+  await page.getByText("Access was not granted.").waitFor({ timeout: 10_000 });
+  check("a declined confirmation grants nothing", access().trusted === 0 && access().live.length === 0);
+  await writeFile(confirmation, "accept");
+  await page.getByRole("combobox", { name: "Write access duration" }).selectOption("1");
+  await allow.click();
+  await until.waitFor({ timeout: 10_000 });
+  check("a confirmed grant trusts the workspace and allows only writing",
+    access().trusted === 1 && access().live.join() === "workbench_write", access().live.join());
+  if (process.env.MACROVIX_SCREENSHOT) await page.screenshot({ path: process.env.MACROVIX_SCREENSHOT });
 } finally {
   await stop(child);
   model.closeAllConnections();
@@ -358,7 +388,8 @@ check("history holds no prompt, source or secret",
   !["prompt_marker", "Sub Run", TOKEN, "changed by acceptance"].some((text) => history.includes(text)));
 try {
   const binary = await readFile(release);
-  check("the release build has no scripted-mock hook", !binary.includes("MACROVIX_AI_SCRIPT"));
+  check("the release build has no scripted-mock or confirmation hook",
+    !binary.includes("MACROVIX_AI_SCRIPT") && !binary.includes("MACROVIX_CONFIRM"));
 } catch (error) {
   if (error.code !== "ENOENT") throw error;
   console.log("SKIP release build not present");

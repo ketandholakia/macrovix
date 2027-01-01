@@ -12,6 +12,7 @@ use std::time::SystemTime;
 use tauri::{Manager, State, Url, WebviewWindowBuilder};
 use tokio::sync::Mutex;
 
+mod access_commands;
 mod ai_commands;
 mod build_commands;
 mod debug_commands;
@@ -307,6 +308,7 @@ fn main() {
                 std::io::Error::other("Could not reconcile interrupted execution and build runs.")
             })?;
             app.manage(ai_commands::AiSlot::default());
+            app.manage(access_commands::AccessSlot::default());
             app.manage(Studio {
                 store,
                 data_directory: directory.clone(),
@@ -397,6 +399,9 @@ fn main() {
             ai_commands::ai_cancel,
             ai_commands::ai_settings_get,
             ai_commands::ai_settings_set,
+            access_commands::workspace_access_get,
+            access_commands::workspace_access_grant,
+            access_commands::workspace_access_revoke,
         ])
         .run(tauri::generate_context!())
         .expect("Studio desktop runtime");
@@ -460,7 +465,8 @@ mod security_tests {
     /// of their reviewed diffs (ADR-045/ADR-046); the Stage F2 debug recovery
     /// resolution was added under ADR-048; the execution recovery resolution
     /// was added under ADR-049 and six AI commands under ADR-059, then two AI settings
-    /// commands under ADR-062 — 58 in total:
+    /// commands under ADR-062, then three access commands under
+    /// ADR-063 — 61 in total:
     /// main window only, no wildcards, no shell, filesystem-plugin, HTTP,
     /// dialog or process permissions.
     #[test]
@@ -540,6 +546,9 @@ mod security_tests {
                 "allow-workbench-save-recovery-buffer",
                 "allow-workflow-simulate",
                 "allow-workflow-validate",
+                "allow-workspace-access-get",
+                "allow-workspace-access-grant",
+                "allow-workspace-access-revoke",
             ]
         );
         for granted in &permissions {
@@ -807,7 +816,15 @@ mod security_tests {
             assert!(build.contains(&format!(r#""{command}""#)));
             assert!(main.contains(&format!("ai_commands::{command}")));
         }
-        assert_eq!(capabilities["permissions"].as_array().unwrap().len(), 58);
+        for command in [
+            "workspace_access_get",
+            "workspace_access_grant",
+            "workspace_access_revoke",
+        ] {
+            assert!(build.contains(&format!(r#""{command}""#)));
+            assert!(main.contains(&format!("access_commands::{command}")));
+        }
+        assert_eq!(capabilities["permissions"].as_array().unwrap().len(), 61);
     }
 
     /// The registry admission gate as wired into `connect_mock`: a mock report stays

@@ -62,6 +62,9 @@
                         "allow-ai-proposal-apply",
                         "allow-ai-cancel",
                         "allow-ai-settings-get",
-                        "allow-ai-settings-set"
+                        "allow-ai-settings-set",
+                        "allow-workspace-access-get",
+                        "allow-workspace-access-grant",
+                        "allow-workspace-access-revoke"
                     ]
 }

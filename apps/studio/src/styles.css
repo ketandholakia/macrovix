@@ -124,6 +124,7 @@ header {
 .mark { display: inline-block; border-radius: 0.3rem; padding: 0.12rem 0.45rem; background: #193d78; color: white; }
 .header-project { flex: 1; text-align: center; font-weight: 500; opacity: 0.85; }
 .header-btn { padding: 0.35rem 0.7rem; }
+.workspace-access { display: flex; align-items: center; gap: 0.4rem; font-size: 0.85em; }
 
 .activity-bar {
   grid-area: activity;

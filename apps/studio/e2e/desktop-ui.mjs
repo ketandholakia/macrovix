@@ -84,13 +84,13 @@ try {
 
   // Settings persistence through the real Tauri command and SQLite store.
   await page.getByRole("button", { name: "Settings" }).click();
-  await page.getByRole("combobox").selectOption("dark");
+  await page.getByRole("combobox", { name: "Theme" }).selectOption("dark");
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByRole("heading", { name: "Welcome to MacroVix" }).waitFor();
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("heading", { name: "Settings" }).waitFor();
-  const persisted = await page.getByRole("combobox").inputValue();
+  const persisted = await page.getByRole("combobox", { name: "Theme" }).inputValue();
   if (persisted !== "dark") throw new Error(`Theme did not persist: ${persisted}`);
   console.log("theme persisted through load_settings after reload");
 

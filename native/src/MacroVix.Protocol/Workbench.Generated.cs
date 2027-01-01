@@ -298,6 +298,23 @@ public sealed record OpenProjectRequest
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record WorkspaceAccess
+{
+    [JsonPropertyName("trusted")]
+    public required bool Trusted { get; init; }
+
+    [JsonPropertyName("writeExpiresAt")]
+    public required uint WriteExpiresAt { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record AccessGrantRequest
+{
+    [JsonPropertyName("hours")]
+    public required uint Hours { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record OpenProjectResult
 {
     [JsonPropertyName("project")]
@@ -339,6 +356,8 @@ public static class WorkbenchTypes
         "CreateProjectResult",
         "OpenProjectRequest",
         "OpenProjectResult",
+        "WorkspaceAccess",
+        "AccessGrantRequest",
     };
 
     public static bool IsKnown(string type) => TypeNames.Contains(type);
@@ -375,6 +394,8 @@ public static class WorkbenchTypes
             "CreateProjectResult" => Try<CreateProjectResult>(value, BoundsCreateProjectResult),
             "OpenProjectRequest" => Try<OpenProjectRequest>(value, BoundsOpenProjectRequest),
             "OpenProjectResult" => Try<OpenProjectResult>(value, BoundsOpenProjectResult),
+            "WorkspaceAccess" => Try<WorkspaceAccess>(value),
+            "AccessGrantRequest" => Try<AccessGrantRequest>(value, BoundsAccessGrantRequest),
             _ => false
         };
     }
@@ -539,6 +560,8 @@ public static class WorkbenchTypes
     private static bool BoundsCreateProjectResult(CreateProjectResult value) => (BoundsProjectIdentity(value.Project)) && (value.ManifestPath.EnumerateRunes().Count() >= 1 && value.ManifestPath.EnumerateRunes().Count() <= 260);
 
     private static bool BoundsOpenProjectRequest(OpenProjectRequest value) => (value.ManifestPath.EnumerateRunes().Count() >= 1 && value.ManifestPath.EnumerateRunes().Count() <= 260);
+
+    private static bool BoundsAccessGrantRequest(AccessGrantRequest value) => (value.Hours >= 1 && value.Hours <= 8);
 
     private static bool BoundsOpenProjectResult(OpenProjectResult value) => (BoundsProjectIdentity(value.Project)) && (value.SourceDir.EnumerateRunes().Count() >= 1 && value.SourceDir.EnumerateRunes().Count() <= 260);
 }
