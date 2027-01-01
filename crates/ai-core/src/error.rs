@@ -20,6 +20,8 @@ pub enum AiProviderError {
     ScriptExhausted,
     /// The request text contains a vaulted provider key.
     SecretInRequest,
+    /// The model server could not be used. Reasons are fixed literals.
+    Transport(&'static str),
 }
 
 impl AiProviderError {
@@ -32,6 +34,7 @@ impl AiProviderError {
             AiProviderError::MalformedFrame(_) => "malformedFrame",
             AiProviderError::ScriptExhausted => "scriptExhausted",
             AiProviderError::SecretInRequest => "secretInRequest",
+            AiProviderError::Transport(_) => "transportFailed",
         }
     }
 
@@ -49,6 +52,7 @@ impl AiProviderError {
             AiProviderError::MalformedFrame(reason) => reason,
             AiProviderError::ScriptExhausted => "Mock AI script has no further turns.",
             AiProviderError::SecretInRequest => "The request contains a stored provider key.",
+            AiProviderError::Transport(reason) => reason,
         }
     }
 }
