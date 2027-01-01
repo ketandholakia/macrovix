@@ -1,6 +1,6 @@
 # Phase 6 — T6-08 permission, command and migration proposal
 
-Status: **APPROVED 2026-12-31** (all four recommendations) and implemented ([ADR-059](adr/ADR-059.md)). The desktop step of §7 is `apps/studio/e2e/desktop-ai.mjs` (debug build with a disposable state directory), not `desktop-ui.mjs`. This is Gate 2 of [PHASE_06_PLAN.md](PHASE_06_PLAN.md).
+Status: **APPROVED 2026-12-31** (all four recommendations) and implemented ([ADR-059](adr/ADR-059.md)). The desktop step of §7 is `apps/studio/e2e/stage-ai-acceptance.mjs` since `T6-09` (debug build with a disposable state directory), not `desktop-ui.mjs`. This is Gate 2 of [PHASE_06_PLAN.md](PHASE_06_PLAN.md).
 
 ## 1. Decisions needed
 

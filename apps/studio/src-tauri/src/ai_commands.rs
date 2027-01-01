@@ -41,7 +41,11 @@ fn now_ms() -> i64 {
 }
 
 fn main_window(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == "main" {
+    main_label(window.label())
+}
+
+fn main_label(label: &str) -> Result<(), String> {
+    if label == "main" {
         Ok(())
     } else {
         Err("AI is available only in the main Studio window.".into())
@@ -301,10 +305,10 @@ async fn context_decide(
         .set_ai_consent(&args.session_id, &args.decision)
         .await
         .map_err(|_| HISTORY_ERROR)?;
-    let next = session
-        .decide_context(&args.digest, decision, gates)
-        .map_err(message)?;
+    // Recorded before the error is returned, so a failed run still ends.
+    let next = session.decide_context(&args.digest, decision, gates);
     persist(studio, &mut session).await?;
+    let next = next.map_err(message)?;
     keep(&mut slot, session);
     match next {
         Some(next) => step(&args.session_id, next, true),
@@ -332,8 +336,9 @@ async fn tool_decide(
     // The approval is on disk before the tool runs.
     persist(studio, &mut session).await?;
     let gates = gates(studio).await?;
-    let next = session.resume(gates, SystemTime::now()).map_err(message)?;
+    let next = session.resume(gates, SystemTime::now());
     persist(studio, &mut session).await?;
+    let next = next.map_err(message)?;
     keep(&mut slot, session);
     step(&args.session_id, next, true)
 }
@@ -405,6 +410,37 @@ fn simulated_script() -> Vec<MockTurn> {
     }]
 }
 
+/// Debug builds only, like `MACROVIX_DATA_DIR`: lets the real-window
+/// acceptance make the mock request tools. Compiled out of release builds.
+#[cfg(debug_assertions)]
+fn acceptance_script() -> Option<Vec<MockTurn>> {
+    #[derive(serde::Deserialize)]
+    struct Call {
+        name: macrovix_protocol::ai::AiToolName,
+        arguments: String,
+    }
+    let path = std::env::var_os("MACROVIX_AI_SCRIPT")?;
+    let calls: Vec<Call> = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let turn = |(index, call): (usize, Call)| MockTurn {
+        tool_call: Some(macrovix_ai_core::MockToolCallSpec {
+            tool_call_id: format!("call-{index}"),
+            name: call.name,
+            arguments_digest: macrovix_workbench::sha256_hex(call.arguments.as_bytes()),
+            arguments: call.arguments,
+        }),
+        ..MockTurn::default()
+    };
+    Some(calls.into_iter().enumerate().map(turn).collect())
+}
+
+fn provider_script() -> Vec<MockTurn> {
+    #[cfg(debug_assertions)]
+    if let Some(script) = acceptance_script() {
+        return script;
+    }
+    simulated_script()
+}
+
 #[tauri::command]
 pub(crate) async fn ai_context_preview(
     window: WebviewWindow,
@@ -413,7 +449,7 @@ pub(crate) async fn ai_context_preview(
     args: AiContextPreviewRequest,
 ) -> Result<Value, String> {
     main_window(&window)?;
-    preview(&studio, &ai, args, simulated_script()).await
+    preview(&studio, &ai, args, provider_script()).await
 }
 
 #[tauri::command]
@@ -733,5 +769,136 @@ mod tests {
         .await
         .unwrap();
         assert!(consent(&f, &again).await.is_err());
+    }
+
+    async fn set_trust(f: &Fixture, trust: WorkspaceTrust) {
+        f.studio.store.set_trust(WORKSPACE, trust).await.unwrap();
+    }
+
+    async fn open_sessions(f: &Fixture) -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM ai_sessions WHERE ended_at IS NULL")
+            .fetch_one(f.studio.store.pool_handle())
+            .await
+            .unwrap()
+    }
+
+    fn allow(session_id: &str) -> AiToolDecisionRequest {
+        AiToolDecisionRequest {
+            session_id: session_id.into(),
+            tool_call_id: "t1".into(),
+            decision: "approved".into(),
+        }
+    }
+
+    #[test]
+    fn only_the_main_window_is_served() {
+        assert!(main_label("main").is_ok());
+        for label in ["", "Main", "main ", "other"] {
+            assert!(main_label(label).is_err(), "{label:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn trust_revoked_midway_stops_the_tool_and_the_write() {
+        let f = fixture("revoked", true).await;
+        let file = f.project.join("a.bas");
+
+        let context = preview(&f.studio, &f.ai, request(&f, &[]), script())
+            .await
+            .unwrap();
+        let tool = consent(&f, &context).await.unwrap();
+        set_trust(&f, WorkspaceTrust::Restricted).await;
+        let done = tool_decide(&f.studio, &f.ai, allow(&text(&tool, "sessionId")))
+            .await
+            .unwrap();
+        assert!(text(&done, "text").contains("denied"), "{done}");
+
+        set_trust(&f, WorkspaceTrust::Trusted).await;
+        let context = preview(&f.studio, &f.ai, request(&f, &[]), script())
+            .await
+            .unwrap();
+        let tool = consent(&f, &context).await.unwrap();
+        let session_id = text(&tool, "sessionId");
+        assert!(
+            tool_decide(&f.studio, &f.ai, allow("someone-else"))
+                .await
+                .is_err()
+        );
+        let diff = tool_decide(&f.studio, &f.ai, allow(&session_id))
+            .await
+            .unwrap();
+        let proposal_id = text(&diff["proposal"], "proposalId");
+        proposal_decide(
+            &f.studio,
+            &f.ai,
+            AiProposalDecisionRequest {
+                session_id: session_id.clone(),
+                proposal_id: proposal_id.clone(),
+                digest: text(&diff, "digest"),
+                decision: "approved".into(),
+            },
+        )
+        .await
+        .unwrap();
+        set_trust(&f, WorkspaceTrust::Restricted).await;
+        let apply = AiProposalApplyRequest {
+            session_id,
+            proposal_id,
+        };
+        assert!(proposal_apply(&f.studio, &f.ai, apply).await.is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), SOURCE);
+    }
+
+    #[tokio::test]
+    async fn a_provider_failure_ends_the_session() {
+        let f = fixture("failure", true).await;
+        let context = preview(&f.studio, &f.ai, request(&f, &[]), Vec::new())
+            .await
+            .unwrap();
+        assert!(consent(&f, &context).await.is_err());
+        assert_eq!(open_sessions(&f).await, 0);
+        assert!(
+            preview(&f.studio, &f.ai, request(&f, &[]), simulated_script())
+                .await
+                .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn the_git_diff_is_redacted_and_withholds_sensitive_files() {
+        let f = fixture("gitdiff", false).await;
+        let git = |args: &[&str]| {
+            let done = std::process::Command::new(r"C:\Program Files\Git\cmd\git.exe")
+                .args(args)
+                .current_dir(&f.project)
+                .output()
+                .unwrap();
+            assert!(done.status.success(), "git {args:?}");
+        };
+        std::fs::write(f.project.join(".env"), "A=1\n").unwrap();
+        git(&["init", "-q"]);
+        git(&["add", "-A"]);
+        git(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-qm",
+            "base",
+        ]);
+        let token = "sk-abcdefghijklmnopqrstuvwxyz0123456789";
+        std::fs::write(f.project.join("a.bas"), format!("diff_marker {token}\n")).unwrap();
+        std::fs::write(f.project.join(".env"), "A=env_marker\n").unwrap();
+
+        let mut wanted = request(&f, &[]);
+        wanted.include_git_diff = true;
+        let context = preview(&f.studio, &f.ai, wanted, simulated_script())
+            .await
+            .unwrap();
+        let shown = context["entries"].to_string();
+        assert!(shown.contains("diff_marker"), "{shown}");
+        assert!(!shown.contains(token), "{shown}");
+        assert!(!shown.contains("env_marker"), "{shown}");
     }
 }
