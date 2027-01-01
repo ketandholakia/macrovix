@@ -1,6 +1,6 @@
 # Phase 6 follow-up — usable local model
 
-Status: **APPROVED 2027-01-01** by the operator. Gates 3 to 7 are not approved. Runs before `T7-01`.
+Status: **APPROVED 2027-01-01** by the operator. Gates 3 and 4 were approved 2027-01-01; Gates 5 to 7 are not. Runs before `T7-01`.
 
 Goal: Studio's AI answers from a model running on this computer, reads the project with approval, and proposes changes the operator applies. No cloud provider and no API key.
 
@@ -32,7 +32,8 @@ Covers `MVX-0062` (local part only), `MVX-0063` (settings only), `MVX-0064`, `MV
 | --- | --- | --- |
 | `F-01` | Require the `workbench_write` grant for AI apply, with tests — **done**, [PR 4](https://github.com/ketandholakia/macrovix/pull/4) | — |
 | `F-02` | Carry the approved context and prior tool results in the request, within size limits; injection and redaction tests — **done** | Plan |
-| `F-03` | Loopback adapter for the OpenAI-compatible chat endpoint common local servers offer, with deadline and cancel; tested against a fake server | Gates 3 and 4 |
+| `F-03` | Loopback adapter for the OpenAI-compatible chat endpoint common local servers offer, with deadline and cancel; tested against a fake server — **done** ([ADR-061](adr/ADR-061.md)), not connected to the app | Gates 3 and 4 |
+| `F-08` | Give the model each approved file's revision token and line numbers; without them it cannot make a valid `proposePatch` (found during `F-03`). Before `F-07` | Plan |
 | `F-04` | Settings for endpoint, model and on/off; label answers with the model instead of "Simulated" | Gates 5 and 6 |
 | `F-05` | Grant and revoke workspace trust and the write grant from Studio | Gate 7 (own proposal) |
 | `F-06` | Reset the panel on project change | Plan |
