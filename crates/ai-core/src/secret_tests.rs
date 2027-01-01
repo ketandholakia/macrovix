@@ -170,9 +170,9 @@ fn settings_refuse_keys_unknown_fields_and_unsafe_endpoints() {
         )
     };
     for good in [
-        "http://localhost:8080",
+        "http://127.0.0.1:8080",
         "http://[::1]:1234/v1",
-        "https://127.0.0.1/v1",
+        "https://127.0.0.1:8443/v1",
     ] {
         assert!(check("localEndpoint", good).is_ok(), "{good}");
     }
@@ -180,6 +180,8 @@ fn settings_refuse_keys_unknown_fields_and_unsafe_endpoints() {
         "http://192.168.1.10/v1",
         "http://127.0.0.1.evil.com/",
         "http://localhost@evil.com/",
+        "http://localhost:8080",
+        "http://127.0.0.1/v1",
         "http://localhost:0",
         "http://localhost:+80",
         "http://localhost:99999",

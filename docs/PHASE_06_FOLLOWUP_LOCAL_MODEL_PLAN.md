@@ -1,6 +1,6 @@
 # Phase 6 follow-up — usable local model
 
-Status: **APPROVED 2027-01-01** by the operator. Gates 3 and 4 were approved 2027-01-01; Gates 5 to 7 are not. Runs before `T7-01`.
+Status: **APPROVED 2027-01-01** by the operator. Gates 3 to 6 were approved 2027-01-01; Gate 7 is not. Runs before `T7-01`.
 
 Goal: Studio's AI answers from a model running on this computer, reads the project with approval, and proposes changes the operator applies. No cloud provider and no API key.
 
@@ -13,9 +13,9 @@ Covers `MVX-0062` (local part only), `MVX-0063` (settings only), `MVX-0064`, `MV
 | ~~The approved context is shown, then dropped~~ | Fixed by `F-02` |
 | ~~Tool results are not returned to the provider~~ | Fixed by `F-02` |
 | ~~`ai_proposal_apply` checked workspace trust but not the `workbench_write` grant~~ | Fixed 2027-01-01 ([PR 4](https://github.com/ketandholakia/macrovix/pull/4)) |
-| A request cannot be cancelled while the provider is running | A slow model cannot be stopped |
+| ~~A request cannot be cancelled while the provider is running~~ | Fixed by `F-04` |
 | The AI panel is not reset on New Project | A preview of the previous project stays on screen |
-| `ai_sessions.provider_kind` allows only `mock` | A local session cannot be recorded |
+| ~~`ai_sessions.provider_kind` allows only `mock`~~ | Fixed by migration `0018` |
 
 ## 2. Boundaries
 
@@ -34,7 +34,7 @@ Covers `MVX-0062` (local part only), `MVX-0063` (settings only), `MVX-0064`, `MV
 | `F-02` | Carry the approved context and prior tool results in the request, within size limits; injection and redaction tests — **done** | Plan |
 | `F-03` | Loopback adapter for the OpenAI-compatible chat endpoint common local servers offer, with deadline and cancel; tested against a fake server — **done** ([ADR-061](adr/ADR-061.md)), not connected to the app | Gates 3 and 4 |
 | `F-08` | Give the model each approved file's revision token and line numbers; without them it cannot make a valid `proposePatch` (found during `F-03`). Before `F-07` — **done**: only an attached file sent unchanged gets them; redacted, cut or search-found files cannot be patched | Plan |
-| `F-04` | Settings for endpoint, model and on/off; label answers with the model instead of "Simulated" | Gates 5 and 6 |
+| `F-04` | Settings for endpoint, model and on/off; label answers with the model instead of "Simulated"; Cancel during a request — **done** ([ADR-062](adr/ADR-062.md)) | Gates 5 and 6 |
 | `F-05` | Grant and revoke workspace trust and the write grant from Studio | Gate 7 (own proposal) |
 | `F-06` | Reset the panel on project change | Plan |
 | `F-07` | Real-window acceptance with the fake server, clean-checkout, then a manual run against a real local model | Operator |

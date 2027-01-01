@@ -5,6 +5,7 @@
 import { chromium } from "playwright";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { createServer } from "node:http";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -17,6 +18,25 @@ const release = path.join(root, "target", "release", "macrovix-studio.exe");
 const state = await mkdtemp(path.join(tmpdir(), "macrovix-ai-ui-"));
 const script = path.join(state, "mock-script.json");
 const databasePath = path.join(state, "studio.sqlite3");
+
+// Stands in for a local model server. It proves the protocol handling, not how a
+// real model behaves.
+const asked = [];
+let modelTurn = () => null;
+const model = createServer((incoming, outgoing) => {
+  let body = "";
+  incoming.on("data", (chunk) => { body += chunk; });
+  incoming.on("end", () => {
+    const request = JSON.parse(body);
+    asked.push(request);
+    const delta = modelTurn(request);
+    if (!delta) return; // Silent, like a model still thinking.
+    outgoing.writeHead(200, { "content-type": "text/event-stream" });
+    outgoing.end(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\ndata: [DONE]\n\n`);
+  });
+});
+await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
+const endpoint = `http://127.0.0.1:${model.address().port}/v1`;
 
 const TOKEN = "sk-acceptance0123456789abcdefghij";
 const SOURCE = `Attribute VB_Name = "main"\r\n' ${TOKEN}\r\nSub Run()\r\nEnd Sub\r\n`;
@@ -85,6 +105,9 @@ const project = path.join(state, "projects", "demo");
 const source = path.join(project, "src", "main.bas");
 await mkdir(path.dirname(source), { recursive: true });
 await writeFile(source, SOURCE);
+const CLEAN = "Sub Clean()\r\nEnd Sub\r\n";
+const clean = path.join(project, "src", "clean.bas");
+await writeFile(clean, CLEAN);
 await writeFile(path.join(project, "macrovix.json"), JSON.stringify({
   schemaVersion: 1, name: "demo", runtime: "vba", entryPoints: ["src/main.bas"], sourceDirs: ["src"],
 }));
@@ -252,8 +275,73 @@ try {
     `@(Get-NetTCPConnection -OwningProcess ${child.pid} -ErrorAction SilentlyContinue).Count`,
   ]).toString().trim();
   check("the Studio process holds no TCP connection", sockets === "0", sockets);
+
+  // A model on this computer.
+  await page.getByText("Local model: off").click();
+  const address = page.getByRole("textbox", { name: "Endpoint" });
+  const save = page.getByRole("button", { name: "Save model settings" });
+  await page.getByRole("textbox", { name: "Model name" }).fill("acceptance-model");
+  await page.getByRole("checkbox", { name: "Use this model" }).check();
+  await address.fill("http://localhost:11434/v1");
+  await save.click();
+  await page.getByText("Local endpoint must be").waitFor({ timeout: 10_000 });
+  check("a named host is refused as a model endpoint", true);
+  await address.fill(endpoint);
+  await save.click();
+  await page.getByText("Saved.").waitFor({ timeout: 10_000 });
+
+  await page.getByRole("button", { name: "Explorer", exact: true }).click();
+  const cleanFile = tree.getByRole("button", { name: /clean\.bas/ });
+  if (!(await cleanFile.isVisible())) await tree.getByRole("button", { name: /src/ }).click();
+  await cleanFile.click();
+  await page.getByRole("button", { name: "AI", exact: true }).click();
+  await page.getByRole("checkbox", { name: /Include src\/clean\.bas/ }).check();
+
+  // The patch is built only from what the server was told.
+  modelTurn = (body) => {
+    if (body.messages.some((message) => message.role === "tool")) return { content: "Proposed." };
+    const token = /revision (mvxrev-[0-9a-f]{64})/.exec(body.messages[1].content)?.[1];
+    return { tool_calls: [{ index: 0, function: { name: "proposePatch", arguments: JSON.stringify({
+      targetPath: "src/clean.bas", baseRevisionToken: token, summary: "Add a line",
+      hunks: [{ startLine: 2, lineCount: 0, replacement: "    ' from the model" }],
+    }) } }] };
+  };
+  await mode.selectOption("edit");
+  await request.fill("prompt_marker please");
+  await preview.click();
+  await page.getByText("acceptance-model at").waitFor({ timeout: 20_000 });
+  check("the preview names the model and endpoint", asked.length === 0);
+  await send.click();
+  await toolStep.waitFor({ timeout: 20_000 });
+  await page.getByRole("button", { name: "Allow once" }).click();
+  await dialog.waitFor({ timeout: 20_000 });
+  await dialog.getByRole("button", { name: "Approve" }).click();
+  await dialog.getByRole("button", { name: "Apply to file" }).click();
+  await page.getByText("The approved change was written.").waitFor({ timeout: 20_000 });
+  check("a model's proposal is applied after both approvals",
+    (await readFile(clean, "utf8")) === "Sub Clean()\r\n    ' from the model\r\nEnd Sub\r\n");
+
+  modelTurn = () => null;
+  const before = asked.length;
+  await mode.selectOption("ask");
+  await request.fill("prompt_marker please");
+  await preview.click();
+  await send.click();
+  while (asked.length === before) await page.waitForTimeout(100);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByText("Cancelled.").waitFor({ timeout: 10_000 });
+  // A new request gets through only if the silent one was really released.
+  modelTurn = () => ({ content: "answer_from_server" });
+  await request.fill("prompt_marker please");
+  await preview.click();
+  await send.click();
+  await page.getByText("answer_from_server").waitFor({ timeout: 10_000 });
+  await page.getByText("Answer from acceptance-model").waitFor();
+  check("Cancel releases a silent model and the next answer is named", true);
 } finally {
   await stop(child);
+  model.closeAllConnections();
+  model.close();
 }
 
 const rows = database((db) => ({
@@ -263,6 +351,8 @@ const rows = database((db) => ({
 }), { readOnly: true });
 const history = JSON.stringify(rows);
 check("every session ended", rows.sessions.every((row) => row.ended_at));
+check("history records the local model",
+  rows.sessions.some((row) => row.provider_kind === "localEndpoint" && row.model === "acceptance-model"));
 check("history holds the applied proposal", rows.proposals.some((row) => row.status === "applied"));
 check("history holds no prompt, source or secret",
   !["prompt_marker", "Sub Run", TOKEN, "changed by acceptance"].some((text) => history.includes(text)));

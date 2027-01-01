@@ -1,5 +1,6 @@
 import { useState, useSyncExternalStore, type ComponentType } from "react";
 import type { AiMode } from "../../../../packages/protocol/src/ai.generated";
+import { ModelSettings } from "./ModelSettings";
 import { MAX_PROMPT_BYTES, type AiController, type DiffReview } from "./model";
 
 const MODES: readonly { value: AiMode; label: string; hint: string }[] = [
@@ -54,6 +55,7 @@ export function AiPanel({
   return (
     <div className="sidebar-section ai-panel">
       <h3>AI</h3>
+      <ModelSettings controller={controller} />
       {!projectId && <p className="metadata-state">Open a project to use AI.</p>}
       {canStart && projectId && (
         <form
@@ -95,6 +97,7 @@ export function AiPanel({
       {state.phase === "done" && (
         <section role="status">
           {state.simulated && <p><strong>Simulated</strong> — no AI model is connected.</p>}
+          {state.model && <p className="ai-hint">Answer from {state.model}</p>}
           <pre className="ai-text">{state.text}</pre>
         </section>
       )}
@@ -109,6 +112,11 @@ export function AiPanel({
       {state.phase === "context" && (
         <section aria-label="Outbound context">
           <h4>Review before sending</h4>
+          <p>
+            {state.preview.destination
+              ? <>Goes to <strong>{state.preview.destination}</strong> on this computer.</>
+              : "No model is on: the answer is simulated and nothing leaves Studio."}
+          </p>
           <p>
             {state.preview.pack.items.length} item(s), {state.preview.pack.totalBytes} bytes, plus your request.
             Redaction can miss secrets, so check the contents.

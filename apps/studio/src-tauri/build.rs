@@ -275,6 +275,8 @@ fn main() {
             "ai_proposal_decide",
             "ai_proposal_apply",
             "ai_cancel",
+            "ai_settings_get",
+            "ai_settings_set",
         ]),
     ))
     .expect("Studio Tauri build configuration");

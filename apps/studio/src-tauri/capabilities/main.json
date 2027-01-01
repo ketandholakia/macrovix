@@ -60,6 +60,8 @@
                         "allow-ai-tool-decide",
                         "allow-ai-proposal-decide",
                         "allow-ai-proposal-apply",
-                        "allow-ai-cancel"
+                        "allow-ai-cancel",
+                        "allow-ai-settings-get",
+                        "allow-ai-settings-set"
                     ]
 }

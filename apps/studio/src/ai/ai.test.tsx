@@ -9,6 +9,7 @@ const context: AiStep & { kind: "context" } = {
   kind: "context",
   preview: {
     digest: "d1",
+    destination: "test-model at http://127.0.0.1:1234",
     pack: {
       contextPackId: "c1", sessionId: "s1", totalBytes: 5, requiresConsent: true, truncated: true,
       items: [{ sourcePath: "src/a.bas", provenance: "projectFile", redacted: true, byteCount: 5 }],
@@ -34,7 +35,7 @@ const diff: AiStep = {
     },
   },
 };
-const done: AiStep = { kind: "done", text: "finished", simulated: true };
+const done: AiStep = { kind: "done", text: "finished", simulated: true, model: "" };
 const scope = { projectId: "prj", paths: [], includeGitDiff: false };
 
 /** Stands in for the backend. */
@@ -48,6 +49,8 @@ function fake(steps: AiStep[]) {
     decideProposal: async (id, digest, decision) => { calls.push(`proposal ${id} ${digest} ${decision}`); },
     applyProposal: async (id) => { calls.push(`apply ${id}`); return next(); },
     cancel: async () => { calls.push("cancel"); },
+    settings: async () => ({ enabled: false, endpoint: "", model: "" }),
+    saveSettings: async (next) => next,
   };
   return { calls, controller: new AiController(client) };
 }
@@ -84,7 +87,7 @@ describe("AI controller", () => {
     expect(controller.getState()).toMatchObject({ phase: "diff", approved: true });
     expect(calls).not.toContain("apply p1");
     await controller.apply();
-    expect(controller.getState()).toEqual({ phase: "done", text: "finished", simulated: true });
+    expect(controller.getState()).toEqual({ phase: "done", text: "finished", simulated: true, model: "" });
     expect(markup(controller)).toContain("Simulated");
     expect(calls).toEqual([
       "start", "context d1 approved", "tool t1 approved", "proposal p1 d2 approved", "apply p1",
@@ -151,8 +154,8 @@ describe("AI client", () => {
   test("sends the session id, runs calls in order and refuses bad answers", async () => {
     const sent: [string, object][] = [];
     const answers: unknown[] = [
-      { sessionId: "s1", kind: "context", digest: "d".repeat(64), pack: context.preview.pack, entries: context.preview.entries },
-      { sessionId: "s1", kind: "done", text: "x", simulated: true },
+      { sessionId: "s1", kind: "context", digest: "d".repeat(64), pack: context.preview.pack, entries: context.preview.entries, destination: "" },
+      { sessionId: "s1", kind: "done", text: "x", simulated: true, model: "" },
       { sessionId: "s1", kind: "done" },
     ];
     const client = createAiClient(async (command, payload) => {
@@ -168,5 +171,22 @@ describe("AI client", () => {
     expect(sent.map(([command]) => command)).toEqual(["ai_context_preview", "ai_cancel", "ai_context_decide", "ai_tool_decide"]);
     expect(sent[0]?.[1]).toMatchObject({ projectId: "prj", files: [{ path: "src/a.bas" }] });
     expect(sent[2]?.[1]).toEqual({ sessionId: "s1", digest: "d1", decision: "approved" });
+  });
+
+  test("cancels a request that is still waiting, without queueing behind it", async () => {
+    const sent: string[] = [];
+    let answer: (value: unknown) => void = () => undefined;
+    const client = createAiClient(async (command) => {
+      sent.push(command);
+      return command === "ai_cancel" ? null : new Promise((resolve) => { answer = resolve; });
+    });
+    const waiting = client.decideContext("d1", "approved");
+    await new Promise((resolve) => setTimeout(resolve));
+    const cancelled = client.cancel();
+    expect(sent).toEqual(["ai_context_decide", "ai_cancel"]);
+    answer({ sessionId: "s1", kind: "done", text: "Stopped: cancelled.", simulated: false, model: "m" });
+    await waiting;
+    await cancelled;
+    expect(sent).toEqual(["ai_context_decide", "ai_cancel", "ai_cancel"]);
   });
 });

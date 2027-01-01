@@ -1,35 +1,64 @@
-//! The six AI commands (`T6-08`, ACL 50 -> 56). They authorize the caller,
-//! supply current trust, persist history and translate to contract types; the
-//! rules live in `macrovix-ai-core`. The only provider is the offline mock.
+//! The AI commands (`T6-08`, ACL 50 -> 56; settings `F-04`, 56 -> 58). They
+//! authorize the caller, supply current trust, persist history and translate to
+//! contract types; the rules live in `macrovix-ai-core`. The provider is the
+//! offline mock, or a model on this computer once the operator turns one on.
 
 use crate::{Studio, WORKSPACE, workbench_commands};
 use macrovix_ai_core::{
-    AiSession, Gates, MockProviderAdapter, MockTurn, Redactor, SessionError, Step,
+    AiSession, AiSettings, BoxedAdapter, EndpointSettings, Gates, MockProviderAdapter, MockTurn,
+    Redactor, SessionError, Step,
 };
-use macrovix_database::ai::{AiProposalRow, AiToolCallRow};
+use macrovix_ai_transport::LoopbackAdapter;
+use macrovix_database::ai::{AiProposalRow, AiSessionRow, AiToolCallRow};
 use macrovix_protocol::ai::{
     AiCancelRequest, AiContextDecisionRequest, AiContextEntry, AiContextPreviewRequest,
-    AiContextStep, AiDiffStep, AiDoneStep, AiMode, AiProposalApplyRequest,
+    AiContextStep, AiDiffStep, AiDoneStep, AiMode, AiModelSettings, AiProposalApplyRequest,
     AiProposalDecisionRequest, AiToolDecisionRequest, AiToolStep, ConsentDecision, check_ai_value,
 };
 use macrovix_security::secrets::CredentialManagerVault;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{State, WebviewWindow};
 use tokio::sync::Mutex;
 
 const SIMULATED_ANSWER: &str =
     "Simulated answer. No model was contacted and nothing left this computer.";
 const HISTORY_ERROR: &str = "AI history could not be recorded, so the request was stopped.";
+const SETTINGS_ERROR: &str = "AI settings could not be read.";
+/// Local models can be slow; Cancel works at any time.
+const MODEL_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// The one AI request in progress.
 #[derive(Default)]
 pub(crate) struct AiSlot {
     session: Mutex<Option<AiSession>>,
     sequence: AtomicU64,
+    /// Of the latest session: its cancel flag, reachable while a step holds
+    /// the session lock, and its model name, empty for the mock.
+    latest: std::sync::Mutex<Latest>,
+}
+
+#[derive(Default)]
+struct Latest {
+    id: String,
+    cancel: Arc<AtomicBool>,
+    model: String,
+}
+
+impl AiSlot {
+    fn latest(&self) -> std::sync::MutexGuard<'_, Latest> {
+        self.latest
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn model(&self) -> String {
+        self.latest().model.clone()
+    }
 }
 
 fn now_ms() -> i64 {
@@ -148,8 +177,9 @@ async fn persist(studio: &Studio, session: &mut AiSession) -> Result<(), String>
     Ok(())
 }
 
-/// `simulated` marks text that stands in for a provider's answer.
-fn step(session_id: &str, step: Step, simulated: bool) -> Result<Value, String> {
+/// `answered` names who produced a provider's answer: a model, or `""` for the
+/// mock, which is marked as simulated. `None` is a message from Studio itself.
+fn step(session_id: &str, step: Step, answered: Option<&str>) -> Result<Value, String> {
     let session_id = session_id.to_string();
     match step {
         Step::Tool { call, arguments } => to_value(AiToolStep {
@@ -170,7 +200,8 @@ fn step(session_id: &str, step: Step, simulated: bool) -> Result<Value, String> 
             session_id,
             kind: "done".into(),
             text,
-            simulated,
+            simulated: answered == Some(""),
+            model: answered.unwrap_or_default().to_string(),
         }),
     }
 }
@@ -193,6 +224,75 @@ fn keep(slot: &mut Option<AiSession>, session: AiSession) {
     if !session.is_closed() {
         *slot = Some(session);
     }
+}
+
+async fn saved_settings(studio: &Studio) -> Result<AiSettings, String> {
+    let saved = studio
+        .store
+        .ai_settings(WORKSPACE)
+        .await
+        .map_err(|_| SETTINGS_ERROR)?;
+    match saved {
+        Some(json) => AiSettings::from_json(&json).map_err(|_| SETTINGS_ERROR.into()),
+        None => Ok(AiSettings::default()),
+    }
+}
+
+async fn settings_get(studio: &Studio) -> Result<AiModelSettings, String> {
+    workbench_commands::authorize_workbench(studio, false).await?;
+    let settings = saved_settings(studio).await?;
+    let local = settings.local_endpoint;
+    Ok(AiModelSettings {
+        enabled: settings.enabled,
+        endpoint: local
+            .as_ref()
+            .map_or_else(String::new, |l| l.endpoint.clone()),
+        model: local.map_or_else(String::new, |l| l.model),
+    })
+}
+
+/// Saving sends nothing; every request still needs its preview approved.
+async fn settings_set(studio: &Studio, args: AiModelSettings) -> Result<AiModelSettings, String> {
+    checked("AiModelSettings", &args)?;
+    workbench_commands::authorize_workbench(studio, false).await?;
+    let entered = !args.endpoint.is_empty() || !args.model.is_empty();
+    if args.enabled && !entered {
+        return Err("Enter an endpoint and a model to turn the local model on.".into());
+    }
+    let settings = AiSettings {
+        enabled: args.enabled,
+        local_endpoint: entered.then(|| EndpointSettings {
+            endpoint: args.endpoint.clone(),
+            model: args.model.clone(),
+        }),
+        ..AiSettings::default()
+    };
+    settings.validate().map_err(|error| error.to_string())?;
+    // The transport's own check, so nothing is saved that it would refuse.
+    if let Some(local) = &settings.local_endpoint {
+        LoopbackAdapter::new(&local.endpoint, &local.model, MODEL_TIMEOUT)
+            .map_err(|error| error.reason().to_string())?;
+    }
+    let json = serde_json::to_string(&settings).map_err(|_| SETTINGS_ERROR)?;
+    studio
+        .store
+        .set_ai_settings(WORKSPACE, &json, now_ms())
+        .await
+        .map_err(|_| "AI settings could not be saved.")?;
+    Ok(args)
+}
+
+/// Runs a provider step off the async runtime, since it blocks.
+async fn blocking<T: Send + 'static>(
+    mut session: AiSession,
+    work: impl FnOnce(&mut AiSession) -> T + Send + 'static,
+) -> Result<(AiSession, T), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let outcome = work(&mut session);
+        (session, outcome)
+    })
+    .await
+    .map_err(|_| "The AI request stopped unexpectedly.".into())
 }
 
 async fn preview(
@@ -237,6 +337,26 @@ async fn preview(
         now_ms(),
         ai.sequence.fetch_add(1, Ordering::Relaxed)
     );
+    let settings = saved_settings(studio).await?;
+    // A model that is on is used or the request fails: never the mock instead.
+    let (adapter, provider, model, destination): (BoxedAdapter, _, _, _) =
+        match settings.local_endpoint.filter(|_| settings.enabled) {
+            Some(local) => (
+                Box::new(
+                    LoopbackAdapter::new(&local.endpoint, &local.model, MODEL_TIMEOUT)
+                        .map_err(|error| error.reason().to_string())?,
+                ),
+                "localEndpoint",
+                local.model.clone(),
+                format!("{} at {}", local.model, local.endpoint),
+            ),
+            None => (
+                Box::new(MockProviderAdapter::new(script)),
+                "mock",
+                String::new(),
+                String::new(),
+            ),
+        };
     let files: Vec<String> = args.files.into_iter().map(|file| file.path).collect();
     let session = AiSession::start(
         &id,
@@ -244,7 +364,7 @@ async fn preview(
         &args.prompt,
         &files,
         diff.as_ref(),
-        Box::new(MockProviderAdapter::new(script)),
+        adapter,
         redactor()?,
         redactor()?,
         project,
@@ -255,11 +375,14 @@ async fn preview(
     studio
         .store
         .insert_ai_session(
-            &id,
-            WORKSPACE,
-            &args.mode,
-            "mock",
-            preview.digest(),
+            AiSessionRow {
+                session_id: &id,
+                workspace_id: WORKSPACE,
+                mode: &args.mode,
+                provider_kind: provider,
+                model: &model,
+                context_digest: preview.digest(),
+            },
             now_ms(),
         )
         .await
@@ -277,7 +400,13 @@ async fn preview(
                 content: entry.content.clone(),
             })
             .collect(),
+        destination,
     })?;
+    *ai.latest() = Latest {
+        id: session.id().to_string(),
+        cancel: session.cancel_flag(),
+        model,
+    };
     *slot = Some(session);
     Ok(response)
 }
@@ -291,7 +420,7 @@ async fn context_decide(
     let decision: ConsentDecision = parsed(&args.decision)?;
     let gates = gates(studio).await?;
     let mut slot = ai.session.lock().await;
-    let mut session = take(&mut slot, &args.session_id)?;
+    let session = take(&mut slot, &args.session_id)?;
     if !session
         .preview()
         .is_some_and(|preview| preview.digest() == args.digest)
@@ -306,16 +435,20 @@ async fn context_decide(
         .await
         .map_err(|_| HISTORY_ERROR)?;
     // Recorded before the error is returned, so a failed run still ends.
-    let next = session.decide_context(&args.digest, decision, gates);
+    let digest = args.digest.clone();
+    let (mut session, next) = blocking(session, move |session| {
+        session.decide_context(&digest, decision, gates)
+    })
+    .await?;
     persist(studio, &mut session).await?;
     let next = next.map_err(message)?;
     keep(&mut slot, session);
     match next {
-        Some(next) => step(&args.session_id, next, true),
+        Some(next) => step(&args.session_id, next, Some(&ai.model())),
         None => step(
             &args.session_id,
             Step::Done("Nothing was sent.".into()),
-            false,
+            None,
         ),
     }
 }
@@ -336,11 +469,14 @@ async fn tool_decide(
     // The approval is on disk before the tool runs.
     persist(studio, &mut session).await?;
     let gates = gates(studio).await?;
-    let next = session.resume(gates, SystemTime::now());
+    let (mut session, next) = blocking(session, move |session| {
+        session.resume(gates, SystemTime::now())
+    })
+    .await?;
     persist(studio, &mut session).await?;
     let next = next.map_err(message)?;
     keep(&mut slot, session);
-    step(&args.session_id, next, true)
+    step(&args.session_id, next, Some(&ai.model()))
 }
 
 async fn proposal_decide(
@@ -375,7 +511,7 @@ async fn proposal_apply(
     let recorded = persist(studio, &mut session).await;
     keep(&mut slot, session);
     match (outcome, recorded) {
-        (Ok(next), Ok(())) => step(&args.session_id, next, false),
+        (Ok(next), Ok(())) => step(&args.session_id, next, None),
         // The write happened; say so rather than reporting a plain failure.
         (Ok(_), Err(_)) => Err("The change was written, but history could not be recorded.".into()),
         (Err(error), _) => Err(message(error)),
@@ -385,6 +521,13 @@ async fn proposal_apply(
 /// An empty session id cancels whatever is in progress.
 async fn cancel(studio: &Studio, ai: &AiSlot, args: AiCancelRequest) -> Result<(), String> {
     checked("AiCancelRequest", &args)?;
+    // Set before waiting for the lock, which a running step holds.
+    {
+        let latest = ai.latest();
+        if args.session_id.is_empty() || latest.id == args.session_id {
+            latest.cancel.store(true, Ordering::Relaxed);
+        }
+    }
     let mut slot = ai.session.lock().await;
     let matches = slot
         .as_ref()
@@ -442,6 +585,25 @@ fn provider_script() -> Vec<MockTurn> {
         return script;
     }
     simulated_script()
+}
+
+#[tauri::command]
+pub(crate) async fn ai_settings_get(
+    window: WebviewWindow,
+    studio: State<'_, Studio>,
+) -> Result<AiModelSettings, String> {
+    main_window(&window)?;
+    settings_get(&studio).await
+}
+
+#[tauri::command]
+pub(crate) async fn ai_settings_set(
+    window: WebviewWindow,
+    studio: State<'_, Studio>,
+    args: AiModelSettings,
+) -> Result<AiModelSettings, String> {
+    main_window(&window)?;
+    settings_set(&studio, args).await
 }
 
 #[tauri::command]
@@ -978,5 +1140,138 @@ mod tests {
                 .unwrap()
                 .contains("marker_7f3 = 2")
         );
+    }
+
+    /// A model server that answers each connection once, or stays silent.
+    fn server(replies: Vec<Option<&'static str>>) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let mut silent = Vec::new();
+            for reply in replies {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut seen = Vec::new();
+                let mut buffer = [0; 4096];
+                // The request body ends the JSON object.
+                while !seen.ends_with(b"}") {
+                    let read = stream.read(&mut buffer).unwrap();
+                    if read == 0 {
+                        break;
+                    }
+                    seen.extend_from_slice(&buffer[..read]);
+                }
+                match reply {
+                    Some(reply) => stream.write_all(reply.as_bytes()).unwrap(),
+                    None => silent.push(stream),
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_secs(30));
+        });
+        endpoint
+    }
+
+    const ANSWER: &str = "HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n\
+        data: {\"choices\":[{\"delta\":{\"content\":\"from the model\"}}]}\n\ndata: [DONE]\n\n";
+
+    fn model_on(endpoint: &str) -> AiModelSettings {
+        AiModelSettings {
+            enabled: true,
+            endpoint: endpoint.into(),
+            model: "test-model".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn settings_are_off_by_default_and_only_loopback_is_saved() {
+        let f = fixture("settings", false).await;
+        let initial = settings_get(&f.studio).await.unwrap();
+        assert!(!initial.enabled && initial.endpoint.is_empty());
+        for endpoint in [
+            "",
+            "http://localhost:11434",
+            "http://10.0.0.1:80",
+            "https://127.0.0.1:80",
+        ] {
+            let mut entered = model_on(endpoint);
+            if endpoint.is_empty() {
+                entered.model.clear();
+            }
+            assert!(
+                settings_set(&f.studio, entered).await.is_err(),
+                "{endpoint}"
+            );
+        }
+        assert!(!settings_get(&f.studio).await.unwrap().enabled);
+        let saved = model_on("http://127.0.0.1:11434/v1");
+        settings_set(&f.studio, saved.clone()).await.unwrap();
+        assert_eq!(settings_get(&f.studio).await.unwrap(), saved);
+    }
+
+    #[tokio::test]
+    async fn a_model_that_is_on_answers_and_is_named() {
+        let f = fixture("model", false).await;
+        let endpoint = server(vec![Some(ANSWER)]);
+        settings_set(&f.studio, model_on(&endpoint)).await.unwrap();
+        let context = preview(&f.studio, &f.ai, request(&f, &[]), script())
+            .await
+            .unwrap();
+        check_ai_value("AiContextStep", &context).unwrap();
+        assert_eq!(
+            text(&context, "destination"),
+            format!("test-model at {endpoint}")
+        );
+        let done = consent(&f, &context).await.unwrap();
+        assert_eq!(text(&done, "text"), "from the model");
+        assert_eq!(text(&done, "model"), "test-model");
+        assert_eq!(done["simulated"], false);
+        let row: String =
+            sqlx::query_scalar("SELECT provider_kind || ' ' || model FROM ai_sessions")
+                .fetch_one(f.studio.store.pool_handle())
+                .await
+                .unwrap();
+        assert_eq!(row, "localEndpoint test-model");
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_model_fails_without_falling_back() {
+        let f = fixture("unreachable", false).await;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+        settings_set(&f.studio, model_on(&endpoint)).await.unwrap();
+        let context = preview(&f.studio, &f.ai, request(&f, &[]), script())
+            .await
+            .unwrap();
+        let error = consent(&f, &context).await.unwrap_err();
+        assert_eq!(error, "The model server could not be reached.");
+        assert!(f.ai.session.lock().await.is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn cancel_stops_a_model_that_is_not_answering() {
+        let f = fixture("cancel-model", false).await;
+        settings_set(&f.studio, model_on(&server(vec![None])))
+            .await
+            .unwrap();
+        let context = preview(&f.studio, &f.ai, request(&f, &[]), script())
+            .await
+            .unwrap();
+        let started = std::time::Instant::now();
+        let (done, cancelled) = tokio::join!(consent(&f, &context), async {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            cancel(
+                &f.studio,
+                &f.ai,
+                AiCancelRequest {
+                    session_id: String::new(),
+                },
+            )
+            .await
+        });
+        cancelled.unwrap();
+        assert_eq!(text(&done.unwrap(), "text"), "Stopped: cancelled.");
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        assert!(f.ai.session.lock().await.is_none());
     }
 }

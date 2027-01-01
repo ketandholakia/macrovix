@@ -442,6 +442,9 @@ public sealed record AiContextStep
 
     [JsonPropertyName("entries")]
     public required IReadOnlyList<AiContextEntry> Entries { get; init; }
+
+    [JsonPropertyName("destination")]
+    public required string Destination { get; init; }
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -496,6 +499,22 @@ public sealed record AiDoneStep
 
     [JsonPropertyName("simulated")]
     public required bool Simulated { get; init; }
+
+    [JsonPropertyName("model")]
+    public required string Model { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record AiModelSettings
+{
+    [JsonPropertyName("enabled")]
+    public required bool Enabled { get; init; }
+
+    [JsonPropertyName("endpoint")]
+    public required string Endpoint { get; init; }
+
+    [JsonPropertyName("model")]
+    public required string Model { get; init; }
 }
 
 public static class AiTypes
@@ -534,6 +553,7 @@ public static class AiTypes
         "AiToolStep",
         "AiDiffStep",
         "AiDoneStep",
+        "AiModelSettings",
     };
 
     public static bool IsKnown(string type) => TypeNames.Contains(type);
@@ -574,6 +594,7 @@ public static class AiTypes
             "AiToolStep" => Try<AiToolStep>(value, BoundsAiToolStep),
             "AiDiffStep" => Try<AiDiffStep>(value, BoundsAiDiffStep),
             "AiDoneStep" => Try<AiDoneStep>(value, BoundsAiDoneStep),
+            "AiModelSettings" => Try<AiModelSettings>(value, BoundsAiModelSettings),
             _ => false
         };
     }
@@ -777,11 +798,13 @@ public static class AiTypes
 
     private static bool BoundsAiContextEntry(AiContextEntry value) => (BoundsContextItem(value.Item)) && (value.Content.EnumerateRunes().Count() <= 65536);
 
-    private static bool BoundsAiContextStep(AiContextStep value) => (value.SessionId.EnumerateRunes().Count() >= 1 && value.SessionId.EnumerateRunes().Count() <= 64) && (value.Kind.EnumerateRunes().Count() >= 1 && value.Kind.EnumerateRunes().Count() <= 16) && (value.Digest.EnumerateRunes().Count() >= 64 && value.Digest.EnumerateRunes().Count() <= 64) && (BoundsContextPack(value.Pack)) && (value.Entries.All(BoundsAiContextEntry));
+    private static bool BoundsAiContextStep(AiContextStep value) => (value.SessionId.EnumerateRunes().Count() >= 1 && value.SessionId.EnumerateRunes().Count() <= 64) && (value.Kind.EnumerateRunes().Count() >= 1 && value.Kind.EnumerateRunes().Count() <= 16) && (value.Digest.EnumerateRunes().Count() >= 64 && value.Digest.EnumerateRunes().Count() <= 64) && (BoundsContextPack(value.Pack)) && (value.Entries.All(BoundsAiContextEntry)) && (value.Destination.EnumerateRunes().Count() <= 400);
 
     private static bool BoundsAiToolStep(AiToolStep value) => (value.SessionId.EnumerateRunes().Count() >= 1 && value.SessionId.EnumerateRunes().Count() <= 64) && (value.Kind.EnumerateRunes().Count() >= 1 && value.Kind.EnumerateRunes().Count() <= 16) && (BoundsAiToolCall(value.Call)) && (value.Arguments.EnumerateRunes().Count() <= 2048);
 
     private static bool BoundsAiDiffStep(AiDiffStep value) => (value.SessionId.EnumerateRunes().Count() >= 1 && value.SessionId.EnumerateRunes().Count() <= 64) && (value.Kind.EnumerateRunes().Count() >= 1 && value.Kind.EnumerateRunes().Count() <= 16) && (BoundsAiDiffProposal(value.Proposal)) && (value.Before.EnumerateRunes().Count() <= 1048576) && (value.After.EnumerateRunes().Count() <= 1048576) && (value.Digest.EnumerateRunes().Count() >= 64 && value.Digest.EnumerateRunes().Count() <= 64);
 
-    private static bool BoundsAiDoneStep(AiDoneStep value) => (value.SessionId.EnumerateRunes().Count() >= 1 && value.SessionId.EnumerateRunes().Count() <= 64) && (value.Kind.EnumerateRunes().Count() >= 1 && value.Kind.EnumerateRunes().Count() <= 16) && (value.Text.EnumerateRunes().Count() <= 65536);
+    private static bool BoundsAiDoneStep(AiDoneStep value) => (value.SessionId.EnumerateRunes().Count() >= 1 && value.SessionId.EnumerateRunes().Count() <= 64) && (value.Kind.EnumerateRunes().Count() >= 1 && value.Kind.EnumerateRunes().Count() <= 16) && (value.Text.EnumerateRunes().Count() <= 65536) && (value.Model.EnumerateRunes().Count() <= 128);
+
+    private static bool BoundsAiModelSettings(AiModelSettings value) => (value.Endpoint.EnumerateRunes().Count() <= 256) && (value.Model.EnumerateRunes().Count() <= 128);
 }

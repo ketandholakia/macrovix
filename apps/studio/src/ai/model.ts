@@ -2,7 +2,7 @@
 // backend returns and reports the operator's choice. Rust owns policy.
 import { ai } from "../../../../packages/protocol/src/index";
 import type {
-  AiDiffProposal, AiMode, AiToolCall, ConsentDecision, ContextItem, ContextPack,
+  AiDiffProposal, AiModelSettings, AiMode, AiToolCall, ConsentDecision, ContextItem, ContextPack,
 } from "../../../../packages/protocol/src/ai.generated";
 
 export const MAX_PROMPT_BYTES = 16384;
@@ -11,6 +11,8 @@ export interface ContextPreview {
   readonly pack: ContextPack;
   /** Identifies exactly what was shown; approval is bound to it. */
   readonly digest: string;
+  /** Model and endpoint it would go to; empty for the simulated answer. */
+  readonly destination: string;
   readonly entries: readonly { readonly item: ContextItem; readonly content: string }[];
 }
 
@@ -25,7 +27,7 @@ export type AiStep =
   | { readonly kind: "context"; readonly preview: ContextPreview }
   | { readonly kind: "tool"; readonly call: AiToolCall; readonly arguments: string }
   | { readonly kind: "diff"; readonly review: DiffReview }
-  | { readonly kind: "done"; readonly text: string; readonly simulated: boolean };
+  | { readonly kind: "done"; readonly text: string; readonly simulated: boolean; readonly model: string };
 
 /** What the operator chose to include besides the request. */
 export interface AiScope {
@@ -42,6 +44,8 @@ export interface AiClient {
   decideProposal(proposalId: string, digest: string, decision: ConsentDecision): Promise<void>;
   applyProposal(proposalId: string): Promise<AiStep>;
   cancel(): Promise<void>;
+  settings(): Promise<AiModelSettings>;
+  saveSettings(settings: AiModelSettings): Promise<AiModelSettings>;
 }
 
 export type AiState =
@@ -51,7 +55,7 @@ export type AiState =
   | { readonly phase: "context"; readonly preview: ContextPreview; readonly prompt: string }
   | { readonly phase: "tool"; readonly call: AiToolCall; readonly arguments: string }
   | { readonly phase: "diff"; readonly review: DiffReview; readonly approved: boolean }
-  | { readonly phase: "done"; readonly text: string; readonly simulated: boolean }
+  | { readonly phase: "done"; readonly text: string; readonly simulated: boolean; readonly model: string }
   | { readonly phase: "error"; readonly message: string };
 
 /** A backend answer that does not match the contract is never displayed. */
@@ -85,6 +89,14 @@ export class AiController {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
   };
+
+  loadSettings(): Promise<AiModelSettings> | undefined {
+    return this.client?.settings();
+  }
+
+  saveSettings(settings: AiModelSettings): Promise<AiModelSettings> | undefined {
+    return this.client?.saveSettings(settings);
+  }
 
   async start(mode: AiMode, prompt: string, scope: AiScope): Promise<void> {
     const { phase } = this.#state;
@@ -153,7 +165,7 @@ export class AiController {
       if (step.kind === "context") this.#set({ phase: "context", preview: step.preview, prompt: this.#prompt });
       else if (step.kind === "tool") this.#set({ phase: "tool", call: step.call, arguments: step.arguments });
       else if (step.kind === "diff") this.#set({ phase: "diff", review: step.review, approved: false });
-      else this.#set({ phase: "done", text: step.text, simulated: step.simulated });
+      else this.#set({ phase: "done", text: step.text, simulated: step.simulated, model: step.model });
     } catch (error) {
       this.#fail(current, error);
     }

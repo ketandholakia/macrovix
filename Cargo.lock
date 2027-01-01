@@ -2059,6 +2059,7 @@ name = "macrovix-studio"
 version = "0.1.0"
 dependencies = [
  "macrovix-ai-core",
+ "macrovix-ai-transport",
  "macrovix-database",
  "macrovix-execution-manager",
  "macrovix-ipc-client",

@@ -11,6 +11,7 @@ default = ["custom-protocol"]
 [dependencies]
 tauri = { version = "=2.13.0", features = [] }
 macrovix-ai-core = { path = "../../../crates/ai-core" }
+macrovix-ai-transport = { path = "../../../crates/ai-transport" }
 macrovix-database = { path = "../../../crates/database" }
 macrovix-ipc-client = { path = "../../../crates/ipc-client" }
 macrovix-platform-core = { path = "../../../crates/platform-core" }

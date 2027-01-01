@@ -3,6 +3,16 @@
 
 use crate::{Store, StoreError};
 
+/// A new AI session. `model` is empty for the mock.
+pub struct AiSessionRow<'a> {
+    pub session_id: &'a str,
+    pub workspace_id: &'a str,
+    pub mode: &'a str,
+    pub provider_kind: &'a str,
+    pub model: &'a str,
+    pub context_digest: &'a str,
+}
+
 /// One tool-call state change.
 pub struct AiToolCallRow<'a> {
     pub session_id: &'a str,
@@ -25,22 +35,48 @@ pub struct AiProposalRow<'a> {
 impl Store {
     pub async fn insert_ai_session(
         &self,
-        session_id: &str,
-        workspace_id: &str,
-        mode: &str,
-        provider_kind: &str,
-        context_digest: &str,
+        row: AiSessionRow<'_>,
         now_ms: i64,
     ) -> Result<(), StoreError> {
         sqlx::query(
-            "INSERT INTO ai_sessions(session_id, workspace_id, mode, provider_kind,
-             context_digest, started_at) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO ai_sessions(session_id, workspace_id, mode, provider_kind, model,
+             context_digest, started_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
-        .bind(session_id)
+        .bind(row.session_id)
+        .bind(row.workspace_id)
+        .bind(row.mode)
+        .bind(row.provider_kind)
+        .bind(Some(row.model).filter(|model| !model.is_empty()))
+        .bind(row.context_digest)
+        .bind(now_ms)
+        .execute(self.pool_handle())
+        .await?;
+        Ok(())
+    }
+
+    /// The saved AI settings document, validated by the caller.
+    pub async fn ai_settings(&self, workspace_id: &str) -> Result<Option<String>, StoreError> {
+        Ok(
+            sqlx::query_scalar("SELECT json FROM ai_settings WHERE workspace_id = ?")
+                .bind(workspace_id)
+                .fetch_optional(self.pool_handle())
+                .await?,
+        )
+    }
+
+    pub async fn set_ai_settings(
+        &self,
+        workspace_id: &str,
+        json: &str,
+        now_ms: i64,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT INTO ai_settings(workspace_id, json, updated_at) VALUES (?, ?, ?)
+             ON CONFLICT(workspace_id) DO UPDATE SET json = excluded.json,
+             updated_at = excluded.updated_at",
+        )
         .bind(workspace_id)
-        .bind(mode)
-        .bind(provider_kind)
-        .bind(context_digest)
+        .bind(json)
         .bind(now_ms)
         .execute(self.pool_handle())
         .await?;
