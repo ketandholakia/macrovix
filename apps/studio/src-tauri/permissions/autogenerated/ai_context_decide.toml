@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ai-context-decide"
+description = "Enables the ai_context_decide command without any pre-configured scope."
+commands.allow = ["ai_context_decide"]
+
+[[permission]]
+identifier = "deny-ai-context-decide"
+description = "Denies the ai_context_decide command without any pre-configured scope."
+commands.deny = ["ai_context_decide"]

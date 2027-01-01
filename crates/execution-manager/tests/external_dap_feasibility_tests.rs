@@ -502,9 +502,11 @@ fn qualifies_debugpy_full_dap_lifecycle_stepping_variables_and_cleanup() {
 
 #[test]
 fn external_debugger_remains_inactive_and_resists_cross_session_hijack() {
+    use macrovix_execution_manager::external_debugger::NETCOREDBG_DEBUGGER_ENABLED;
     use macrovix_execution_manager::runtime_consent::EXTERNAL_DEBUGGER_ENABLED;
     const {
         assert!(!EXTERNAL_DEBUGGER_ENABLED);
+        assert!(!NETCOREDBG_DEBUGGER_ENABLED);
     }
 
     let local_app_data = std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA");
@@ -544,6 +546,9 @@ fn stage_f_external_debugger_policy_bounds_and_debugpy_loopback_security() {
     };
 
     assert!(!ExternalDebuggerService::is_production_enabled());
+    let debugger_enabled =
+        macrovix_execution_manager::external_debugger::NETCOREDBG_DEBUGGER_ENABLED;
+    assert!(!std::hint::black_box(debugger_enabled));
     assert_eq!(EXPECTED_NETCOREDBG_SHA256.len(), 64);
     assert_eq!(EXPECTED_DEBUGPY_VENV_PY_SHA256.len(), 64);
 

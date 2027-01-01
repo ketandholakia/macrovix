@@ -11,6 +11,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+pub mod ai;
 pub mod execution;
 pub use sqlx;
 

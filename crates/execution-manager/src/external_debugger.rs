@@ -11,7 +11,9 @@ use std::sync::atomic::AtomicUsize;
 
 pub const MAX_DAP_MESSAGE_BYTES: usize = 1_048_576;
 pub const MAX_PENDING_DAP_REQUESTS: usize = 16;
-pub const NETCOREDBG_DEBUGGER_ENABLED: bool = true;
+/// Production command-path dispatch remains disabled until bounded DAP I/O,
+/// durable recovery, and process-tree containment are qualified.
+pub const NETCOREDBG_DEBUGGER_ENABLED: bool = false;
 pub const DEBUGPY_DEBUGGER_ENABLED: bool = false;
 
 pub const EXPECTED_NETCOREDBG_SHA256: &str =

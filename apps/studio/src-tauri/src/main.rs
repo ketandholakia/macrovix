@@ -12,6 +12,7 @@ use std::time::SystemTime;
 use tauri::{Manager, State, Url, WebviewWindowBuilder};
 use tokio::sync::Mutex;
 
+mod ai_commands;
 mod build_commands;
 mod debug_commands;
 mod execution_commands;
@@ -297,10 +298,15 @@ fn main() {
                     })?;
             tauri::async_runtime::block_on(store.ensure_workspace(WORKSPACE, &directory))
                 .map_err(|_| std::io::Error::other("Could not register the local workspace."))?;
-            let _ =
-                tauri::async_runtime::block_on(store.reconcile_interrupted_runs_on_startup(
+            tauri::async_runtime::block_on(
+                store.reconcile_interrupted_runs_on_startup(
                     macrovix_database::execution::now_unix_ms(),
-                ));
+                ),
+            )
+            .map_err(|_| {
+                std::io::Error::other("Could not reconcile interrupted execution and build runs.")
+            })?;
+            app.manage(ai_commands::AiSlot::default());
             app.manage(Studio {
                 store,
                 data_directory: directory.clone(),
@@ -370,14 +376,25 @@ fn main() {
             build_commands::build_workspace_preview,
             build_commands::build_workspace_run,
             build_commands::build_workspace_cancel,
+            build_commands::build_workspace_status,
+            build_commands::build_workspace_resolve_recovery,
             debug_commands::debug_external_start,
             debug_commands::debug_external_command,
+            debug_commands::debug_external_resolve_recovery,
             execution_commands::batch_external_run,
+            execution_commands::batch_external_resolve_recovery,
             execution_commands::execution_cancel,
             execution_commands::execution_status,
+            execution_commands::execution_resolve_recovery,
             execution_commands::debug_session_start,
             execution_commands::debug_session_step,
             execution_commands::batch_run,
+            ai_commands::ai_context_preview,
+            ai_commands::ai_context_decide,
+            ai_commands::ai_tool_decide,
+            ai_commands::ai_proposal_decide,
+            ai_commands::ai_proposal_apply,
+            ai_commands::ai_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("Studio desktop runtime");
@@ -436,11 +453,13 @@ mod security_tests {
     }
 
     /// The static permission boundary: the capability file grants exactly the
-    /// operator-approved command set. The Phase 2 workbench commands were
-    /// activated after operator approval of the matching diff, and the T3-07
-    /// language commands were added after their reviewed diffs —
-    /// 29 explicit permissions in total: main window only, no wildcards, no
-    /// shell, filesystem-plugin, HTTP, dialog or process permissions.
+    /// operator-approved command set. Phase 2 workbench, T3-07 language, and
+    /// Stage F1 build-recovery commands were activated after operator approval
+    /// of their reviewed diffs (ADR-045/ADR-046); the Stage F2 debug recovery
+    /// resolution was added under ADR-048; the execution recovery resolution
+    /// was added under ADR-049 and six AI commands under ADR-059 — 56 in total:
+    /// main window only, no wildcards, no shell, filesystem-plugin, HTTP,
+    /// dialog or process permissions.
     #[test]
     fn capability_grants_exactly_the_approved_allowlist() {
         let capabilities: Value =
@@ -460,18 +479,29 @@ mod security_tests {
         assert_eq!(
             permissions,
             [
+                "allow-ai-cancel",
+                "allow-ai-context-decide",
+                "allow-ai-context-preview",
+                "allow-ai-proposal-apply",
+                "allow-ai-proposal-decide",
+                "allow-ai-tool-decide",
+                "allow-batch-external-resolve-recovery",
                 "allow-batch-external-run",
                 "allow-batch-run",
                 "allow-build-workspace-cancel",
                 "allow-build-workspace-preview",
+                "allow-build-workspace-resolve-recovery",
                 "allow-build-workspace-run",
+                "allow-build-workspace-status",
                 "allow-connect-mock",
                 "allow-debug-external-command",
+                "allow-debug-external-resolve-recovery",
                 "allow-debug-external-start",
                 "allow-debug-session-start",
                 "allow-debug-session-step",
                 "allow-disconnect-mock",
                 "allow-execution-cancel",
+                "allow-execution-resolve-recovery",
                 "allow-execution-run",
                 "allow-execution-status",
                 "allow-form-resolve-events",
@@ -662,8 +692,12 @@ mod security_tests {
             "build_workspace_preview",
             "build_workspace_run",
             "build_workspace_cancel",
+            "build_workspace_status",
+            "build_workspace_resolve_recovery",
+            "debug_external_resolve_recovery",
             "execution_cancel",
             "execution_status",
+            "execution_resolve_recovery",
             "debug_session_start",
             "debug_session_step",
             "batch_run",
@@ -755,7 +789,18 @@ mod security_tests {
             assert!(main.contains(&format!("git_mutation_commands::{command}")));
         }
         assert!(!build.contains(r#""git_file_history""#));
-        assert_eq!(capabilities["permissions"].as_array().unwrap().len(), 45);
+        for command in [
+            "ai_context_preview",
+            "ai_context_decide",
+            "ai_tool_decide",
+            "ai_proposal_decide",
+            "ai_proposal_apply",
+            "ai_cancel",
+        ] {
+            assert!(build.contains(&format!(r#""{command}""#)));
+            assert!(main.contains(&format!("ai_commands::{command}")));
+        }
+        assert_eq!(capabilities["permissions"].as_array().unwrap().len(), 56);
     }
 
     /// The registry admission gate as wired into `connect_mock`: a mock report stays

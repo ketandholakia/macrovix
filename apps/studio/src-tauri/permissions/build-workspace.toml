@@ -12,3 +12,13 @@ commands.allow = ["build_workspace_run"]
 identifier = "allow-build-workspace-cancel"
 description = "Allow cancellation of an owned active C# workspace build"
 commands.allow = ["build_workspace_cancel"]
+
+[[permission]]
+identifier = "allow-build-workspace-status"
+description = "Allow read-only controlled C# workspace build status and recovery inspection"
+commands.allow = ["build_workspace_status"]
+
+[[permission]]
+identifier = "allow-build-workspace-resolve-recovery"
+description = "Allow verified operator build recovery resolution"
+commands.allow = ["build_workspace_resolve_recovery"]

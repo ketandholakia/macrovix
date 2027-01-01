@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-debug-external-resolve-recovery"
+description = "Enables the debug_external_resolve_recovery command without any pre-configured scope."
+commands.allow = ["debug_external_resolve_recovery"]
+
+[[permission]]
+identifier = "deny-debug-external-resolve-recovery"
+description = "Denies the debug_external_resolve_recovery command without any pre-configured scope."
+commands.deny = ["debug_external_resolve_recovery"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-build-workspace-resolve-recovery"
+description = "Enables the build_workspace_resolve_recovery command without any pre-configured scope."
+commands.allow = ["build_workspace_resolve_recovery"]
+
+[[permission]]
+identifier = "deny-build-workspace-resolve-recovery"
+description = "Denies the build_workspace_resolve_recovery command without any pre-configured scope."
+commands.deny = ["build_workspace_resolve_recovery"]

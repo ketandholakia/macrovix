@@ -41,14 +41,25 @@
                         "allow-execution-run",
                         "allow-execution-cancel",
                         "allow-execution-status",
+                        "allow-execution-resolve-recovery",
+                        "allow-batch-external-resolve-recovery",
                         "allow-debug-session-start",
                         "allow-debug-session-step",
                         "allow-batch-run",
                         "allow-build-workspace-preview",
                         "allow-build-workspace-run",
                         "allow-build-workspace-cancel",
+                        "allow-build-workspace-status",
+                        "allow-build-workspace-resolve-recovery",
                         "allow-debug-external-start",
                         "allow-debug-external-command",
-                        "allow-batch-external-run"
+                        "allow-debug-external-resolve-recovery",
+                        "allow-batch-external-run",
+                        "allow-ai-context-preview",
+                        "allow-ai-context-decide",
+                        "allow-ai-tool-decide",
+                        "allow-ai-proposal-decide",
+                        "allow-ai-proposal-apply",
+                        "allow-ai-cancel"
                     ]
 }

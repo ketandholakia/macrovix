@@ -4,6 +4,7 @@ node_modules/
 /dist/
 apps/studio/dist/
 apps/studio/src-tauri/gen/
+apps/studio/src-tauri/binaries/*.exe
 bin/
 obj/
 TestResults/

@@ -111,4 +111,22 @@ if (!ExecutionTypes.IsKnown("ExecutionRequest") || ExecutionTypes.IsKnown("Unkno
     ExecutionProtocol.Major != 1 || ExecutionProtocol.Minor != 0)
     throw new InvalidOperationException("Unexpected execution type registry state.");
 
-Console.WriteLine("PASS C# shared protocol, bridge-method, workbench, visual and execution fixtures.");
+// AI contract fixtures: identical accept/deny verdicts to TypeScript and Rust.
+using var aiFixtures = JsonDocument.Parse(File.ReadAllText(Path.Combine(baseDirectory, "ai.json")));
+foreach (var group in new[] { "types", "objects", "unknown" })
+{
+    foreach (JsonElement fixture in aiFixtures.RootElement.GetProperty(group).EnumerateArray())
+    {
+        var type = fixture.GetProperty("type").GetString()
+            ?? throw new InvalidOperationException("Fixture type is not a string.");
+        var accepted = AiTypes.Check(type, fixture.GetProperty("value").Clone());
+        if (accepted != fixture.GetProperty("accept").GetBoolean())
+            throw new InvalidOperationException($"Unexpected C# ai result: {fixture}");
+    }
+}
+
+if (!AiTypes.IsKnown("AiDiffProposal") || AiTypes.IsKnown("UnknownAiType") ||
+    AiProtocol.Major != 1 || AiProtocol.Minor != 0)
+    throw new InvalidOperationException("Unexpected ai type registry state.");
+
+Console.WriteLine("PASS C# shared protocol, bridge-method, workbench, visual, execution and ai fixtures.");

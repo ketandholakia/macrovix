@@ -2,9 +2,15 @@
 
 //! Test-only helper process that owns a `ContainedWorker` Job Object,
 //! launches the `.NET` or `Node.js` synthetic worker + descendant tree,
-//! writes a deterministic sync file (`ready_file`), and blocks so the
-//! parent test harness can abruptly terminate this helper process and
+//! atomically publishes a deterministic sync file (`ready_file`), and blocks
+//! so the parent test harness can abruptly terminate this helper process and
 //! independently verify `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`.
+//!
+//! Before the worker can be spawned this helper verifies the pinned executable
+//! hash. That check is CPU-bound and slow in the unoptimized test profile
+//! (several seconds for the 100 MB `node.exe`), so readiness publication is
+//! expected to lag process start; parents must wait on the published file
+//! rather than assume a fixed startup time.
 
 use macrovix_execution_manager::external_worker::{
     ContainedWorker, EXPECTED_DOTNET_EXE, EXPECTED_DOTNET_SHA256, EXPECTED_NODE_EXE,
@@ -86,7 +92,12 @@ fn main() {
         "workerPid": worker.root_pid,
         "descendantPid": descendant_pid
     });
-    std::fs::write(ready_file, sync_payload.to_string()).expect("write ready_file");
+    // Publish atomically: write a sibling temporary file, then rename it over the
+    // readiness path so a polling parent never observes an empty or partial file.
+    let mut staged_ready = ready_file.as_os_str().to_os_string();
+    staged_ready.push(format!(".{}.tmp", std::process::id()));
+    std::fs::write(&staged_ready, sync_payload.to_string()).expect("write staged ready_file");
+    std::fs::rename(&staged_ready, ready_file).expect("publish ready_file");
 
     // Hold the Job Object handle open until abruptly terminated by parent test.
     loop {

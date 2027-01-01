@@ -4,6 +4,7 @@
 //! and build_consents/build_runs immutability & recovery protection.
 
 use macrovix_database::Store;
+use macrovix_database::execution::VerifiedDebugRecoveryEvidence;
 use macrovix_security::Scope;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use std::path::PathBuf;
@@ -143,7 +144,7 @@ fn upgrade_0009_to_0010_inside_transaction_with_fk_on_preserves_data_and_rollbac
             .filter(|p| {
                 p.file_name()
                     .and_then(|n| n.to_str())
-                    .is_some_and(|s| s.ends_with(".sql") && !s.starts_with("0010") && !s.starts_with("0011"))
+                    .is_some_and(|s| s.ends_with(".sql") && s < "0010")
             })
             .collect();
         migs.sort();
@@ -215,6 +216,117 @@ fn upgrade_0009_to_0010_inside_transaction_with_fk_on_preserves_data_and_rollbac
         assert!(fk_violations.is_empty());
 
         pool.close().await;
+    });
+    let _ = std::fs::remove_file(&db_path);
+}
+
+#[test]
+fn external_debug_sessions_reconcile_on_startup_and_require_verified_recovery() {
+    let db_path = temp_db_path("debug_recovery");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let store = Store::open(&db_path).await.unwrap();
+        store
+            .register_workspace("ws_dbg", &PathBuf::from("D:\\tmp\\ws_dbg"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO projects(id, workspace_id, name, manifest_path, created_utc)
+             VALUES ('p_dbg', 'ws_dbg', 'PDbg', 'macrovix.json', '2026-12-27T00:00:00Z')",
+        )
+        .execute(store.pool_handle())
+        .await
+        .unwrap();
+        let grant_id = store
+            .issue_grant(
+                "op@local",
+                "ws_dbg",
+                Scope::DebugExternal,
+                SystemTime::now() + Duration::from_secs(600),
+            )
+            .await
+            .unwrap();
+
+        sqlx::query(
+            "INSERT INTO external_debug_sessions(session_id, actor, workspace_id, project_id, grant_id, adapter, adapter_sha256, artifact_path, artifact_sha256, source_revision, generation, lifecycle, recovery_required, created_at, updated_at)
+             VALUES ('dbg-1', 'op@local', 'ws_dbg', 'p_dbg', ?, 'netcoredbg', ?, 'bin/App.dll', 'art', 'rev', 2, 'paused', 0, 1000, 1100)",
+        )
+        .bind(grant_id)
+        .bind("a".repeat(64))
+        .execute(store.pool_handle())
+        .await
+        .unwrap();
+
+        assert_eq!(
+            store
+                .reconcile_interrupted_runs_on_startup(2000)
+                .await
+                .unwrap(),
+            1
+        );
+        let unresolved = store
+            .unresolved_debug_recovery_sessions("ws_dbg")
+            .await
+            .unwrap();
+        assert_eq!(unresolved.len(), 1);
+        assert_eq!(unresolved[0].lifecycle, "unknown");
+        assert!(unresolved[0].recovery_required);
+
+        // Quiescence evidence construction fails closed when active_processes != 0
+        assert!(
+            VerifiedDebugRecoveryEvidence::from_job_object_quiescence(
+                "dres-1".into(),
+                "dbg-1".into(),
+                "ws_dbg".into(),
+                "p_dbg".into(),
+                1,
+                true,
+                2100,
+            )
+            .is_err()
+        );
+
+        let evidence = VerifiedDebugRecoveryEvidence::from_job_object_quiescence(
+            "dres-2".into(),
+            "dbg-1".into(),
+            "ws_dbg".into(),
+            "p_dbg".into(),
+            0,
+            true,
+            2100,
+        )
+        .unwrap();
+        // Wrong actor refused
+        assert!(
+            store
+                .resolve_external_debug_recovery(&evidence, "other@local", 2200)
+                .await
+                .is_err()
+        );
+        store
+            .resolve_external_debug_recovery(&evidence, "op@local", 2200)
+            .await
+            .unwrap();
+
+        assert!(
+            store
+                .unresolved_debug_recovery_sessions("ws_dbg")
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let rec = store
+            .get_external_debug_session("dbg-1")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(rec.lifecycle, "unknown");
+        assert!(!rec.recovery_required);
+
+        store.close().await;
     });
     let _ = std::fs::remove_file(&db_path);
 }

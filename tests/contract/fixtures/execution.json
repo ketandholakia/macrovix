@@ -15,9 +15,9 @@
         "projectId": "proj_1",
         "target": {
           "session": { "id": "sess_1", "generation": 1 },
-          "document": { "id": "doc_1", "type": "document", "generation": 1 },
-          "page": { "id": "page_1", "type": "page", "generation": 1 },
-          "layer": { "id": "layer_1", "type": "layer", "generation": 1 }
+          "document": { "id": "doc_1", "type": "document", "session": { "id": "sess_1", "generation": 1 } },
+          "page": { "id": "page_1", "type": "page", "session": { "id": "sess_1", "generation": 1 } },
+          "layer": { "id": "layer_1", "type": "layer", "session": { "id": "sess_1", "generation": 1 } }
         },
         "entryPoint": "Main.Run",
         "runtime": "vba",

@@ -247,7 +247,7 @@ impl StagedArtifact {
     }
 }
 
-fn open_share_read_lock(path: &Path) -> Result<File, ConsentError> {
+pub fn open_share_read_lock(path: &Path) -> Result<File, ConsentError> {
     let mut read_opts = OpenOptions::new();
     read_opts.read(true);
     #[cfg(windows)]
@@ -260,7 +260,7 @@ fn open_share_read_lock(path: &Path) -> Result<File, ConsentError> {
         .map_err(|_| ConsentError::StagingFailed)
 }
 
-fn open_directory_no_delete_lock(dir: &Path) -> Result<File, ConsentError> {
+pub(crate) fn open_directory_no_delete_lock(dir: &Path) -> Result<File, ConsentError> {
     let mut opts = OpenOptions::new();
     opts.read(true);
     #[cfg(windows)]
@@ -274,7 +274,7 @@ fn open_directory_no_delete_lock(dir: &Path) -> Result<File, ConsentError> {
     opts.open(dir).map_err(|_| ConsentError::StagingFailed)
 }
 
-fn lock_ancestor_directories(path: &Path) -> Vec<File> {
+pub(crate) fn lock_ancestor_directories(path: &Path) -> Vec<File> {
     let mut locks = Vec::new();
     let mut cur = path.parent();
     while let Some(dir) = cur {
@@ -290,7 +290,7 @@ fn lock_ancestor_directories(path: &Path) -> Vec<File> {
     locks
 }
 
-fn reject_reparse_ancestors(path: &Path) -> Result<(), ConsentError> {
+pub fn reject_reparse_ancestors(path: &Path) -> Result<(), ConsentError> {
     let mut cur = PathBuf::new();
     for comp in path.components() {
         cur.push(comp);
@@ -313,7 +313,7 @@ fn reject_reparse_ancestors(path: &Path) -> Result<(), ConsentError> {
     Ok(())
 }
 
-fn reject_hard_links(path: &Path) -> Result<(), ConsentError> {
+pub fn reject_hard_links(path: &Path) -> Result<(), ConsentError> {
     #[cfg(windows)]
     {
         #[repr(C)]
@@ -1075,30 +1075,45 @@ pub fn normalize_workspace_rel_dll(rel: &str) -> Result<String, &'static str> {
     Ok(normalized)
 }
 
-fn read_verified_regular_file(
+pub fn verify_workspace_regular_file(
+    canonical_root: &Path,
+    abs: &Path,
+    max_bytes: usize,
+) -> Result<(PathBuf, Vec<u8>, String), &'static str> {
+    reject_reparse_ancestors(abs)
+        .map_err(|_| "Unsafe reparse point in workspace artifact path.")?;
+    let canonical_file = std::fs::canonicalize(abs)
+        .map_err(|_| "Required workspace artifact or dependency is missing.")?;
+    if !canonical_file.starts_with(canonical_root) {
+        return Err("Workspace artifact or dependency escapes project root.");
+    }
+    reject_hard_links(&canonical_file)
+        .map_err(|_| "Hard-linked workspace artifact files are not permitted.")?;
+    let meta = std::fs::metadata(&canonical_file)
+        .map_err(|_| "Workspace artifact metadata unavailable.")?;
+    if !meta.is_file() {
+        return Err("Workspace artifact target is not a regular file.");
+    }
+    let bytes = std::fs::read(&canonical_file).map_err(|_| "Could not read workspace artifact.")?;
+    if bytes.len() > max_bytes {
+        return Err("Workspace artifact exceeds maximum allowed size.");
+    }
+    let sha = sha256_hex_bytes(&bytes);
+    Ok((canonical_file, bytes, sha))
+}
+
+pub(crate) fn read_verified_regular_file(
     canonical_root: &Path,
     abs: &Path,
     total_bytes: &mut usize,
 ) -> Result<(PathBuf, Vec<u8>, String), &'static str> {
-    reject_reparse_ancestors(abs).map_err(|_| "Unsafe reparse point in .NET artifact path.")?;
-    let canonical_file = std::fs::canonicalize(abs)
-        .map_err(|_| "Required .NET artifact or dependency is missing.")?;
-    if !canonical_file.starts_with(canonical_root) {
-        return Err(".NET artifact or dependency escapes project root.");
-    }
-    reject_hard_links(&canonical_file)
-        .map_err(|_| "Hard-linked .NET artifact files are not permitted.")?;
-    let meta =
-        std::fs::metadata(&canonical_file).map_err(|_| ".NET artifact metadata unavailable.")?;
-    if !meta.is_file() {
-        return Err(".NET artifact target is not a regular file.");
-    }
-    let bytes = std::fs::read(&canonical_file).map_err(|_| "Could not read .NET artifact.")?;
+    let remaining = MAX_DOTNET_CLOSURE_BYTES.saturating_sub(*total_bytes);
+    let (canonical_file, bytes, sha) =
+        verify_workspace_regular_file(canonical_root, abs, remaining)?;
     *total_bytes = total_bytes.saturating_add(bytes.len());
     if *total_bytes > MAX_DOTNET_CLOSURE_BYTES {
         return Err("Prebuilt .NET closure exceeds maximum total size (64 MiB).");
     }
-    let sha = sha256_hex_bytes(&bytes);
     Ok((canonical_file, bytes, sha))
 }
 
@@ -1877,39 +1892,276 @@ impl StagedWorkspacePython {
     }
 }
 
-/// Stage F1 feature gate: controlled C# workspace compilation.
+/// Stage F1 feature gate: controlled C#/VB.NET workspace compilation.
 pub const CSHARP_WORKSPACE_BUILD_ENABLED: bool = true;
 
 /// Stage F feature gate: external DAP debugging remains inactive until Stage F authorization.
 pub const EXTERNAL_DEBUGGER_ENABLED: bool = false;
 
-/// Generate a backend-controlled minimal SDK `.csproj` for an approved `.cs` file list.
-pub fn generate_restricted_sdk_csproj(
+/// Generate an unpredictable cryptographically random identifier with the given prefix.
+pub fn generate_unpredictable_token(prefix: &str, byte_len: usize) -> Result<String, &'static str> {
+    if byte_len == 0 || byte_len > 64 {
+        return Err("Invalid random token byte length.");
+    }
+    let mut buf = vec![0u8; byte_len];
+    #[cfg(windows)]
+    {
+        #[link(name = "bcrypt")]
+        unsafe extern "system" {
+            fn BCryptGenRandom(
+                hAlgorithm: *mut std::ffi::c_void,
+                pbBuffer: *mut u8,
+                cbBuffer: u32,
+                dwFlags: u32,
+            ) -> i32;
+        }
+        const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+        let status = unsafe {
+            BCryptGenRandom(
+                std::ptr::null_mut(),
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        };
+        if status != 0 {
+            return Err("Could not generate secure random identifier.");
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        return Err("Secure identifier generation requires Windows BCryptGenRandom.");
+    }
+    let mut out = String::with_capacity(prefix.len() + byte_len * 2);
+    out.push_str(prefix);
+    for b in buf {
+        out.push_str(&format!("{b:02x}"));
+    }
+    Ok(out)
+}
+
+fn is_windows_reserved_device_name(stem: &str) -> bool {
+    let base = stem.split('.').next().unwrap_or("").to_ascii_uppercase();
+    matches!(
+        base.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+/// Validate and normalize a workspace-relative source file path.
+pub fn normalize_workspace_rel_source_path(rel: &str) -> Result<String, &'static str> {
+    let trimmed = rel.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 260
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+        || trimmed.contains(':')
+        || trimmed.contains('\0')
+        || trimmed.chars().any(|c| c.is_control())
+    {
+        return Err("Invalid workspace-relative source path.");
+    }
+    let norm = trimmed.replace('\\', "/");
+    let mut parts = Vec::new();
+    for seg in norm.split('/') {
+        if seg.is_empty()
+            || seg == "."
+            || seg == ".."
+            || seg.ends_with('.')
+            || seg.ends_with(' ')
+            || is_windows_reserved_device_name(seg)
+        {
+            return Err("Invalid workspace-relative source path.");
+        }
+        parts.push(seg);
+    }
+    Ok(parts.join("/"))
+}
+
+/// Validate and normalize a workspace-relative source path against the shared
+/// path-safety gauntlet, requiring the given file extension.
+fn normalize_source_rel_path(
+    rel: &str,
+    allowed_ext: &str,
+    invalid_message: &'static str,
+) -> Result<String, &'static str> {
+    let trimmed = rel.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 260
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+        || trimmed.contains(':')
+        || trimmed.contains('\0')
+        || trimmed.contains('<')
+        || trimmed.contains('>')
+        || trimmed.contains('"')
+        || trimmed.contains('\'')
+        || trimmed.contains('&')
+        || trimmed.contains(';')
+        || trimmed
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '$' | '%' | '*' | '?'))
+    {
+        return Err(invalid_message);
+    }
+    let norm = trimmed.replace('\\', "/");
+    let mut parts = Vec::new();
+    for seg in norm.split('/') {
+        if seg.is_empty()
+            || seg == "."
+            || seg == ".."
+            || seg.ends_with('.')
+            || seg.ends_with(' ')
+            || is_windows_reserved_device_name(seg)
+        {
+            return Err(invalid_message);
+        }
+        parts.push(seg);
+    }
+    let normalized = parts.join("/");
+    if !normalized.to_ascii_lowercase().ends_with(allowed_ext) {
+        return Err(invalid_message);
+    }
+    Ok(normalized)
+}
+
+/// Normalize a C# source relative path (`.cs` files only).
+pub fn normalize_cs_rel_path(rel: &str) -> Result<String, &'static str> {
+    normalize_source_rel_path(rel, ".cs", "Invalid C# source relative path.")
+}
+
+/// Normalize a VB.NET source relative path (`.vb` files only).
+pub fn normalize_vb_rel_path(rel: &str) -> Result<String, &'static str> {
+    normalize_source_rel_path(rel, ".vb", "Invalid VB.NET source relative path.")
+}
+
+/// Source language of a controlled workspace build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildLanguage {
+    CSharp,
+    Vb,
+}
+
+impl BuildLanguage {
+    /// Determine the build language from a raw source relative path list.
+    /// Unrecognized extensions do not influence detection (the language normalizer
+    /// rejects them with the language-specific message); sets mixing `.cs` and `.vb`
+    /// sources are refused.
+    pub fn from_source_rel_paths(paths: &[String]) -> Result<Self, &'static str> {
+        let mut has_cs = false;
+        let mut has_vb = false;
+        for rel in paths {
+            match rel
+                .rsplit('.')
+                .next()
+                .map(str::to_ascii_lowercase)
+                .as_deref()
+            {
+                Some("cs") => has_cs = true,
+                Some("vb") => has_vb = true,
+                _ => {}
+            }
+        }
+        if has_cs && has_vb {
+            return Err("Mixed C# and VB.NET source sets are not permitted in one build.");
+        }
+        if has_vb {
+            Ok(Self::Vb)
+        } else {
+            Ok(Self::CSharp)
+        }
+    }
+
+    /// Staged project file extension for this language (`.csproj` vs `.vbproj`).
+    pub fn project_file_ext(self) -> &'static str {
+        match self {
+            Self::CSharp => "csproj",
+            Self::Vb => "vbproj",
+        }
+    }
+
+    /// Normalize one source relative path for this language.
+    pub fn normalize_rel(self, rel: &str) -> Result<String, &'static str> {
+        match self {
+            Self::CSharp => normalize_cs_rel_path(rel),
+            Self::Vb => normalize_vb_rel_path(rel),
+        }
+    }
+}
+
+/// Language-specific generator messages (static strings; the error type is `&'static str`).
+fn restricted_sdk_project_messages(
+    language: BuildLanguage,
+) -> (&'static str, &'static str, &'static str) {
+    match language {
+        BuildLanguage::CSharp => (
+            "At least one .cs source file is required.",
+            "Too many C# source files (max 64).",
+            "Duplicate C# source relative path.",
+        ),
+        BuildLanguage::Vb => (
+            "At least one .vb source file is required.",
+            "Too many VB.NET source files (max 64).",
+            "Duplicate VB.NET source relative path.",
+        ),
+    }
+}
+
+/// Generate a backend-controlled minimal SDK project for an approved source file list
+/// (`.cs` files for C# builds, `.vb` files for VB.NET builds). Callers stage the returned
+/// text under the matching project file extension (`BuildLanguage::project_file_ext`).
+pub fn generate_restricted_sdk_project(
     assembly_name: &str,
-    cs_rel_paths: &[&str],
+    source_rel_paths: &[&str],
+    language: BuildLanguage,
 ) -> Result<String, &'static str> {
     if assembly_name.is_empty()
+        || assembly_name.len() > 64
+        || assembly_name.starts_with('.')
+        || assembly_name.ends_with('.')
+        || assembly_name.contains("..")
+        || is_windows_reserved_device_name(assembly_name)
         || !assembly_name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
     {
-        return Err("Invalid C# assembly name.");
+        return Err("Invalid assembly name.");
     }
-    if cs_rel_paths.is_empty() {
-        return Err("At least one .cs source file is required.");
+    let (empty_message, too_many_message, duplicate_message) =
+        restricted_sdk_project_messages(language);
+    if source_rel_paths.is_empty() {
+        return Err(empty_message);
     }
+    if source_rel_paths.len() > 64 {
+        return Err(too_many_message);
+    }
+    let mut seen = BTreeSet::new();
     let mut compile_items = String::new();
-    for rel in cs_rel_paths {
-        let norm = rel.replace('\\', "/");
-        if norm.starts_with('/')
-            || norm.contains("..")
-            || norm.contains('<')
-            || norm.contains('>')
-            || norm.contains('"')
-            || norm.contains('&')
-            || !norm.ends_with(".cs")
-        {
-            return Err("Invalid C# source relative path.");
+    for rel in source_rel_paths {
+        let norm = language.normalize_rel(rel)?;
+        if !seen.insert(norm.to_ascii_lowercase()) {
+            return Err(duplicate_message);
         }
         compile_items.push_str(&format!("    <Compile Include=\"{}\" />\n", norm));
     }
@@ -1938,12 +2190,14 @@ pub fn validate_restricted_sdk_csproj_text(
     for forbidden in [
         "Directory.Build.props",
         "Directory.Build.targets",
+        "Directory.Packages.props",
         "NuGet.Config",
         "nuget.config",
+        "global.json",
     ] {
         if project_dir.join(forbidden).exists() {
             return Err(
-                "Inherited Directory.Build.props/targets or NuGet.Config is not permitted.",
+                "Inherited Directory.Build.props/targets, Directory.Packages.props, global.json, or NuGet.Config is not permitted.",
             );
         }
     }
@@ -1956,12 +2210,18 @@ pub fn validate_restricted_sdk_csproj_text(
         "<usingtask",
         "<analyzer",
         "<packagereference",
+        "<packagedownload",
         "<projectreference",
+        "<reference",
         "<exec",
         "<prebuildevent",
         "<postbuildevent",
         "<msbuild",
+        "<target ",
+        "<target>",
         "<additionalprobingpaths",
+        "<restoresources",
+        "<restoreadditionalprojectsources",
     ] {
         if lower.contains(banned) {
             return Err("Restricted C# build rejected unsafe MSBuild element.");

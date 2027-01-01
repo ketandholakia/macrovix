@@ -15,5 +15,9 @@
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src-attr 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
     }
   },
-  "bundle": { "active": false, "icon": ["icons/icon.ico"] }
+  "bundle": {
+    "active": false,
+    "icon": ["icons/icon.ico"],
+    "externalBin": ["binaries/macrovix-job-watchdog"]
+  }
 }

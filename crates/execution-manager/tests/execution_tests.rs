@@ -756,8 +756,9 @@ fn workflow_dispatch_and_batch_enforce_policies_cancellation_unknown_and_limits(
 #[test]
 fn synthetic_job_object_containment_and_descendant_quiescence() {
     use macrovix_execution_manager::containment_proto::run_synthetic_contained;
-    use std::path::Path;
-    use std::time::Duration;
+    use macrovix_execution_manager::external_worker::is_process_alive;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     let cmd = Path::new(r"C:\Windows\System32\cmd.exe");
     let ok = run_synthetic_contained(
@@ -775,17 +776,52 @@ fn synthetic_job_object_containment_and_descendant_quiescence() {
     assert_eq!(ok.remaining_active_processes, 0);
     assert!(ok.root_pid > 0 && ok.creation_time_100ns > 0);
 
-    // Spawn a descendant tree using explicit System32 path (since PATH is stripped) and verify TerminateJobObject kills all descendants
+    // Deterministic non-network parent+descendant helper inside Job Object containment
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let repo_root = manifest_dir.parent().unwrap().parent().unwrap();
+    let helper_exe = repo_root.join(r"target\debug\examples\containment_probe_helper.exe");
+    assert!(
+        helper_exe.is_file(),
+        "Build containment_probe_helper first: cargo build -p macrovix-execution-manager --example containment_probe_helper"
+    );
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let ready_file = std::env::temp_dir().join(format!("mvx_job_probe_{nanos}.json"));
+    let _ = std::fs::remove_file(&ready_file);
+    let _ = std::fs::remove_file(format!("{}.child", ready_file.display()));
+
+    let probe_cmd = format!("\"{}\" \"{}\"", helper_exe.display(), ready_file.display());
     let killed = run_synthetic_contained(
-        cmd,
-        r#"cmd.exe /C C:\Windows\System32\PING.EXE -n 20 127.0.0.1 >nul"#,
-        Duration::from_millis(250),
+        &helper_exe,
+        &probe_cmd,
+        Duration::from_millis(600),
         4096,
         8,
         128 * 1024 * 1024,
     )
     .unwrap();
-    assert!(killed.timed_out);
+    assert!(
+        killed.timed_out,
+        "expected Job Object timeout on probe helper"
+    );
     assert_eq!(killed.remaining_active_processes, 0);
     assert!(killed.total_processes_spawned >= 2);
+    if let Ok(raw) = std::fs::read_to_string(&ready_file)
+        && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
+        && let (Some(ppid), Some(cpid)) = (val["parentPid"].as_u64(), val["childPid"].as_u64())
+    {
+        assert!(
+            !is_process_alive(ppid as u32),
+            "parent PID must not survive"
+        );
+        assert!(
+            !is_process_alive(cpid as u32),
+            "descendant PID must not survive"
+        );
+    }
+    let _ = std::fs::remove_file(&ready_file);
+    let _ = std::fs::remove_file(format!("{}.child", ready_file.display()));
 }

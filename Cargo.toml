@@ -1,12 +1,22 @@
 [workspace]
-members = ["crates/protocol", "crates/platform-core", "crates/security", "crates/database", "crates/ipc-client", "crates/workbench", "crates/vba-language", "crates/workflow-engine", "crates/execution-manager", "apps/studio/src-tauri"]
-default-members = ["crates/protocol", "crates/platform-core", "crates/security", "crates/database", "crates/ipc-client", "crates/workbench", "crates/vba-language", "crates/workflow-engine", "crates/execution-manager"]
+members = ["crates/protocol", "crates/platform-core", "crates/security", "crates/database", "crates/ipc-client", "crates/workbench", "crates/vba-language", "crates/workflow-engine", "crates/execution-manager", "crates/job-watchdog", "crates/ai-core", "apps/studio/src-tauri"]
+default-members = ["crates/protocol", "crates/platform-core", "crates/security", "crates/database", "crates/ipc-client", "crates/workbench", "crates/vba-language", "crates/workflow-engine", "crates/execution-manager", "crates/job-watchdog", "crates/ai-core"]
 resolver = "3"
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100.1"
+
+# The hand-rolled SHA-256 in execution-manager (sha256_hex_bytes) is a hot path
+# for the git mutation staging qualification tests (16 x 8 MiB selected files,
+# hashed several times before the pinned Git child spawns). At the default dev
+# opt-level that phase costs ~60 s per pass set and exceeds the test harness's
+# readiness window under parallel load. opt-level = 1 keeps dev builds debug
+# (overflow checks and debug assertions stay on) while restoring the margin.
+# Release builds are unaffected.
+[profile.dev]
+opt-level = 1
 
 [workspace.dependencies]
 serde = { version = "=1.0.229", features = ["derive"] }
