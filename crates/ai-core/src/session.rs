@@ -184,7 +184,11 @@ impl AiSession {
         }
         let preview = self.preview.take().ok_or(SessionError::WrongStep)?;
         match preview.decide(decision, digest) {
-            Ok(_approved) => self.drive(gates).map(Some),
+            Ok(approved) => {
+                // Exactly what was previewed, and nothing read afterwards.
+                self.request.context = approved.entries().to_vec();
+                self.drive(gates).map(Some)
+            }
             Err(ContextError::Rejected) => {
                 self.phase = Phase::Closed;
                 Ok(None)

@@ -3,13 +3,14 @@
 //!
 //! A provider can only *ask* for a tool. Policy decides whether it may be
 //! asked of the operator, the operator approves each call, and policy is
-//! evaluated again before dispatch. Tool results are returned to the caller
-//! and are not sent back to the provider: that would be outbound context and
-//! needs its own consented pack.
+//! evaluated again before dispatch. The redacted result of an allowed call
+//! goes back to the provider on the next turn, within a size limit.
 
 use crate::adapter::ProviderAdapter;
 use crate::budget::AiBudget;
-use crate::envelope::{AiCompletionRequest, DeclaredToolCall};
+use crate::envelope::{
+    AiCompletionRequest, DeclaredToolCall, MAX_TOOL_EXCHANGE_BYTES, ToolExchange,
+};
 use crate::error::AiProviderError;
 use crate::redaction::{RedactingAdapter, Redactor};
 use macrovix_platform_core::WorkspaceTrust;
@@ -141,7 +142,40 @@ impl AuditLog {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolOutcome {
     pub tool_call_id: String,
+    pub name_wire: String,
+    pub arguments: String,
     pub result: String,
+}
+
+const CUT_MARK: &str = "\n[truncated]";
+
+fn cut(text: &str, limit: usize) -> &str {
+    let mut end = text.len().min(limit);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+/// Completed calls in order, sharing one byte allowance.
+fn exchanges(outcomes: &[ToolOutcome]) -> Vec<ToolExchange> {
+    let mut room = MAX_TOOL_EXCHANGE_BYTES;
+    outcomes
+        .iter()
+        .map(|outcome| {
+            let mut result = cut(&outcome.result, room).to_string();
+            room -= result.len();
+            if result.len() < outcome.result.len() {
+                result.push_str(CUT_MARK);
+            }
+            ToolExchange {
+                tool_call_id: outcome.tool_call_id.clone(),
+                name_wire: outcome.name_wire.clone(),
+                arguments: outcome.arguments.clone(),
+                result,
+            }
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -246,8 +280,10 @@ impl AgentRunner {
             if self.turns >= MAX_AGENT_TURNS {
                 return Advance::Stopped(StopReason::TurnLimit);
             }
+            let mut turn = request.clone();
+            turn.tool_exchanges = exchanges(&self.outcomes);
             let text = &mut self.text;
-            let streamed = adapter.stream(request, budget, cancel, &mut |event| {
+            let streamed = adapter.stream(&turn, budget, cancel, &mut |event| {
                 if text.len() + event.text_delta.len() <= MAX_TEXT_BYTES {
                     text.push_str(&event.text_delta);
                 }
@@ -333,6 +369,8 @@ impl AgentRunner {
                 record(AiToolCallStatus::Completed, "");
                 self.outcomes.push(ToolOutcome {
                     tool_call_id: call.tool_call_id.clone(),
+                    name_wire: call.name_wire.clone(),
+                    arguments: call.arguments.clone(),
                     result,
                 });
                 Ok(())

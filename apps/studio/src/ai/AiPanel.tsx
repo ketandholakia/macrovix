@@ -137,6 +137,7 @@ export function AiPanel({
         <section aria-label="Tool approval">
           <h4>Allow this tool once?</h4>
           <p><strong>{state.call.name}</strong></p>
+          <p>Allowing it also sends the result to the model, with recognised secrets redacted.</p>
           <pre className="ai-text">{state.arguments || "(no arguments)"}</pre>
           <div className="ai-actions">
             <button onClick={() => void controller.decideTool("approved")}>Allow once</button>

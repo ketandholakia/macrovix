@@ -64,7 +64,7 @@ Tasks depend on previous phase gate. Each task requires relevant tests, document
 | ID | Task | Acceptance criteria | Target milestone |
 |---|---|---|---|
 | MVX-0062 | Local-endpoint and cloud adapters | Dependency report (Gate 3) and per-provider egress approval (Gate 4); egress from Rust only, disabled by default | Phase 6 follow-up / on demand |
-| MVX-0063 | Provider settings and key entry | Keys go only to the OS vault; any new command passes a permission-diff approval | With MVX-0062 |
+| MVX-0063 | Provider settings and key entry | Keys go only to the OS vault; any new command passes a permission-diff approval | Done 2027-01-01 (`F-02`), mock only |
 | MVX-0064 | Granting workspace trust | Separate approved proposal; tools and apply become reachable only by explicit operator action | Before AI tools are usable |
 | MVX-0065 | Return tool results to the provider | Redacted, bounded results reach the next turn; covered by injection tests | With MVX-0062 |
 | MVX-0066 | Validate/build/test AI tools | Only through the existing gated build path | Phase 6 follow-up / on demand |

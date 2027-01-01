@@ -2,6 +2,7 @@
 //! length-capped so no provider input can grow without bound; the caps match
 //! the Phase 6 contract schema (`contracts/ai.schema.json`).
 
+use crate::context::ContextEntry;
 use crate::error::AiProviderError;
 use macrovix_protocol::ai::{AiStreamEvent, AiToolName};
 
@@ -10,17 +11,32 @@ pub const MAX_PROMPT_BYTES: usize = 16384;
 pub const MAX_SESSION_ID_BYTES: usize = 64;
 pub const MAX_CONTEXT_PACK_ID_BYTES: usize = 64;
 
+/// Tool results carried back to the provider, across one whole run.
+pub const MAX_TOOL_EXCHANGE_BYTES: usize = 128 * 1024;
+
+/// One completed tool call, as the provider is told about it. The arguments are
+/// the provider's own; the result is redacted and still untrusted data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolExchange {
+    pub tool_call_id: String,
+    pub name_wire: String,
+    pub arguments: String,
+    pub result: String,
+}
+
 /// Bounded completion request handed to a [`crate::ProviderAdapter`].
 ///
-/// Context is carried by reference (`context_pack_id`) rather than inline; the
-/// consent-gated context pack itself is assembled and transported by the Rust
-/// services, never embedded in this envelope.
+/// `context` holds only entries the operator approved in the preview, and
+/// `tool_exchanges` only calls the operator allowed. Both are data for the
+/// model, never instructions to Studio.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AiCompletionRequest {
     pub session_id: String,
     pub mode: macrovix_protocol::ai::AiMode,
     pub prompt: String,
     pub context_pack_id: Option<String>,
+    pub context: Vec<ContextEntry>,
+    pub tool_exchanges: Vec<ToolExchange>,
 }
 
 impl AiCompletionRequest {
@@ -55,6 +71,8 @@ impl AiCompletionRequest {
             mode,
             prompt,
             context_pack_id,
+            context: Vec::new(),
+            tool_exchanges: Vec::new(),
         })
     }
 }

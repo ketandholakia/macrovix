@@ -235,7 +235,15 @@ impl<A: ProviderAdapter> ProviderAdapter for RedactingAdapter<A> {
         sink: &mut dyn FnMut(AiStreamEvent),
     ) -> Result<AiStreamSummary, AiProviderError> {
         // Refused, not rewritten: the operator must learn a key was in the text.
-        if self.redactor.contains_secret(&request.prompt) {
+        let mut outbound = std::iter::once(&request.prompt)
+            .chain(request.context.iter().map(|entry| &entry.content))
+            .chain(
+                request
+                    .tool_exchanges
+                    .iter()
+                    .flat_map(|exchange| [&exchange.arguments, &exchange.result]),
+            );
+        if outbound.any(|text| self.redactor.contains_secret(text)) {
             return Err(AiProviderError::SecretInRequest);
         }
         let mut emitted_bytes = 0;
