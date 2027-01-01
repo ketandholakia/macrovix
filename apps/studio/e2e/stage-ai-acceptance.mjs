@@ -226,6 +226,20 @@ try {
   await dialog.getByRole("button", { name: "Approve" }).click();
   await dialog.getByRole("button", { name: "Apply to file" }).waitFor({ timeout: 20_000 });
   check("approval alone writes nothing", await unchanged());
+  // Trusted but without the write grant: the same refusal an editor save gets.
+  await dialog.getByRole("button", { name: "Apply to file" }).click();
+  await page.getByText("The workbench write authorization is not active.").waitFor({ timeout: 20_000 });
+  check("apply without the write grant writes nothing", await unchanged());
+
+  database((db) => db.prepare(
+    "INSERT INTO authorization_grants(actor, workspace_id, scope, expires_at) VALUES ('studio-broker', 'studio-local', 'workbench_write', ?)",
+  ).run(Date.now() + 3_600_000));
+  await ask([patch("src/main.bas")]);
+  await send.click();
+  await toolStep.waitFor({ timeout: 20_000 });
+  await page.getByRole("button", { name: "Allow once" }).click();
+  await dialog.waitFor({ timeout: 20_000 });
+  await dialog.getByRole("button", { name: "Approve" }).click();
   await dialog.getByRole("button", { name: "Apply to file" }).click();
   await page.getByText("The approved change was written.").waitFor({ timeout: 20_000 });
   const written = await readFile(source, "utf8");

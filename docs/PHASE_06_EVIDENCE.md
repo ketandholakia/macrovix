@@ -16,6 +16,10 @@ Real window: `apps/studio/e2e/stage-ai-acceptance.mjs`, 19 checks over CDP on th
 
 Fixed here: a session whose provider failed was never closed in history.
 
+## Correction (2027-01-01)
+
+As delivered, `ai_proposal_apply` checked workspace trust but not the `workbench_write` grant, short of the two-gated flow the plan requires, and no test covered it. Apply now requires both; revoked and expired grants are tested, and the acceptance script checks a missing one (now 20 checks).
+
 ## Limits
 
 - Everything uses the offline mock. No real model, so nothing here measures how one behaves.

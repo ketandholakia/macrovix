@@ -365,6 +365,9 @@ async fn proposal_apply(
     args: AiProposalApplyRequest,
 ) -> Result<Value, String> {
     checked("AiProposalApplyRequest", &args)?;
+    // Writing needs what an editor save needs: trust and a live write grant.
+    // A refusal leaves the approved proposal waiting.
+    workbench_commands::authorize_workbench(studio, true).await?;
     let gates = gates(studio).await?;
     let mut slot = ai.session.lock().await;
     let mut session = take(&mut slot, &args.session_id)?;
@@ -510,11 +513,13 @@ pub(crate) async fn ai_cancel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::BROKER_ACTOR;
     use macrovix_ai_core::MockToolCallSpec;
     use macrovix_database::{Store, sqlx};
     use macrovix_platform_core::WorkspaceTrust;
     use macrovix_protocol::CreateProjectRequest;
     use macrovix_protocol::ai::{AiContextFile, AiToolName};
+    use macrovix_security::Scope;
     use macrovix_workbench::{
         ProjectService, WorkbenchStore, revision_token_from_bytes, sha256_hex,
     };
@@ -536,6 +541,26 @@ mod tests {
         }
     }
 
+    async fn grant(store: &Store, seconds: i64) {
+        let from_now = std::time::Duration::from_secs(seconds.unsigned_abs());
+        let expires = if seconds < 0 {
+            SystemTime::now() - from_now
+        } else {
+            SystemTime::now() + from_now
+        };
+        store
+            .issue_grant(BROKER_ACTOR, WORKSPACE, Scope::WorkbenchWrite, expires)
+            .await
+            .unwrap();
+    }
+
+    async fn revoke(store: &Store) {
+        store
+            .revoke_grants(BROKER_ACTOR, WORKSPACE, Scope::WorkbenchWrite)
+            .await
+            .unwrap();
+    }
+
     async fn fixture(tag: &str, trusted: bool) -> Fixture {
         let directory = std::env::temp_dir().join(format!("mvx-ai-cmd-{tag}-{}", now_ms()));
         let project = directory.join("projects").join("demo");
@@ -547,6 +572,7 @@ mod tests {
                 .set_trust(WORKSPACE, WorkspaceTrust::Trusted)
                 .await
                 .unwrap();
+            grant(&store, 600).await;
         }
         let created = ProjectService::new(project.clone())
             .create_project(&CreateProjectRequest {
@@ -900,5 +926,57 @@ mod tests {
         assert!(shown.contains("diff_marker"), "{shown}");
         assert!(!shown.contains(token), "{shown}");
         assert!(!shown.contains("env_marker"), "{shown}");
+    }
+
+    /// Trust alone is not enough to write, exactly as for an editor save.
+    #[tokio::test]
+    async fn apply_needs_a_live_write_grant() {
+        let f = fixture("grant", true).await;
+        let file = f.project.join("a.bas");
+        let context = preview(&f.studio, &f.ai, request(&f, &[]), script())
+            .await
+            .unwrap();
+        let tool = consent(&f, &context).await.unwrap();
+        let session_id = text(&tool, "sessionId");
+        let diff = tool_decide(&f.studio, &f.ai, allow(&session_id))
+            .await
+            .unwrap();
+        let proposal_id = text(&diff["proposal"], "proposalId");
+        proposal_decide(
+            &f.studio,
+            &f.ai,
+            AiProposalDecisionRequest {
+                session_id: session_id.clone(),
+                proposal_id: proposal_id.clone(),
+                digest: text(&diff, "digest"),
+                decision: "approved".into(),
+            },
+        )
+        .await
+        .unwrap();
+        let apply = AiProposalApplyRequest {
+            session_id,
+            proposal_id,
+        };
+
+        revoke(&f.studio.store).await;
+        let refused = proposal_apply(&f.studio, &f.ai, apply.clone()).await;
+        assert!(refused.unwrap_err().contains("not active"));
+        grant(&f.studio.store, -60).await;
+        assert!(
+            proposal_apply(&f.studio, &f.ai, apply.clone())
+                .await
+                .is_err(),
+            "expired"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), SOURCE);
+
+        grant(&f.studio.store, 600).await;
+        proposal_apply(&f.studio, &f.ai, apply).await.unwrap();
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("marker_7f3 = 2")
+        );
     }
 }
