@@ -277,6 +277,9 @@ fn main() {
             "ai_cancel",
             "ai_settings_get",
             "ai_settings_set",
+            "workspace_access_get",
+            "workspace_access_grant",
+            "workspace_access_revoke",
         ]),
     ))
     .expect("Studio Tauri build configuration");

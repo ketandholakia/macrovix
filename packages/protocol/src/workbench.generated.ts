@@ -321,6 +321,28 @@ export function isOpenProjectRequest(value: unknown): value is OpenProjectReques
   return true;
 }
 
+export interface WorkspaceAccess {
+  readonly trusted: boolean;
+  readonly writeExpiresAt: number;
+}
+export function isWorkspaceAccess(value: unknown): value is WorkspaceAccess {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["trusted","writeExpiresAt"].includes(key))) return false;
+  if (!(typeof value.trusted === "boolean")) return false;
+  if (!(isIntegerIn(value.writeExpiresAt, 0, 4294967295))) return false;
+  return true;
+}
+
+export interface AccessGrantRequest {
+  readonly hours: number;
+}
+export function isAccessGrantRequest(value: unknown): value is AccessGrantRequest {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["hours"].includes(key))) return false;
+  if (!(isIntegerIn(value.hours, 1, 8))) return false;
+  return true;
+}
+
 export interface OpenProjectResult {
   readonly project: ProjectIdentity;
   readonly sourceDir: RelativePath;
@@ -362,6 +384,8 @@ export const WORKBENCH_TYPES = [
   "CreateProjectResult",
   "OpenProjectRequest",
   "OpenProjectResult",
+  "WorkspaceAccess",
+  "AccessGrantRequest",
 ] as const;
 
 export type WorkbenchType = (typeof WORKBENCH_TYPES)[number];
@@ -427,6 +451,8 @@ export function checkWorkbenchValue(type: WorkbenchType, value: unknown): boolea
     case "CreateProjectResult": return isCreateProjectResult(value);
     case "OpenProjectRequest": return isOpenProjectRequest(value);
     case "OpenProjectResult": return isOpenProjectResult(value);
+    case "WorkspaceAccess": return isWorkspaceAccess(value);
+    case "AccessGrantRequest": return isAccessGrantRequest(value);
     default: return false;
   }
 }

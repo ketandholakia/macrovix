@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workspace-access-get"
+description = "Enables the workspace_access_get command without any pre-configured scope."
+commands.allow = ["workspace_access_get"]
+
+[[permission]]
+identifier = "deny-workspace-access-get"
+description = "Denies the workspace_access_get command without any pre-configured scope."
+commands.deny = ["workspace_access_get"]

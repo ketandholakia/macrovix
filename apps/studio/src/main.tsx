@@ -14,6 +14,7 @@ import { LanguageProviders } from "./language-providers";
 import type { RenameImpactResult } from "../../../packages/protocol/src/language.generated";
 import { AiPanel } from "./ai/AiPanel";
 import { createAiClient } from "./ai/client";
+import { WorkspaceAccess } from "./access/WorkspaceAccess";
 import { DiffView } from "./ai/DiffView";
 import { AiController } from "./ai/model";
 import { ApiBrowserPanel } from "./api-browser-panel";
@@ -1343,6 +1344,7 @@ function Workbench() {
       <header>
         <span className="mark" aria-hidden="true">M</span> MacroVix Studio
         <span className="header-project">{projectName ?? "No project"}</span>
+        <WorkspaceAccess />
         <button className="header-btn" onClick={() => setPalette({ open: true, query: "", index: 0 })} title="Ctrl+Shift+P">Commands</button>
         <button className="header-btn" onClick={() => void createProject()} disabled={busy}>New Project</button>
       </header>
