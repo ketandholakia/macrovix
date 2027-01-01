@@ -2,7 +2,7 @@
 
 ## T6-09 — permission and privacy suite, real-window acceptance (2026-12-31)
 
-`scripts/verify.ps1` exit 0: 448 Rust tests, 52 Studio tests, 22 protocol tests, contract checks and desktop smokes. Clean-checkout verification was not run (`T6-10`).
+`scripts/verify.ps1` exit 0: 448 Rust tests, 52 Studio tests, 22 protocol tests, contract checks and desktop smokes. Clean-checkout verification passed later at `2d75a6e` (`T6-10`).
 
 | Area | Proof |
 | --- | --- |

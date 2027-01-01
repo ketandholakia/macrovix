@@ -48,7 +48,7 @@ Exit gate: Runtime and debugger qualification — **satisfied for the delivered 
 Dependency: Phase 4 exit gate — **satisfied**.
 
 ## Phase 6 — AI
-Status: **PLAN APPROVED — IMPLEMENTATION NOT STARTED** (plan approved 2026-12-29, Gate 1; see [PHASE_06_PLAN.md](PHASE_06_PLAN.md) and [ADR-017](adr/ADR-017.md); implementation requires a separate operator go).
+Status: **COMPLETE for the offline scope** (2027-01-01, [ADR-060](adr/ADR-060.md); [exit review](PHASE_06_EXIT_REVIEW.md)). Real providers are backlog (`MVX-0062`).
 Scope: Provider adapters, context, tools, diff approval.
 
 Exit gate: Permission and privacy tests.

@@ -1,6 +1,6 @@
 # Session handoff
 
-**Current status:** Phase 0–5 COMPLETE ([ADR-040](adr/ADR-040.md), [ADR-053](adr/ADR-053.md)); Phase 5 closed 2026-12-29 within the accepted Option B restricted external-runtime scope ([ADR-044](adr/ADR-044.md), [PHASE_05_EXIT_REVIEW.md](PHASE_05_EXIT_REVIEW.md); final qualified commit `cf049541dbd1ebe879d416d251d864fa7b602c60`; T5-11 verification at that commit — see the exit review). Active production ACL is **50** (`main` window only; [ADR-045](adr/ADR-045.md)/[ADR-046](adr/ADR-046.md)/[ADR-048](adr/ADR-048.md)/[ADR-049](adr/ADR-049.md)/[ADR-050](adr/ADR-050.md)). Live state: [CURRENT_TASK.md](CURRENT_TASK.md).
+**Current status:** Phase 6 COMPLETE for the offline scope (2027-01-01, [ADR-060](adr/ADR-060.md)). Earlier: Phase 0–5 COMPLETE ([ADR-040](adr/ADR-040.md), [ADR-053](adr/ADR-053.md)); Phase 5 closed 2026-12-29 within the accepted Option B restricted external-runtime scope ([ADR-044](adr/ADR-044.md), [PHASE_05_EXIT_REVIEW.md](PHASE_05_EXIT_REVIEW.md); final qualified commit `cf049541dbd1ebe879d416d251d864fa7b602c60`; T5-11 verification at that commit — see the exit review). Active production ACL is **56** since `T6-08` (`main` window only; [ADR-045](adr/ADR-045.md)/[ADR-046](adr/ADR-046.md)/[ADR-048](adr/ADR-048.md)/[ADR-049](adr/ADR-049.md)/[ADR-050](adr/ADR-050.md)). Live state: [CURRENT_TASK.md](CURRENT_TASK.md).
 
 ## Agent transition record (2026-12-02)
 

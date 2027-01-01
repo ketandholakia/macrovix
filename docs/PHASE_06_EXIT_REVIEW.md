@@ -1,6 +1,8 @@
 # Phase 6 — Exit review
 
-Status: **DRAFT — Phase 6 is not closed.** Clean-checkout verification at the final commit and the operator's decision ([ADR-060](adr/ADR-060.md)) are outstanding.
+Status: **FINAL — Phase 6 COMPLETE for the offline scope** (accepted 2027-01-01, [ADR-060](adr/ADR-060.md)). Providers beyond the offline mock are not delivered.
+
+Final qualified commit: `2d75a6ed1d30940653d23a0f3d70ac9e4d8016ca`.
 
 ## Delivered
 
@@ -19,7 +21,7 @@ Status: **DRAFT — Phase 6 is not closed.** Clean-checkout verification at the 
 
 Met for the offline scope; the table in [PHASE_06_EVIDENCE.md](PHASE_06_EVIDENCE.md) lists the proofs.
 
-## Not delivered
+## Not delivered (backlog `MVX-0062`..`MVX-0067`)
 
 The plan's objectives or [AI_AGENT_SPEC.md](AI_AGENT_SPEC.md) name these:
 
@@ -45,4 +47,4 @@ The plan's objectives or [AI_AGENT_SPEC.md](AI_AGENT_SPEC.md) name these:
 | Check | Result |
 | --- | --- |
 | `scripts/verify.ps1` on the `T6-09` tree | exit 0: 448 Rust, 52 Studio, 22 protocol tests, contract checks, desktop smokes, AI acceptance 19/19 |
-| `scripts/clean-checkout-verify.ps1` | **Not run** |
+| `scripts/clean-checkout-verify.ps1` at `2d75a6e` (2027-01-01) | PASS: fresh clone, doctor and full pipeline exit 0, tree clean |

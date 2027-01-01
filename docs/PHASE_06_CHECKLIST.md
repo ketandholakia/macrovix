@@ -1,6 +1,6 @@
 # Phase 6 — AI checklist (provider adapters, context, tools, diff approval)
 
-Status: **IN PROGRESS — T6-01..T6-09 delivered** (plan approved 2026-12-29, operator Gate 1; [ADR-017](adr/ADR-017.md) accepted). Implementation (`T6-01` onward) requires a separate operator go. Active production ACL is exactly **56** (main-window only); all four production dispatch gates remain `false`; native gates `NQ-03b`/`NQ-07`/`NQ-08` remain open ([ADR-044](adr/ADR-044.md)).
+Status: **COMPLETE for the offline scope — T6-01..T6-10** ([ADR-060](adr/ADR-060.md)) (plan approved 2026-12-29, operator Gate 1; [ADR-017](adr/ADR-017.md) accepted). Implementation (`T6-01` onward) requires a separate operator go. Active production ACL is exactly **56** (main-window only); all four production dispatch gates remain `false`; native gates `NQ-03b`/`NQ-07`/`NQ-08` remain open ([ADR-044](adr/ADR-044.md)).
 
 ## Planning deliverables
 
@@ -20,10 +20,10 @@ Status: **IN PROGRESS — T6-01..T6-09 delivered** (plan approved 2026-12-29, op
 - [x] T6-07 Studio AI panel (2026-12-31, [ADR-058](adr/ADR-058.md)): AI view with modes, outbound-context consent, tool approval, diff review and unavailable state. No backend client until `T6-08`, so the app shows AI as unavailable.
 - [x] T6-08 Tauri commands & permission-diff gate (`ai_commands.rs`, ACL increment proposal, migration `0017_ai_history.sql`) — **separate ACL/migration approval**. Approved and delivered 2026-12-31 ([ADR-059](adr/ADR-059.md)); offline mock only.
 - [x] T6-09 Permission & privacy test suite + real-window acceptance (positive/failure/denied/unsupported/injection, egress-disabled and secrets-redaction proofs). Delivered 2026-12-31 ([evidence](PHASE_06_EVIDENCE.md)).
-- [ ] T6-10 Full regression, `verify.ps1`, clean-checkout, exit review + closure ADR.
+- [x] T6-10 Full regression, `verify.ps1`, clean-checkout, exit review + closure ADR. Delivered 2027-01-01 ([exit review](PHASE_06_EXIT_REVIEW.md)).
 
 ## Boundaries (unchanged from the plan)
 
 - No AI path activates CorelDRAW/VBA/GMS execution; `run macro` and terminal/shell tools are refused.
 - Providers disabled by default; all egress from Rust only; secrets only in the OS vault; Studio remains fully functional offline.
-- ACL stays exactly **50** until a separately approved permission-diff gate; no dispatch authority is created by AI surfaces.
+- ACL is exactly **56** after the approved `T6-08` increment; no dispatch authority is created by AI surfaces.

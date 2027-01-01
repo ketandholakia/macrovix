@@ -25,10 +25,10 @@ Status: Phase 0–4 COMPLETE ([ADR-031](adr/ADR-031.md), [ADR-034](adr/ADR-034.m
 | MVX-0019 | 5 | DAP | **Complete (delivered scope, Phase 5 exit review)**: mock DAP adapter + Debug UI (T5-03/T5-07); F2-R1 live `netcoredbg 3.2.0-1092` host qualification **33/33** ([ADR-048](adr/ADR-048.md)); production dispatch gate `NETCOREDBG_DEBUGGER_ENABLED = false`; debugpy live-qual prep (A2-prep, MVX-0059) and Node `--inspect` adapter (A3, MVX-0060) deferred as accepted limitations ([ADR-044](adr/ADR-044.md)). |
 | MVX-0020 | 5 | batch | **Complete (delivered scope, Phase 5 exit review)**: mock batch engine (T5-06) + Batch UI (T5-07); external mixed-runtime batch implemented with the durable recovery chain ([ADR-047](adr/ADR-047.md); F3-R0 26/26, F3-R1 31/31); production dispatch gate `EXTERNAL_BATCH_ENABLED = false` (activation is a separate operator decision). |
 | MVX-0021 | 5 | verified GMS | **Complete (delivered scope, Phase 5 exit review)**: T5-08 native qualification not executed; verified GMS remains disabled under Option B ([ADR-044](adr/ADR-044.md), [ADR-053](adr/ADR-053.md)); native gates `NQ-03b`/`NQ-07`/`NQ-08` preserved as mandatory gates; deferred items MVX-0037/0038/0040/0041 unchanged. |
-| MVX-0022 | 6 | Provider adapters | Planned ([PHASE_06_PLAN.md](PHASE_06_PLAN.md) proposed — awaiting operator approval; providers disabled by default, offline-first) |
-| MVX-0023 | 6 | context | Planned ([PHASE_06_PLAN.md](PHASE_06_PLAN.md) T6-04: bounded, redacted, provenance-labeled; outbound context consent-gated) |
-| MVX-0024 | 6 | tools | Planned ([PHASE_06_PLAN.md](PHASE_06_PLAN.md) T6-05: deny-by-default typed tool registry; `run macro`/terminal refused in Phase 6) |
-| MVX-0025 | 6 | diff approval | Planned ([PHASE_06_PLAN.md](PHASE_06_PLAN.md) T6-06: revision-token-bound proposals; apply only via two-gated mutation flows) |
+| MVX-0022 | 6 | Provider adapters | **Complete (offline scope, [ADR-060](adr/ADR-060.md))**: provider trait and mock; network adapters are MVX-0062 |
+| MVX-0023 | 6 | context | **Complete (offline scope)**: bounded, redacted, consent-gated context; further panel choices are MVX-0067 |
+| MVX-0024 | 6 | tools | **Complete (offline scope)**: deny-by-default registry with per-call approval; gaps are MVX-0064..0066 |
+| MVX-0025 | 6 | diff approval | **Complete**: revision-bound proposals applied only after two approvals; unreachable in the app until MVX-0064 |
 | MVX-0026 | 7 | Packages | Planned |
 | MVX-0027 | 7 | extensions | Planned |
 | MVX-0028 | 7 | CLI | Planned |
@@ -58,6 +58,17 @@ Tasks depend on previous phase gate. Each task requires relevant tests, document
 | MVX-0059 | debugpy live-qualification preparation (A2-prep, deferred with [ADR-044](adr/ADR-044.md)/[ADR-053](adr/ADR-053.md)) | Prepare and qualify a scoped debugpy adapter under the existing containment/recovery model (loopback bind, venv SHA lock, DAP lifecycle, watchdog evidence); production activation remains a separate operator decision. | Phase 5+ backlog / on demand |
 | MVX-0060 | Node `--inspect` debugger adapter (A3, deferred with [ADR-044](adr/ADR-044.md)/[ADR-053](adr/ADR-053.md)) | Restricted Node inspector adapter with F2-R1-parity containment, deadlines, and recovery gates; production activation remains a separate operator decision. | Phase 5+ backlog / on demand |
 | MVX-0061 | Sibling codegen generators: latent 53-bit bound-emission gap (found by T6-01 drift fixtures) | Align `protocol/bridge/workbench/language/visual/execution.mjs` with the corrected `ai.mjs` conditions: the C# inline-integer branch skips bounds when `max >= INT_MAX` (workbench `size` `0..2^53-1` is currently unbounded in C#), and the Rust/C# `$ref`-referenced integer branches skip when a declared `maximum` equals `2^53-1` (no current schema user; `TimeoutMs` is unaffected). No fixture drift exists today; fix requires regeneration plus full-suite re-run. | Phase 6 backlog / before any schema reuses those shapes |
+
+## Accepted deferrals (Phase 6 closure, 2027-01-01)
+
+| ID | Task | Acceptance criteria | Target milestone |
+|---|---|---|---|
+| MVX-0062 | Local-endpoint and cloud adapters | Dependency report (Gate 3) and per-provider egress approval (Gate 4); egress from Rust only, disabled by default | Phase 6 follow-up / on demand |
+| MVX-0063 | Provider settings and key entry | Keys go only to the OS vault; any new command passes a permission-diff approval | With MVX-0062 |
+| MVX-0064 | Granting workspace trust | Separate approved proposal; tools and apply become reachable only by explicit operator action | Before AI tools are usable |
+| MVX-0065 | Return tool results to the provider | Redacted, bounded results reach the next turn; covered by injection tests | With MVX-0062 |
+| MVX-0066 | Validate/build/test AI tools | Only through the existing gated build path | Phase 6 follow-up / on demand |
+| MVX-0067 | More context choices in the panel | Editor selection, diagnostics and API metadata, each shown in the preview | Phase 6 follow-up / on demand |
 
 ## Deferred native qualification
 
