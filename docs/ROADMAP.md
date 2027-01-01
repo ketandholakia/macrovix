@@ -58,6 +58,8 @@ Dependency: Phase 5 exit gate.
 ## Phase 7 — Ecosystem
 Scope: Packages, extensions, CLI, installer, optional Hub design.
 
+Status: **PLAN APPROVED — IMPLEMENTATION NOT STARTED** (2027-01-01, [PHASE_07_PLAN.md](PHASE_07_PLAN.md)).
+
 Exit gate: Signed package and upgrade tests.
 
 Dependency: Phase 6 exit gate.
