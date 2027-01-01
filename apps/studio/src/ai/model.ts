@@ -72,9 +72,12 @@ function checked(step: AiStep): AiStep {
   return step;
 }
 
+const APPLYING = "Applying…";
+
 export class AiController {
   #state: AiState;
   #prompt = "";
+  #projectId: string | undefined;
   /** Bumped by every new action, so a late answer cannot revive old state. */
   #generation = 0;
   readonly #listeners = new Set<() => void>();
@@ -96,6 +99,25 @@ export class AiController {
 
   saveSettings(settings: AiModelSettings): Promise<AiModelSettings> | undefined {
     return this.client?.saveSettings(settings);
+  }
+
+  /** Nothing from one project may be shown or applied from another. */
+  setProject(projectId: string | undefined): void {
+    if (projectId === this.#projectId) return;
+    this.#projectId = projectId;
+    this.#prompt = "";
+    const state = this.#state;
+    if (state.phase === "unavailable") return;
+    if (state.phase === "idle") {
+      if (state.notice) this.#set({ phase: "idle" });
+      return;
+    }
+    // A write already under way cannot be called back, so say so.
+    const applying = state.phase === "working" && state.label === APPLYING;
+    const notice = applying
+      ? "Project changed. The change being applied may still be written."
+      : "Project changed. The previous request was cleared.";
+    void this.#dismiss(notice, (client) => client.cancel());
   }
 
   async start(mode: AiMode, prompt: string, scope: AiScope): Promise<void> {
@@ -146,7 +168,7 @@ export class AiController {
   async apply(): Promise<void> {
     if (this.#state.phase !== "diff" || !this.#state.approved) return;
     const { proposalId } = this.#state.review.proposal;
-    await this.#run("Applying…", false, (client) => client.applyProposal(proposalId));
+    await this.#run(APPLYING, false, (client) => client.applyProposal(proposalId));
   }
 
   async cancel(): Promise<void> {

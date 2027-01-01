@@ -367,6 +367,19 @@ try {
   await until.waitFor({ timeout: 10_000 });
   check("a confirmed grant trusts the workspace and allows only writing",
     access().trusted === 1 && access().live.join() === "workbench_write", access().live.join());
+  // A pending preview does not follow into another project.
+  await page.getByRole("button", { name: "AI", exact: true }).click();
+  await mode.selectOption("ask");
+  await request.fill("prompt_marker please");
+  await preview.click();
+  await reviewing.waitFor({ timeout: 20_000 });
+  const sent = asked.length;
+  await page.getByRole("button", { name: "New Project" }).click();
+  await page.getByText(/Project ".+" created\./).waitFor({ timeout: 20_000 });
+  await page.getByRole("button", { name: "AI", exact: true }).click();
+  await page.getByText("Project changed. The previous request was cleared.").waitFor({ timeout: 20_000 });
+  check("switching projects drops the pending request unsent",
+    !(await reviewing.isVisible()) && (await request.inputValue()) === "" && asked.length === sent);
   if (process.env.MACROVIX_SCREENSHOT) await page.screenshot({ path: process.env.MACROVIX_SCREENSHOT });
 } finally {
   await stop(child);
