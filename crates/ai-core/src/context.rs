@@ -11,6 +11,7 @@ use macrovix_security::contained_existing_path;
 use macrovix_vba_language::parser::parse_source;
 use macrovix_workbench::git::GitDiff;
 use macrovix_workbench::metadata::{MetadataSearch, SelectedMetadata};
+use macrovix_workbench::revision_token_from_bytes;
 use macrovix_workbench::sha256_hex;
 use std::fmt;
 use std::io::Read;
@@ -72,6 +73,11 @@ pub enum Sensitivity {
 pub struct ContextEntry {
     pub item: ContextItem,
     pub content: String,
+    /// Set only for a project file sent exactly as it is on disk, so a
+    /// proposal can name its revision and count its lines. A redacted or cut
+    /// file has none: its lines may not match, and a hash of the whole file
+    /// would describe what was withheld.
+    pub revision_token: Option<String>,
 }
 
 /// File names that conventionally hold credentials.
@@ -151,7 +157,8 @@ impl<'a> ContextBuilder<'a> {
             return Err(ContextError::PackFull);
         }
         let (mut content, redacted) = self.redactor.for_context(content);
-        if content.len() > room {
+        let cut = content.len() > room;
+        if cut {
             let mut end = room;
             while !content.is_char_boundary(end) {
                 end -= 1;
@@ -160,7 +167,10 @@ impl<'a> ContextBuilder<'a> {
             self.truncated = true;
         }
         self.total_bytes += content.len();
+        let whole = provenance == ContextProvenance::ProjectFile && !redacted && !cut;
+        let revision_token = whole.then(|| revision_token_from_bytes(content.as_bytes()));
         self.entries.push(ContextEntry {
+            revision_token,
             item: ContextItem {
                 source_path: self.redactor.scrub(source_path),
                 provenance: provenance_wire(provenance),
