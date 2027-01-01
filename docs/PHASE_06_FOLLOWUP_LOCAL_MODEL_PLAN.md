@@ -36,7 +36,7 @@ Covers `MVX-0062` (local part only), `MVX-0063` (settings only), `MVX-0064`, `MV
 | `F-08` | Give the model each approved file's revision token and line numbers; without them it cannot make a valid `proposePatch` (found during `F-03`). Before `F-07` — **done**: only an attached file sent unchanged gets them; redacted, cut or search-found files cannot be patched | Plan |
 | `F-04` | Settings for endpoint, model and on/off; label answers with the model instead of "Simulated"; Cancel during a request — **done** ([ADR-062](adr/ADR-062.md)) | Gates 5 and 6 |
 | `F-05` | Grant and revoke workspace trust and the write grant from Studio | Gate 7 ([proposal](PHASE_06_F05_PROPOSAL.md)), done ([ADR-063](adr/ADR-063.md)) |
-| `F-06` | Reset the panel on project change | Plan |
+| `F-06` | Reset the panel on project change — **done** | Plan |
 | `F-07` | Real-window acceptance with the fake server, clean-checkout, then a manual run against a real local model | Operator |
 
 `F-06` is a fix that needs no new approval beyond this plan.

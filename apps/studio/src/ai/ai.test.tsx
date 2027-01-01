@@ -126,6 +126,29 @@ describe("AI controller", () => {
 });
 
 describe("AI panel", () => {
+  test("drops everything from the previous project", async () => {
+    const pending = fake([context, diff]);
+    pending.controller.setProject("one");
+    for (const _ of [context, diff]) {
+      await pending.controller.start("ask", "hello", { projectId: "one", paths: [], includeGitDiff: false });
+      const before = pending.calls.length;
+      pending.controller.setProject("one");
+      expect(pending.calls.length).toBe(before);
+      expect(pending.controller.getState().phase).not.toBe("idle");
+      pending.controller.setProject("two");
+      expect(pending.controller.getState()).toEqual({ phase: "idle", notice: "Project changed. The previous request was cleared." });
+      expect(pending.calls.length).toBe(before + 1);
+      pending.controller.setProject("one");
+      expect(pending.controller.getState()).toEqual({ phase: "idle" });
+    }
+    // A late answer for the old project stays out of the new one.
+    const late = fake([context]);
+    const started = late.controller.start("ask", "hello", { projectId: "one", paths: [], includeGitDiff: false });
+    late.controller.setProject("two");
+    await started;
+    expect(late.controller.getState().phase).toBe("idle");
+  });
+
   test("shows the outbound content escaped, with provenance and truncation", async () => {
     const { controller } = fake([context]);
     await controller.start("ask", "please", scope);

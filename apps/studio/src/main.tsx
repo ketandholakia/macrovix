@@ -895,6 +895,10 @@ function Workbench() {
 
   const activeTab = tabs.find((entry) => entry.documentKey === activeTabKey);
 
+  // Also while the panel is closed, so a request for the old project is cancelled at once.
+  const aiProjectId = adapter instanceof ProductionWorkbenchAdapter ? adapter.currentProjectId : undefined;
+  useEffect(() => aiController.setProject(aiProjectId), [aiProjectId]);
+
   const registryActions = useMemo(    () => ({
       hasProject: () => Boolean(projectName),
       hasActiveDocument: () => Boolean(activeTabKey),
@@ -1530,11 +1534,12 @@ function Workbench() {
         {view === "api" && <ApiBrowserPanel state={metadataState} />}
         {view === "ai" && (
           <AiPanel
+            key={aiProjectId}
             controller={aiController}
             DiffView={DiffView}
             hasUnsavedChanges={(path) =>
               tabs.some((tab) => tab.dirty && tab.relativePath.toLowerCase() === path.toLowerCase())}
-            projectId={adapter instanceof ProductionWorkbenchAdapter ? adapter.currentProjectId : undefined}
+            projectId={aiProjectId}
             openFile={activeTab?.relativePath}
           />
         )}
