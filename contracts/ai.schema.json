@@ -187,10 +187,11 @@
     "AiProposalApplyRequest": {"type":"object","properties":{"sessionId":{"$ref":"#/$defs/AiIdentifier"},"proposalId":{"$ref":"#/$defs/AiIdentifier"}},"required":["sessionId","proposalId"],"additionalProperties":false},
     "AiCancelRequest": {"type":"object","properties":{"sessionId":{"type":"string","minLength":0,"maxLength":64}},"required":["sessionId"],"additionalProperties":false},
     "AiContextEntry": {"type":"object","properties":{"item":{"$ref":"#/$defs/ContextItem"},"content":{"type":"string","minLength":0,"maxLength":65536}},"required":["item","content"],"additionalProperties":false},
-    "AiContextStep": {"type":"object","properties":{"sessionId":{"$ref":"#/$defs/AiIdentifier"},"kind":{"type":"string","minLength":1,"maxLength":16},"digest":{"type":"string","minLength":64,"maxLength":64},"pack":{"$ref":"#/$defs/ContextPack"},"entries":{"type":"array","maxItems":128,"items":{"$ref":"#/$defs/AiContextEntry"}}},"required":["sessionId","kind","digest","pack","entries"],"additionalProperties":false},
+    "AiContextStep": {"type":"object","properties":{"sessionId":{"$ref":"#/$defs/AiIdentifier"},"kind":{"type":"string","minLength":1,"maxLength":16},"digest":{"type":"string","minLength":64,"maxLength":64},"pack":{"$ref":"#/$defs/ContextPack"},"entries":{"type":"array","maxItems":128,"items":{"$ref":"#/$defs/AiContextEntry"}},"destination":{"type":"string","minLength":0,"maxLength":400}},"required":["sessionId","kind","digest","pack","entries","destination"],"additionalProperties":false},
     "AiToolStep": {"type":"object","properties":{"sessionId":{"$ref":"#/$defs/AiIdentifier"},"kind":{"type":"string","minLength":1,"maxLength":16},"call":{"$ref":"#/$defs/AiToolCall"},"arguments":{"type":"string","minLength":0,"maxLength":2048}},"required":["sessionId","kind","call","arguments"],"additionalProperties":false},
     "AiDiffStep": {"type":"object","properties":{"sessionId":{"$ref":"#/$defs/AiIdentifier"},"kind":{"type":"string","minLength":1,"maxLength":16},"proposal":{"$ref":"#/$defs/AiDiffProposal"},"before":{"type":"string","minLength":0,"maxLength":1048576},"after":{"type":"string","minLength":0,"maxLength":1048576},"digest":{"type":"string","minLength":64,"maxLength":64}},"required":["sessionId","kind","proposal","before","after","digest"],"additionalProperties":false},
-    "AiDoneStep": {"type":"object","properties":{"sessionId":{"$ref":"#/$defs/AiIdentifier"},"kind":{"type":"string","minLength":1,"maxLength":16},"text":{"type":"string","minLength":0,"maxLength":65536},"simulated":{"type":"boolean"}},"required":["sessionId","kind","text","simulated"],"additionalProperties":false}
+    "AiDoneStep": {"type":"object","properties":{"sessionId":{"$ref":"#/$defs/AiIdentifier"},"kind":{"type":"string","minLength":1,"maxLength":16},"text":{"type":"string","minLength":0,"maxLength":65536},"simulated":{"type":"boolean"},"model":{"type":"string","minLength":0,"maxLength":128}},"required":["sessionId","kind","text","simulated","model"],"additionalProperties":false},
+    "AiModelSettings": {"type":"object","properties":{"enabled":{"type":"boolean"},"endpoint":{"type":"string","minLength":0,"maxLength":256},"model":{"type":"string","minLength":0,"maxLength":128}},"required":["enabled","endpoint","model"],"additionalProperties":false}
   },
   "x-types": [
     "AiIdentifier",
@@ -224,6 +225,7 @@
     "AiContextStep",
     "AiToolStep",
     "AiDiffStep",
-    "AiDoneStep"
+    "AiDoneStep",
+    "AiModelSettings"
   ]
 }

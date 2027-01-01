@@ -307,6 +307,7 @@ pub struct AiContextStep {
     pub digest: String,
     pub pack: ContextPack,
     pub entries: Vec<AiContextEntry>,
+    pub destination: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -336,6 +337,15 @@ pub struct AiDoneStep {
     pub kind: String,
     pub text: String,
     pub simulated: bool,
+    pub model: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiModelSettings {
+    pub enabled: bool,
+    pub endpoint: String,
+    pub model: String,
 }
 
 pub const AI_TYPES: &[&str] = &[
@@ -371,6 +381,7 @@ pub const AI_TYPES: &[&str] = &[
     "AiToolStep",
     "AiDiffStep",
     "AiDoneStep",
+    "AiModelSettings",
 ];
 
 pub fn is_known_ai_type(type_: &str) -> bool {
@@ -474,6 +485,10 @@ pub fn check_ai_value(type_: &str, value: &serde_json::Value) -> Result<(), &'st
         "AiDoneStep" => {
             let parsed = object::<AiDoneStep>(value)?;
             bounds_ai_done_step(&parsed)
+        }
+        "AiModelSettings" => {
+            let parsed = object::<AiModelSettings>(value)?;
+            bounds_ai_model_settings(&parsed)
         }
         _ => Err("unknown workbench type"),
     }
@@ -669,6 +684,7 @@ fn bounds_ai_context_step(value: &AiContextStep) -> Result<(), &'static str> {
     for item in &value.entries {
         bounds_ai_context_entry(item)?;
     }
+    bounded(&value.destination, 0, 400)?;
     Ok(())
 }
 
@@ -694,5 +710,12 @@ fn bounds_ai_done_step(value: &AiDoneStep) -> Result<(), &'static str> {
     bounded(&value.session_id, 1, 64)?;
     bounded(&value.kind, 1, 16)?;
     bounded(&value.text, 0, 65536)?;
+    bounded(&value.model, 0, 128)?;
+    Ok(())
+}
+
+fn bounds_ai_model_settings(value: &AiModelSettings) -> Result<(), &'static str> {
+    bounded(&value.endpoint, 0, 256)?;
+    bounded(&value.model, 0, 128)?;
     Ok(())
 }

@@ -1,4 +1,8 @@
-use macrovix_database::{Store, ai::AiToolCallRow, sqlx};
+use macrovix_database::{
+    Store,
+    ai::{AiSessionRow, AiToolCallRow},
+    sqlx,
+};
 use std::path::PathBuf;
 
 fn temp_dir(label: &str) -> PathBuf {
@@ -11,6 +15,17 @@ fn temp_dir(label: &str) -> PathBuf {
     dir
 }
 
+fn session<'a>(id: &'a str, provider: &'a str, digest: &'a str) -> AiSessionRow<'a> {
+    AiSessionRow {
+        session_id: id,
+        workspace_id: "ws",
+        mode: "ask",
+        provider_kind: provider,
+        model: "",
+        context_digest: digest,
+    }
+}
+
 #[tokio::test]
 async fn a_database_at_0016_upgrades_and_keeps_its_rows() {
     let dir = temp_dir("upgrade");
@@ -19,7 +34,7 @@ async fn a_database_at_0016_upgrades_and_keeps_its_rows() {
     std::fs::create_dir_all(&old).unwrap();
     for entry in std::fs::read_dir(source).unwrap() {
         let entry = entry.unwrap();
-        if !entry.file_name().to_string_lossy().starts_with("0017") {
+        if entry.file_name().to_string_lossy().as_ref() < "0017" {
             std::fs::copy(entry.path(), old.join(entry.file_name())).unwrap();
         }
     }
@@ -47,7 +62,7 @@ async fn a_database_at_0016_upgrades_and_keeps_its_rows() {
     assert!(store.workspace_known("ws").await.unwrap());
     let digest = "a".repeat(64);
     store
-        .insert_ai_session("s1", "ws", "ask", "mock", &digest, 1)
+        .insert_ai_session(session("s1", "mock", &digest), 1)
         .await
         .unwrap();
     let row = |status| AiToolCallRow {
@@ -62,7 +77,7 @@ async fn a_database_at_0016_upgrades_and_keeps_its_rows() {
     assert!(store.append_ai_tool_call(row("done"), 3).await.is_err());
     assert!(
         store
-            .insert_ai_session("s2", "ws", "ask", "cloud", &digest, 1)
+            .insert_ai_session(session("s2", "cloud", &digest), 1)
             .await
             .is_err()
     );

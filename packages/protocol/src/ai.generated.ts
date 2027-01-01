@@ -332,15 +332,17 @@ export interface AiContextStep {
   readonly digest: string;
   readonly pack: ContextPack;
   readonly entries: readonly AiContextEntry[];
+  readonly destination: string;
 }
 export function isAiContextStep(value: unknown): value is AiContextStep {
   if (!isRecord(value)) return false;
-  if (!Object.keys(value).every((key) => ["sessionId","kind","digest","pack","entries"].includes(key))) return false;
+  if (!Object.keys(value).every((key) => ["sessionId","kind","digest","pack","entries","destination"].includes(key))) return false;
   if (!(isAiIdentifier(value.sessionId))) return false;
   if (!(isStringLength(value.kind, 1, 16))) return false;
   if (!(isStringLength(value.digest, 64, 64))) return false;
   if (!(isContextPack(value.pack))) return false;
   if (!(Array.isArray(value.entries) && value.entries.every(isAiContextEntry))) return false;
+  if (!(isStringLength(value.destination, 0, 400))) return false;
   return true;
 }
 
@@ -385,14 +387,30 @@ export interface AiDoneStep {
   readonly kind: string;
   readonly text: string;
   readonly simulated: boolean;
+  readonly model: string;
 }
 export function isAiDoneStep(value: unknown): value is AiDoneStep {
   if (!isRecord(value)) return false;
-  if (!Object.keys(value).every((key) => ["sessionId","kind","text","simulated"].includes(key))) return false;
+  if (!Object.keys(value).every((key) => ["sessionId","kind","text","simulated","model"].includes(key))) return false;
   if (!(isAiIdentifier(value.sessionId))) return false;
   if (!(isStringLength(value.kind, 1, 16))) return false;
   if (!(isStringLength(value.text, 0, 65536))) return false;
   if (!(typeof value.simulated === "boolean")) return false;
+  if (!(isStringLength(value.model, 0, 128))) return false;
+  return true;
+}
+
+export interface AiModelSettings {
+  readonly enabled: boolean;
+  readonly endpoint: string;
+  readonly model: string;
+}
+export function isAiModelSettings(value: unknown): value is AiModelSettings {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["enabled","endpoint","model"].includes(key))) return false;
+  if (!(typeof value.enabled === "boolean")) return false;
+  if (!(isStringLength(value.endpoint, 0, 256))) return false;
+  if (!(isStringLength(value.model, 0, 128))) return false;
   return true;
 }
 
@@ -429,6 +447,7 @@ export const AI_TYPES = [
   "AiToolStep",
   "AiDiffStep",
   "AiDoneStep",
+  "AiModelSettings",
 ] as const;
 
 export type AiType = (typeof AI_TYPES)[number];
@@ -498,6 +517,7 @@ export function checkAiValue(type: AiType, value: unknown): boolean {
     case "AiToolStep": return isAiToolStep(value);
     case "AiDiffStep": return isAiDiffStep(value);
     case "AiDoneStep": return isAiDoneStep(value);
+    case "AiModelSettings": return isAiModelSettings(value);
     default: return false;
   }
 }

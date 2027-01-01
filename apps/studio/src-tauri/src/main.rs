@@ -395,6 +395,8 @@ fn main() {
             ai_commands::ai_proposal_decide,
             ai_commands::ai_proposal_apply,
             ai_commands::ai_cancel,
+            ai_commands::ai_settings_get,
+            ai_commands::ai_settings_set,
         ])
         .run(tauri::generate_context!())
         .expect("Studio desktop runtime");
@@ -457,7 +459,8 @@ mod security_tests {
     /// Stage F1 build-recovery commands were activated after operator approval
     /// of their reviewed diffs (ADR-045/ADR-046); the Stage F2 debug recovery
     /// resolution was added under ADR-048; the execution recovery resolution
-    /// was added under ADR-049 and six AI commands under ADR-059 — 56 in total:
+    /// was added under ADR-049 and six AI commands under ADR-059, then two AI settings
+    /// commands under ADR-062 — 58 in total:
     /// main window only, no wildcards, no shell, filesystem-plugin, HTTP,
     /// dialog or process permissions.
     #[test]
@@ -484,6 +487,8 @@ mod security_tests {
                 "allow-ai-context-preview",
                 "allow-ai-proposal-apply",
                 "allow-ai-proposal-decide",
+                "allow-ai-settings-get",
+                "allow-ai-settings-set",
                 "allow-ai-tool-decide",
                 "allow-batch-external-resolve-recovery",
                 "allow-batch-external-run",
@@ -796,11 +801,13 @@ mod security_tests {
             "ai_proposal_decide",
             "ai_proposal_apply",
             "ai_cancel",
+            "ai_settings_get",
+            "ai_settings_set",
         ] {
             assert!(build.contains(&format!(r#""{command}""#)));
             assert!(main.contains(&format!("ai_commands::{command}")));
         }
-        assert_eq!(capabilities["permissions"].as_array().unwrap().len(), 56);
+        assert_eq!(capabilities["permissions"].as_array().unwrap().len(), 58);
     }
 
     /// The registry admission gate as wired into `connect_mock`: a mock report stays

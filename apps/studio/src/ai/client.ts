@@ -12,18 +12,31 @@ const INVALID = "The AI service returned an invalid response.";
 export function createAiClient(send: Invoke = invoke): AiClient {
   let sessionId = "";
   let queue: Promise<unknown> = Promise.resolve();
+  let inFlight = false;
 
   const call = <T>(command: string, args: () => object, read: (value: unknown) => T): Promise<T> => {
-    const result = queue.then(async () => read(await send(command, { args: args() })));
+    const result = queue.then(async () => {
+      inFlight = true;
+      try {
+        return read(await send(command, { args: args() }));
+      } finally {
+        inFlight = false;
+      }
+    });
     queue = result.catch(() => undefined);
     return result;
+  };
+
+  const settings = (value: unknown) => {
+    if (ai.isAiModelSettings(value)) return value;
+    throw new Error(INVALID);
   };
 
   const step = (value: unknown): AiStep => {
     if (ai.isAiContextStep(value) && value.kind === "context") {
       sessionId = value.sessionId;
-      const { pack, digest, entries } = value;
-      return { kind: "context", preview: { pack, digest, entries } };
+      const { pack, digest, entries, destination } = value;
+      return { kind: "context", preview: { pack, digest, entries, destination } };
     }
     if (ai.isAiToolStep(value) && value.kind === "tool") {
       return { kind: "tool", call: value.call, arguments: value.arguments };
@@ -33,7 +46,7 @@ export function createAiClient(send: Invoke = invoke): AiClient {
       return { kind: "diff", review: { proposal, before, after, digest } };
     }
     if (ai.isAiDoneStep(value) && value.kind === "done") {
-      return { kind: "done", text: value.text, simulated: value.simulated };
+      return { kind: "done", text: value.text, simulated: value.simulated, model: value.model };
     }
     throw new Error(INVALID);
   };
@@ -52,6 +65,13 @@ export function createAiClient(send: Invoke = invoke): AiClient {
     applyProposal: (proposalId) =>
       call("ai_proposal_apply", () => ({ sessionId, proposalId }), step),
     // An empty id means whatever is in progress, for a preview not yet answered.
-    cancel: () => call("ai_cancel", () => ({ sessionId: "" }), () => undefined),
+    cancel: () => {
+      // A request already sent may be waiting on a model, so the signal goes
+      // at once; the queued call then releases whatever was left behind.
+      if (inFlight) void send("ai_cancel", { args: { sessionId: "" } }).catch(() => undefined);
+      return call("ai_cancel", () => ({ sessionId: "" }), () => undefined);
+    },
+    settings: async () => settings(await (send as (command: string) => Promise<unknown>)("ai_settings_get")),
+    saveSettings: async (next) => settings(await send("ai_settings_set", { args: next })),
   };
 }

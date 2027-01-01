@@ -17,6 +17,7 @@ use macrovix_workbench::ProjectService;
 use macrovix_workbench::git::GitDiff;
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::SystemTime;
 
@@ -39,6 +40,10 @@ impl fmt::Display for SessionError {
         match self {
             Self::Context(error) => error.fmt(formatter),
             Self::Proposal(error) => error.fmt(formatter),
+            // Fixed literals the operator can act on.
+            Self::Provider(
+                error @ (AiProviderError::Transport(_) | AiProviderError::DeadlineExceeded),
+            ) => formatter.write_str(error.reason()),
             Self::Provider(_) => formatter.write_str("The provider request failed."),
             Self::WrongStep => formatter.write_str("The AI session is not waiting for that."),
         }
@@ -92,6 +97,7 @@ pub struct AiSession {
     proposed: Option<String>,
     phase: Phase,
     stopped: Option<StopReason>,
+    cancel: Arc<AtomicBool>,
     reported_audit: usize,
     reported_history: usize,
 }
@@ -152,6 +158,7 @@ impl AiSession {
             proposed: None,
             phase: Phase::Consent,
             stopped: None,
+            cancel: Arc::default(),
             reported_audit: 0,
             reported_history: 0,
         })
@@ -163,6 +170,12 @@ impl AiSession {
 
     pub fn preview(&self) -> Option<&OutboundPreview> {
         self.preview.as_ref()
+    }
+
+    /// Setting this stops the session at its next boundary. It can be set
+    /// while a step is running.
+    pub fn cancel_flag(&self) -> Arc<AtomicBool> {
+        self.cancel.clone()
     }
 
     pub fn is_closed(&self) -> bool {
@@ -234,7 +247,7 @@ impl AiSession {
             };
             if let Err(stop) = self.runner.dispatch(
                 &self.request,
-                &AtomicBool::new(false),
+                &self.cancel,
                 &mut host,
                 &self.redactor,
                 &mut self.audit,
@@ -318,7 +331,7 @@ impl AiSession {
                 &self.redactor,
                 &self.request,
                 &mut self.budget,
-                &AtomicBool::new(false),
+                &self.cancel,
                 gates,
                 &mut self.audit,
             ) {

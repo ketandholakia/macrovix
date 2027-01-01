@@ -130,10 +130,11 @@ fn validate_endpoint(kind: ProviderKind, settings: &EndpointSettings) -> Result<
         return Err(SettingsError("Endpoint port is not valid."));
     }
 
-    let loopback = matches!(host, "127.0.0.1" | "[::1]" | "localhost");
+    // Literal addresses with a port, so nothing is looked up by name.
+    let loopback = matches!(host, "127.0.0.1" | "[::1]") && port.is_some();
     match kind {
         ProviderKind::LocalEndpoint if !loopback => Err(SettingsError(
-            "Local endpoint must be 127.0.0.1, [::1] or localhost.",
+            "Local endpoint must be 127.0.0.1 or [::1], with a port.",
         )),
         ProviderKind::Cloud if !secure => Err(SettingsError("Cloud endpoint must use https.")),
         ProviderKind::Cloud if !is_public_name(host) => {
