@@ -1,7 +1,7 @@
 use super::*;
 use macrovix_ai_core::{AiSession, ContextBuilder, Redactor, Sensitivity, Step, ToolExchange};
 use macrovix_protocol::ai::{AiMode, ConsentDecision};
-use macrovix_workbench::ProjectService;
+use macrovix_workbench::{ProjectService, revision_token_from_bytes};
 use std::io::Write;
 use std::net::TcpListener;
 use std::sync::mpsc::{Receiver, channel};
@@ -314,5 +314,81 @@ fn a_session_runs_over_the_transport_and_refuses_a_forbidden_tool() {
     assert_eq!(end, Step::Done("Stopped: a tool call was denied.".into()));
     bodies.recv().unwrap();
     assert!(bodies.recv().unwrap().contains("a.bas:1: Sub needle()"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The token and line numbers the server is told are enough for a proposal
+/// that reaches the file, through both operator gates.
+#[test]
+fn a_proposal_made_from_what_was_sent_can_be_applied() {
+    let root = std::env::temp_dir().join(format!("mvx-transport-patch-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let source = "Sub A()\r\n    x = 1\r\nEnd Sub\r\n";
+    std::fs::write(root.join("a.bas"), source).unwrap();
+    std::fs::write(root.join("b.bas"), "password = \"hunter2hunter2\"\n").unwrap();
+    let token = revision_token_from_bytes(source.as_bytes());
+    let patch = json!({
+        "targetPath": "a.bas",
+        "baseRevisionToken": token,
+        "summary": "Set x to 2",
+        "hunks": [{ "startLine": 2, "lineCount": 1, "replacement": "    x = 2" }],
+    });
+    let (endpoint, bodies) = serve(vec![
+        done(&[calls("proposePatch", &patch.to_string())]),
+        done(&[says("Proposed.")]),
+    ]);
+    let gates = Gates {
+        trust: WorkspaceTrust::Trusted,
+        build_open: false,
+    };
+    let mut session = AiSession::start(
+        "ais-1",
+        AiMode::Edit,
+        "set x to 2",
+        &["a.bas".to_string(), "b.bas".to_string()],
+        None,
+        Box::new(LoopbackAdapter::new(&endpoint, "m", LONG).unwrap()),
+        Redactor::new(Vec::new()),
+        Redactor::new(Vec::new()),
+        ProjectService::new(root.clone()),
+        root.join("no-metadata"),
+    )
+    .unwrap();
+    let digest = session.preview().unwrap().digest().to_string();
+    let step = session
+        .decide_context(&digest, ConsentDecision::Approved, gates)
+        .unwrap();
+    let Some(Step::Tool { call, .. }) = step else {
+        panic!("expected a tool approval")
+    };
+    session
+        .decide_tool(&call.tool_call_id, ConsentDecision::Approved)
+        .unwrap();
+    let Step::Diff(review) = session.resume(gates, SystemTime::now()).unwrap() else {
+        panic!("expected a proposal")
+    };
+
+    let first: Value = serde_json::from_str(&bodies.recv().unwrap()).unwrap();
+    let sent = first["messages"][1]["content"].as_str().unwrap();
+    assert!(sent.contains(&format!("a.bas (projectFile, revision {token})")));
+    assert!(sent.contains("2|     x = 1"));
+    // A redacted file gets neither, and no hash of what was withheld.
+    assert!(sent.contains("b.bas (projectFile) ---"));
+    assert_eq!(sent.matches("mvxrev-").count(), 1);
+
+    let id = review.proposal.proposal_id.clone();
+    session
+        .decide_proposal(
+            &id,
+            &review.digest,
+            ConsentDecision::Approved,
+            SystemTime::now(),
+        )
+        .unwrap();
+    session.apply(&id, gates.trust, SystemTime::now()).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(root.join("a.bas")).unwrap(),
+        source.replace("x = 1", "x = 2")
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
