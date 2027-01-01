@@ -204,3 +204,23 @@ fn settings_refuse_keys_unknown_fields_and_unsafe_endpoints() {
         assert!(check("cloud", bad).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn a_vaulted_secret_in_context_or_results_stops_the_request() {
+    let redactor = Redactor::new(vec![SecretValue::new("vaulted-key-000001").unwrap()]);
+    let adapter = RedactingAdapter::new(MockProviderAdapter::new(Vec::new()), redactor);
+    let mut request = AiCompletionRequest::new("ais_1", AiMode::Ask, "go", None).unwrap();
+    request.tool_exchanges.push(crate::ToolExchange {
+        tool_call_id: "c0".into(),
+        name_wire: "readSearch".into(),
+        arguments: "{}".into(),
+        result: "vaulted-key-000001".into(),
+    });
+    let outcome = adapter.stream(
+        &request,
+        &mut AiBudget::default_offline(),
+        &AtomicBool::new(false),
+        &mut |_| panic!("nothing may stream"),
+    );
+    assert_eq!(outcome.unwrap_err(), AiProviderError::SecretInRequest);
+}

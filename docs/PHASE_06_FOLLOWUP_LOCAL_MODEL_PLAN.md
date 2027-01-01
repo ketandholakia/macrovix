@@ -1,6 +1,6 @@
 # Phase 6 follow-up — usable local model
 
-Status: **PROPOSED — awaiting the operator.** No code, contract, dependency or configuration has changed. Runs before `T7-01`.
+Status: **APPROVED 2027-01-01** by the operator. Gates 3 to 7 are not approved. Runs before `T7-01`.
 
 Goal: Studio's AI answers from a model running on this computer, reads the project with approval, and proposes changes the operator applies. No cloud provider and no API key.
 
@@ -10,8 +10,8 @@ Covers `MVX-0062` (local part only), `MVX-0063` (settings only), `MVX-0064`, `MV
 
 | Gap | Effect with a real model |
 | --- | --- |
-| The approved context is shown, then dropped; the adapter receives only its id | The model would never see the files or diff the operator approved |
-| Tool results are not returned to the provider | The model cannot use what it reads |
+| ~~The approved context is shown, then dropped~~ | Fixed by `F-02` |
+| ~~Tool results are not returned to the provider~~ | Fixed by `F-02` |
 | ~~`ai_proposal_apply` checked workspace trust but not the `workbench_write` grant~~ | Fixed 2027-01-01 ([PR 4](https://github.com/ketandholakia/macrovix/pull/4)) |
 | A request cannot be cancelled while the provider is running | A slow model cannot be stopped |
 | The AI panel is not reset on New Project | A preview of the previous project stays on screen |
@@ -31,7 +31,7 @@ Covers `MVX-0062` (local part only), `MVX-0063` (settings only), `MVX-0064`, `MV
 | ID | Task | Approval |
 | --- | --- | --- |
 | `F-01` | Require the `workbench_write` grant for AI apply, with tests — **done**, [PR 4](https://github.com/ketandholakia/macrovix/pull/4) | — |
-| `F-02` | Carry the approved context and prior tool results in the request, within size limits; injection and redaction tests | Plan |
+| `F-02` | Carry the approved context and prior tool results in the request, within size limits; injection and redaction tests — **done** | Plan |
 | `F-03` | Loopback adapter for the OpenAI-compatible chat endpoint common local servers offer, with deadline and cancel; tested against a fake server | Gates 3 and 4 |
 | `F-04` | Settings for endpoint, model and on/off; label answers with the model instead of "Simulated" | Gates 5 and 6 |
 | `F-05` | Grant and revoke workspace trust and the write grant from Studio | Gate 7 (own proposal) |
@@ -50,10 +50,10 @@ Covers `MVX-0062` (local part only), `MVX-0063` (settings only), `MVX-0064`, `MV
 | 6 | Migration to allow `localEndpoint` sessions (next free number) | Approve when the SQL is proposed |
 | 7 | Trust and grant controls | Separate proposal: workspace trust also unlocks non-AI features, so it is wider than AI |
 
-## 5. Decisions needed with the plan
+## 5. Decisions
 
 1. **Which local server do you use or plan to use?** The adapter targets the common endpoint; the manual run needs a real one.
-2. **Trust in the app now?** Recommended: yes. Without it, answers work but tools and apply need the developer helper `issue_local_grant`.
+2. **Trust in the app now?** Decided: yes, through the Gate 7 proposal. Without it, answers work but tools and apply need the developer helper `issue_local_grant`.
 
 ## 6. Verification
 

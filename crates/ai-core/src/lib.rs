@@ -33,7 +33,8 @@ pub use detection::{
     ProviderFrame, frame_to_event, parse_provider_frame, tool_name_wire,
 };
 pub use envelope::{
-    AiCompletionRequest, AiStreamSummary, DeclaredToolCall, MAX_PROMPT_BYTES, event_payload_bytes,
+    AiCompletionRequest, AiStreamSummary, DeclaredToolCall, MAX_PROMPT_BYTES,
+    MAX_TOOL_EXCHANGE_BYTES, ToolExchange, event_payload_bytes,
 };
 pub use error::AiProviderError;
 pub use mock::{MOCK_PROVENANCE, MockProviderAdapter, MockToolCallSpec, MockTurn};
