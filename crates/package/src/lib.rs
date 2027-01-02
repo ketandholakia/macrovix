@@ -1,16 +1,20 @@
 //! Rules for package, lockfile and extension documents that the JSON Schema
-//! cannot express, the exact bytes a package signature covers, and a strict
-//! reader and writer for `.mvxpkg` archives. Nothing here verifies signatures
-//! or installs anything.
+//! cannot express, a strict reader and writer for `.mvxpkg` archives, and
+//! signing and verification against the publishers the operator trusts. Nothing
+//! here installs anything.
 
 mod archive;
 mod canonical;
 mod layout;
 mod rules;
+mod signing;
+mod trust;
 
 pub use archive::{Package, pack_directory, read_archive, write_archive};
 pub use canonical::signing_payload;
 pub use rules::{parse_checksums, parse_extension, parse_lockfile, parse_manifest};
+pub use signing::{PublisherKey, sign_package, verify_package};
+pub use trust::{Publisher, TrustStore};
 
 use std::fmt;
 
@@ -29,6 +33,12 @@ pub enum PackageError {
     InvalidArchive,
     ContentMismatch,
     SourceRefused,
+    Unsigned,
+    BadSignature,
+    UnknownPublisher,
+    RevokedPublisher,
+    InvalidPublisher,
+    TrustStoreUnavailable,
 }
 
 impl fmt::Display for PackageError {
@@ -46,6 +56,12 @@ impl fmt::Display for PackageError {
             Self::InvalidArchive => "The archive is damaged or uses a feature that is not allowed.",
             Self::ContentMismatch => "The archive contents do not match its file list.",
             Self::SourceRefused => "A source file could not be read, or is a link.",
+            Self::Unsigned => "The package is not signed.",
+            Self::BadSignature => "The package signature is not valid.",
+            Self::UnknownPublisher => "The package publisher is not trusted.",
+            Self::RevokedPublisher => "Trust in this publisher was revoked.",
+            Self::InvalidPublisher => "The publisher name or key is not allowed.",
+            Self::TrustStoreUnavailable => "The trusted publisher list could not be read or saved.",
         })
     }
 }
@@ -54,5 +70,7 @@ impl std::error::Error for PackageError {}
 
 #[cfg(test)]
 mod archive_tests;
+#[cfg(test)]
+mod signing_tests;
 #[cfg(test)]
 mod tests;

@@ -325,6 +325,52 @@
         "contributes"
       ],
       "additionalProperties": false
+    },
+    "PublicKeyHex": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "tailCharset": "0123456789abcdef",
+      "pattern": "^[0123456789abcdef]*$"
+    },
+    "SignatureHex": {
+      "type": "string",
+      "minLength": 128,
+      "maxLength": 128,
+      "tailCharset": "0123456789abcdef",
+      "pattern": "^[0123456789abcdef]*$"
+    },
+    "SignatureAlgorithm": {
+      "type": "string",
+      "enum": [
+        "ed25519"
+      ]
+    },
+    "PackageSignature": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1
+        },
+        "algorithm": {
+          "$ref": "#/$defs/SignatureAlgorithm"
+        },
+        "publicKey": {
+          "$ref": "#/$defs/PublicKeyHex"
+        },
+        "signature": {
+          "$ref": "#/$defs/SignatureHex"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "algorithm",
+        "publicKey",
+        "signature"
+      ],
+      "additionalProperties": false
     }
   },
   "x-types": [
@@ -345,6 +391,10 @@
     "ExtensionEngines",
     "ExtensionContribution",
     "ExtensionContributions",
-    "ExtensionManifest"
+    "ExtensionManifest",
+    "PublicKeyHex",
+    "SignatureHex",
+    "SignatureAlgorithm",
+    "PackageSignature"
   ]
 }
