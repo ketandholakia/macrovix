@@ -1,6 +1,6 @@
 # Phase 7 — Ecosystem plan (packages, extensions, CLI, installer, Hub design)
 
-Status: **APPROVED 2027-01-01** by the operator, with the three recommendations in §5. `T7-01` is done ([ADR-064](adr/ADR-064.md)); Gate A was approved 2027-01-02 ([report](PHASE_07_DEPENDENCY_REPORT_GATE_A.md)). `T7-02` is done ([ADR-065](adr/ADR-065.md)). Later tasks require a separate go, and Gates B to D are not approved.
+Status: **APPROVED 2027-01-01** by the operator, with the three recommendations in §5. `T7-01` is done ([ADR-064](adr/ADR-064.md)); Gate A was approved 2027-01-02 ([report](PHASE_07_DEPENDENCY_REPORT_GATE_A.md)). `T7-02` is done ([ADR-065](adr/ADR-065.md)). `T7-03` is done ([ADR-066](adr/ADR-066.md)). Later tasks require a separate go, and Gates B to D are not approved.
 
 Scope: [prompts/phase-07.md](../prompts/phase-07.md). Exit gate: signed package and upgrade tests. Dependency: Phase 6, closed for the offline scope ([ADR-060](adr/ADR-060.md)). Specs: [PACKAGE_FORMAT.md](PACKAGE_FORMAT.md), [EXTENSION_SDK.md](EXTENSION_SDK.md), [BUILD_AND_RELEASE.md](BUILD_AND_RELEASE.md), [SECURITY_MODEL.md](SECURITY_MODEL.md), ADR-018 and ADR-022 (both proposed). Backlog: `MVX-0026`..`MVX-0030`.
 

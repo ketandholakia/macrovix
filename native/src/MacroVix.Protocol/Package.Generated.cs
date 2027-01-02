@@ -236,6 +236,46 @@ public sealed record ExtensionManifest
     public required ExtensionContributions Contributes { get; init; }
 }
 
+[JsonConverter(typeof(SignatureAlgorithmConverter))]
+public enum SignatureAlgorithm
+{
+    [JsonStringEnumMemberName("ed25519")]
+    Ed25519
+}
+
+public sealed class SignatureAlgorithmConverter : JsonConverter<SignatureAlgorithm>
+{
+    public override SignatureAlgorithm Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+        (reader.TokenType == JsonTokenType.String ? reader.GetString() : null) switch
+        {
+            "ed25519" => SignatureAlgorithm.Ed25519,
+            _ => throw new JsonException()
+        };
+
+    public override void Write(Utf8JsonWriter writer, SignatureAlgorithm value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value switch
+        {
+            SignatureAlgorithm.Ed25519 => "ed25519",
+            _ => throw new JsonException()
+        });
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record PackageSignature
+{
+    [JsonPropertyName("schemaVersion")]
+    public required uint SchemaVersion { get; init; }
+
+    [JsonPropertyName("algorithm")]
+    public required SignatureAlgorithm Algorithm { get; init; }
+
+    [JsonPropertyName("publicKey")]
+    public required string PublicKey { get; init; }
+
+    [JsonPropertyName("signature")]
+    public required string Signature { get; init; }
+}
+
 public static class PackageTypes
 {
     public static readonly string[] TypeNames = new[]
@@ -258,6 +298,10 @@ public static class PackageTypes
         "ExtensionContribution",
         "ExtensionContributions",
         "ExtensionManifest",
+        "PublicKeyHex",
+        "SignatureHex",
+        "SignatureAlgorithm",
+        "PackageSignature",
     };
 
     public static bool IsKnown(string type) => TypeNames.Contains(type);
@@ -284,6 +328,10 @@ public static class PackageTypes
             "ExtensionContribution" => Try<ExtensionContribution>(value, BoundsExtensionContribution),
             "ExtensionContributions" => Try<ExtensionContributions>(value, BoundsExtensionContributions),
             "ExtensionManifest" => Try<ExtensionManifest>(value, BoundsExtensionManifest),
+            "PublicKeyHex" => CheckPublicKeyHex(ref value),
+            "SignatureHex" => CheckSignatureHex(ref value),
+            "SignatureAlgorithm" => CheckSignatureAlgorithm(value),
+            "PackageSignature" => Try<PackageSignature>(value, BoundsPackageSignature),
             _ => false
         };
     }
@@ -324,6 +372,19 @@ public static class PackageTypes
         try
         {
             _ = value.Deserialize<PackagePermission>();
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static bool CheckSignatureAlgorithm(JsonElement value)
+    {
+        try
+        {
+            _ = value.Deserialize<SignatureAlgorithm>();
             return true;
         }
         catch (JsonException)
@@ -390,6 +451,26 @@ public static class PackageTypes
         return true;
     }
 
+    private static bool CheckPublicKeyHex(ref JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.String) return false;
+        var text = value.GetString()!;
+        var length = text.EnumerateRunes().Count();
+        if (length < 64 || length > 64) return false;
+        if (!text.StartsWith("", System.StringComparison.Ordinal)) return false;
+        return text.Substring("".Length).All(character => "0123456789abcdef".Contains(character));
+    }
+
+    private static bool CheckSignatureHex(ref JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.String) return false;
+        var text = value.GetString()!;
+        var length = text.EnumerateRunes().Count();
+        if (length < 128 || length > 128) return false;
+        if (!text.StartsWith("", System.StringComparison.Ordinal)) return false;
+        return text.Substring("".Length).All(character => "0123456789abcdef".Contains(character));
+    }
+
     private static bool BoundsPackageDependency(PackageDependency value) => (value.Id.EnumerateRunes().Count() >= 1 && value.Id.EnumerateRunes().Count() <= 64 && value.Id.StartsWith("", System.StringComparison.Ordinal) && value.Id.Substring("".Length).All(character => "abcdefghijklmnopqrstuvwxyz0123456789.-".Contains(character))) && (value.Range.EnumerateRunes().Count() >= 5 && value.Range.EnumerateRunes().Count() <= 128 && value.Range.StartsWith("", System.StringComparison.Ordinal) && value.Range.Substring("".Length).All(character => "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-+<>=^~ ".Contains(character)));
 
     private static bool BoundsPackageManifest(PackageManifest value) => (value.SchemaVersion >= 1 && value.SchemaVersion <= 1) && (value.Id.EnumerateRunes().Count() >= 1 && value.Id.EnumerateRunes().Count() <= 64 && value.Id.StartsWith("", System.StringComparison.Ordinal) && value.Id.Substring("".Length).All(character => "abcdefghijklmnopqrstuvwxyz0123456789.-".Contains(character))) && (value.Version.EnumerateRunes().Count() >= 5 && value.Version.EnumerateRunes().Count() <= 64 && value.Version.StartsWith("", System.StringComparison.Ordinal) && value.Version.Substring("".Length).All(character => "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-+".Contains(character))) && (value.Engine.EnumerateRunes().Count() >= 5 && value.Engine.EnumerateRunes().Count() <= 128 && value.Engine.StartsWith("", System.StringComparison.Ordinal) && value.Engine.Substring("".Length).All(character => "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-+<>=^~ ".Contains(character))) && (value.Dependencies.Count >= 0 && value.Dependencies.Count <= 64) && (value.Dependencies.All(BoundsPackageDependency)) && (value.Permissions.Count >= 0 && value.Permissions.Count <= 4);
@@ -409,4 +490,6 @@ public static class PackageTypes
     private static bool BoundsExtensionContributions(ExtensionContributions value) => (value.Templates.Count >= 0 && value.Templates.Count <= 64) && (value.Templates.All(BoundsExtensionContribution)) && (value.Snippets.Count >= 0 && value.Snippets.Count <= 64) && (value.Snippets.All(BoundsExtensionContribution)) && (value.Themes.Count >= 0 && value.Themes.Count <= 64) && (value.Themes.All(BoundsExtensionContribution)) && (value.Workflows.Count >= 0 && value.Workflows.Count <= 64) && (value.Workflows.All(BoundsExtensionContribution));
 
     private static bool BoundsExtensionManifest(ExtensionManifest value) => (value.SchemaVersion >= 1 && value.SchemaVersion <= 1) && (value.Id.EnumerateRunes().Count() >= 1 && value.Id.EnumerateRunes().Count() <= 64 && value.Id.StartsWith("", System.StringComparison.Ordinal) && value.Id.Substring("".Length).All(character => "abcdefghijklmnopqrstuvwxyz0123456789.-".Contains(character))) && (value.Version.EnumerateRunes().Count() >= 5 && value.Version.EnumerateRunes().Count() <= 64 && value.Version.StartsWith("", System.StringComparison.Ordinal) && value.Version.Substring("".Length).All(character => "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-+".Contains(character))) && (BoundsExtensionEngines(value.Engines)) && (value.Permissions.Count >= 0 && value.Permissions.Count <= 4) && (BoundsExtensionContributions(value.Contributes));
+
+    private static bool BoundsPackageSignature(PackageSignature value) => (value.SchemaVersion >= 1 && value.SchemaVersion <= 1) && (value.PublicKey.EnumerateRunes().Count() >= 64 && value.PublicKey.EnumerateRunes().Count() <= 64 && value.PublicKey.StartsWith("", System.StringComparison.Ordinal) && value.PublicKey.Substring("".Length).All(character => "0123456789abcdef".Contains(character))) && (value.Signature.EnumerateRunes().Count() >= 128 && value.Signature.EnumerateRunes().Count() <= 128 && value.Signature.StartsWith("", System.StringComparison.Ordinal) && value.Signature.Substring("".Length).All(character => "0123456789abcdef".Contains(character)));
 }

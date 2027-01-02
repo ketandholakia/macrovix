@@ -13,7 +13,7 @@ pub(crate) const MAX_CONTENT_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Reads into the type first, which refuses a repeated key, then applies the
 /// generated bounds.
-fn read<T: DeserializeOwned + Serialize>(
+pub(crate) fn read<T: DeserializeOwned + Serialize>(
     bytes: &[u8],
     limit: usize,
     type_name: &str,

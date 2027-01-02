@@ -130,6 +130,25 @@ pub struct ExtensionManifest {
     pub contributes: ExtensionContributions,
 }
 
+pub type PublicKeyHex = String;
+
+pub type SignatureHex = String;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SignatureAlgorithm {
+    #[serde(rename = "ed25519")]
+    Ed25519,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PackageSignature {
+    pub schema_version: u32,
+    pub algorithm: SignatureAlgorithm,
+    pub public_key: String,
+    pub signature: String,
+}
+
 pub const PACKAGE_TYPES: &[&str] = &[
     "PackageIdentifier",
     "PackageVersion",
@@ -149,6 +168,10 @@ pub const PACKAGE_TYPES: &[&str] = &[
     "ExtensionContribution",
     "ExtensionContributions",
     "ExtensionManifest",
+    "PublicKeyHex",
+    "SignatureHex",
+    "SignatureAlgorithm",
+    "PackageSignature",
 ];
 
 pub fn is_known_package_type(type_: &str) -> bool {
@@ -232,6 +255,17 @@ pub fn check_package_value(type_: &str, value: &serde_json::Value) -> Result<(),
         "ExtensionManifest" => {
             let parsed = object::<ExtensionManifest>(value)?;
             bounds_extension_manifest(&parsed)
+        }
+        "PublicKeyHex" => parse::<String>(value)
+            .and_then(|parsed| shaped(&parsed, 64, 64, "", "0123456789abcdef"))
+            .map(drop),
+        "SignatureHex" => parse::<String>(value)
+            .and_then(|parsed| shaped(&parsed, 128, 128, "", "0123456789abcdef"))
+            .map(drop),
+        "SignatureAlgorithm" => parse::<SignatureAlgorithm>(value).map(drop),
+        "PackageSignature" => {
+            let parsed = object::<PackageSignature>(value)?;
+            bounds_package_signature(&parsed)
         }
         _ => Err("unknown workbench type"),
     }
@@ -460,5 +494,12 @@ fn bounds_extension_manifest(value: &ExtensionManifest) -> Result<(), &'static s
     bounds_extension_engines(&value.engines)?;
     counted(value.permissions.len(), 0, 4)?;
     bounds_extension_contributions(&value.contributes)?;
+    Ok(())
+}
+
+fn bounds_package_signature(value: &PackageSignature) -> Result<(), &'static str> {
+    bounded_u32(value.schema_version, 1, 1)?;
+    shaped(&value.public_key, 64, 64, "", "0123456789abcdef")?;
+    shaped(&value.signature, 128, 128, "", "0123456789abcdef")?;
     Ok(())
 }

@@ -214,6 +214,47 @@ export function isExtensionManifest(value: unknown): value is ExtensionManifest 
   return true;
 }
 
+export type PublicKeyHex = string;
+export function isPublicKeyHex(value: unknown): value is PublicKeyHex {
+  if (typeof value !== "string") return false;
+  // JSON Schema string lengths count code points, not UTF-16 units.
+  const length = [...value].length;
+  if (length < 64 || length > 64) return false;
+  if (!value.startsWith("")) return false;
+  return [...value.slice("".length)].every((character) => "0123456789abcdef".includes(character));
+}
+
+export type SignatureHex = string;
+export function isSignatureHex(value: unknown): value is SignatureHex {
+  if (typeof value !== "string") return false;
+  // JSON Schema string lengths count code points, not UTF-16 units.
+  const length = [...value].length;
+  if (length < 128 || length > 128) return false;
+  if (!value.startsWith("")) return false;
+  return [...value.slice("".length)].every((character) => "0123456789abcdef".includes(character));
+}
+
+export type SignatureAlgorithm = "ed25519";
+export function isSignatureAlgorithm(value: unknown): value is SignatureAlgorithm {
+  return value === "ed25519";
+}
+
+export interface PackageSignature {
+  readonly schemaVersion: number;
+  readonly algorithm: SignatureAlgorithm;
+  readonly publicKey: PublicKeyHex;
+  readonly signature: SignatureHex;
+}
+export function isPackageSignature(value: unknown): value is PackageSignature {
+  if (!isRecord(value)) return false;
+  if (!Object.keys(value).every((key) => ["schemaVersion","algorithm","publicKey","signature"].includes(key))) return false;
+  if (!(isIntegerIn(value.schemaVersion, 1, 1))) return false;
+  if (!(isSignatureAlgorithm(value.algorithm))) return false;
+  if (!(isPublicKeyHex(value.publicKey))) return false;
+  if (!(isSignatureHex(value.signature))) return false;
+  return true;
+}
+
 export const PACKAGE_TYPES = [
   "PackageIdentifier",
   "PackageVersion",
@@ -233,6 +274,10 @@ export const PACKAGE_TYPES = [
   "ExtensionContribution",
   "ExtensionContributions",
   "ExtensionManifest",
+  "PublicKeyHex",
+  "SignatureHex",
+  "SignatureAlgorithm",
+  "PackageSignature",
 ] as const;
 
 export type PackageType = (typeof PACKAGE_TYPES)[number];
@@ -288,6 +333,10 @@ export function checkPackageValue(type: PackageType, value: unknown): boolean {
     case "ExtensionContribution": return isExtensionContribution(value);
     case "ExtensionContributions": return isExtensionContributions(value);
     case "ExtensionManifest": return isExtensionManifest(value);
+    case "PublicKeyHex": return isPublicKeyHex(value);
+    case "SignatureHex": return isSignatureHex(value);
+    case "SignatureAlgorithm": return isSignatureAlgorithm(value);
+    case "PackageSignature": return isPackageSignature(value);
     default: return false;
   }
 }

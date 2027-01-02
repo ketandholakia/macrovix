@@ -1,6 +1,6 @@
 # Gate A dependency report — package archives and signatures
 
-Status: **APPROVED 2027-01-02** (Gate A) as recommended. `zip` and `flate2` were added with `T7-02`; the signature crates come with `T7-03`. Data from the crates.io index and API, OSV and Microsoft Learn on 2027-01-02.
+Status: **APPROVED 2027-01-02** (Gate A) as recommended. `zip` and `flate2` were added with `T7-02`; the signature crates with `T7-03`, which also compiled `curve25519-dalek-derive` and added `fiat-crypto` to the lockfile without compiling it for Windows; neither was named here. Data from the crates.io index and API, OSV and Microsoft Learn on 2027-01-02.
 
 ## Need
 
