@@ -2110,11 +2110,13 @@ dependencies = [
  "ed25519-dalek",
  "flate2",
  "getrandom 0.4.3",
+ "macrovix-database",
  "macrovix-protocol",
  "macrovix-security",
  "serde",
  "serde_json",
  "sha2",
+ "tokio",
  "zip",
 ]
 

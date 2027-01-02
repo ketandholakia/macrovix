@@ -13,6 +13,7 @@ use std::{
 
 pub mod ai;
 pub mod execution;
+pub mod packages;
 pub use sqlx;
 
 static MIGRATOR: Migrator = sqlx::migrate!("../../migrations");

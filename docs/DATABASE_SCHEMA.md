@@ -14,8 +14,9 @@ SQLite stores metadata, not authoritative project source. Enable foreign keys pe
 | execution_runs | id, project_id FK, session_id, status, started_at, ended_at |
 | execution_logs | run_id FK, sequence, level, message; composite PK |
 | permission_grants | id, workspace_id FK, scope, subject, expires_at |
-| packages | id, version, digest, path; composite PK |
-| extensions | id, version, enabled |
+| packages | id PK, kind, enabled (extensions only) |
+| package_versions | package_id FK, version, sha256, publisher_key, manifest, granted_permissions, active; composite PK |
+| package_events | audit of package changes; no FK |
 | editor_sessions | id, workspace_id FK, recovery_path |
 | audit_events | id, timestamp, action, outcome, correlation_id |
 Index foreign keys, run timestamps and API names. Retention configurable; redact sensitive data. Additional tables for layouts, AI history and dependency graph introduced with feature migrations.

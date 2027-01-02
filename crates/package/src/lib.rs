@@ -1,17 +1,20 @@
 //! Rules for package, lockfile and extension documents that the JSON Schema
 //! cannot express, a strict reader and writer for `.mvxpkg` archives, and
-//! signing and verification against the publishers the operator trusts. Nothing
-//! here installs anything.
+//! signing and verification against the publishers the operator trusts, and
+//! installing what verifies. Nothing from a package is ever run.
 
 mod archive;
 mod canonical;
+mod install;
 mod layout;
+mod range;
 mod rules;
 mod signing;
 mod trust;
 
 pub use archive::{Package, pack_directory, read_archive, write_archive};
 pub use canonical::signing_payload;
+pub use install::{Approval, InstallPlan, Installed, Repository};
 pub use rules::{parse_checksums, parse_extension, parse_lockfile, parse_manifest};
 pub use signing::{PublisherKey, sign_package, verify_package};
 pub use trust::{Publisher, TrustStore};
@@ -39,6 +42,20 @@ pub enum PackageError {
     RevokedPublisher,
     InvalidPublisher,
     TrustStoreUnavailable,
+    EngineMismatch,
+    ExtensionMismatch,
+    AlreadyInstalled,
+    NotNewer,
+    KindChanged,
+    MissingDependency,
+    DependencyCycle,
+    RequiredByOthers,
+    PermissionsNotGranted,
+    PublisherChanged,
+    NotInstalled,
+    NoPreviousVersion,
+    Busy,
+    StorageUnavailable,
 }
 
 impl fmt::Display for PackageError {
@@ -62,6 +79,22 @@ impl fmt::Display for PackageError {
             Self::RevokedPublisher => "Trust in this publisher was revoked.",
             Self::InvalidPublisher => "The publisher name or key is not allowed.",
             Self::TrustStoreUnavailable => "The trusted publisher list could not be read or saved.",
+            Self::EngineMismatch => "The package needs a different MacroVix version.",
+            Self::ExtensionMismatch => "The extension description does not match its package.",
+            Self::AlreadyInstalled => "This package is already installed.",
+            Self::NotNewer => "The installed version is the same or newer.",
+            Self::KindChanged => "An upgrade cannot change the kind of package.",
+            Self::MissingDependency => "A required package is not installed at a suitable version.",
+            Self::DependencyCycle => "The packages would depend on each other.",
+            Self::RequiredByOthers => "Another installed package depends on this one.",
+            Self::PermissionsNotGranted => "The requested permissions were not granted.",
+            Self::PublisherChanged => {
+                "The publisher differs from the installed one and was not approved."
+            }
+            Self::NotInstalled => "The package is not installed.",
+            Self::NoPreviousVersion => "There is no previous version to return to.",
+            Self::Busy => "Another package change is in progress.",
+            Self::StorageUnavailable => "The installed packages could not be read or saved.",
         })
     }
 }
@@ -70,6 +103,8 @@ impl std::error::Error for PackageError {}
 
 #[cfg(test)]
 mod archive_tests;
+#[cfg(test)]
+mod install_tests;
 #[cfg(test)]
 mod signing_tests;
 #[cfg(test)]
