@@ -393,7 +393,8 @@ impl<'a> Repository<'a> {
             .activate_new_package_version(&row, &actions, now_ms)
             .await
             .map_err(storage)?;
-        self.sweep().await?;
+        // Done. What cannot be tidied now is tidied at the next change.
+        let _ = self.sweep().await;
         Ok(plan)
     }
 
@@ -449,7 +450,8 @@ impl<'a> Repository<'a> {
             .remove_package(id, &current.version, now_ms)
             .await
             .map_err(storage)?;
-        self.sweep().await
+        let _ = self.sweep().await;
+        Ok(())
     }
 
     fn damaged(&self, row: &PackageVersionRow) -> bool {

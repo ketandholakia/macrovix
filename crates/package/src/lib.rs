@@ -15,6 +15,8 @@ mod trust;
 pub use archive::{Package, pack_directory, read_archive, write_archive};
 pub use canonical::signing_payload;
 pub use install::{Approval, InstallPlan, Installed, Repository};
+/// The largest archive accepted.
+pub const MAX_ARCHIVE_BYTES: usize = layout::MAX_ARCHIVE_BYTES;
 pub use rules::{parse_checksums, parse_extension, parse_lockfile, parse_manifest};
 pub use signing::{PublisherKey, sign_package, verify_package};
 pub use trust::{Publisher, TrustStore};

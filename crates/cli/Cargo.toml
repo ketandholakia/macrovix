@@ -1,0 +1,16 @@
+[package]
+name = "macrovix-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "macrovix"
+path = "src/main.rs"
+
+[dependencies]
+macrovix-database = { path = "../database" }
+macrovix-package = { path = "../package" }
+macrovix-protocol = { path = "../protocol" }
+serde_json.workspace = true
+tokio.workspace = true

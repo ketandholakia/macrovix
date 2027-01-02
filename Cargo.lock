@@ -2058,6 +2058,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "macrovix-cli"
+version = "0.1.0"
+dependencies = [
+ "macrovix-database",
+ "macrovix-package",
+ "macrovix-protocol",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "macrovix-database"
 version = "0.1.0"
 dependencies = [
