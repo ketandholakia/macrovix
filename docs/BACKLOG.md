@@ -69,6 +69,7 @@ Tasks depend on previous phase gate. Each task requires relevant tests, document
 | MVX-0065 | Return tool results to the provider | Redacted, bounded results reach the next turn; covered by injection tests | With MVX-0062 |
 | MVX-0066 | Validate/build/test AI tools | Only through the existing gated build path | Phase 6 follow-up / on demand |
 | MVX-0067 | More context choices in the panel | Editor selection, diagnostics and API metadata, each shown in the preview | Phase 6 follow-up / on demand |
+| MVX-0068 | AI bindings accept what the AI schema refuses | Rust and C# do not check enum fields or list limits inside AI objects, and `ai.schema.json` states `tailCharset` without a `pattern`. Turn on the generator's `strict` option for `ai` and check callers | Found in T7-01 |
 
 ## Deferred native qualification
 

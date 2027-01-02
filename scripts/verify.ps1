@@ -25,6 +25,7 @@ try {
     foreach ($check in 'lint', 'typecheck', 'test') { Invoke-Check $pnpm @($check) }
     Invoke-Check $pnpm @('--filter', '@macrovix/studio', 'build')
     & ./tests/contract/Test-Phase01Contracts.ps1
+    & ./tests/contract/Test-Phase07Contracts.ps1
     Invoke-Check $dotnet @('restore', 'native/MacroVix.sln', '--locked-mode')
     Invoke-Check $dotnet @('build', 'native/MacroVix.sln', '--no-restore', '-warnaserror')
     # The synthetic worker fixture is deliberately outside the product solution;

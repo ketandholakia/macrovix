@@ -1,16 +1,53 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "type": "object",
-  "properties": {
-    "id": {
+  "$id": "https://macrovix.local/contracts/package.schema.json",
+  "title": "MacroVix Phase 7 package, lockfile and extension contracts",
+  "description": "Typed contracts for .mvxpkg manifests and digest lists, the lockfile and declarative extension manifests. Extensions contribute data only and have no entry point. Permissions are requests; only the operator grants them. Shape and size are checked here; version syntax, paths, duplicates and totals are checked by crates/package.",
+  "x-protocol": {
+    "major": 1,
+    "minor": 0
+  },
+  "$defs": {
+    "PackageIdentifier": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "maxLength": 64,
+      "tailCharset": "abcdefghijklmnopqrstuvwxyz0123456789.-",
+      "pattern": "^[abcdefghijklmnopqrstuvwxyz0123456789.\\-]*$"
     },
-    "version": {
+    "PackageVersion": {
       "type": "string",
-      "minLength": 1
+      "minLength": 5,
+      "maxLength": 64,
+      "tailCharset": "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-+",
+      "pattern": "^[abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.\\-+]*$"
     },
-    "kind": {
+    "VersionRange": {
+      "type": "string",
+      "minLength": 5,
+      "maxLength": 128,
+      "tailCharset": "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-+<>=^~ ",
+      "pattern": "^[abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.\\-+<>=\\^~ ]*$"
+    },
+    "ContentDigest": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "tailCharset": "0123456789abcdef",
+      "pattern": "^[0123456789abcdef]*$"
+    },
+    "PackagePath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 240
+    },
+    "ContributionTitle": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "PackageKind": {
+      "type": "string",
       "enum": [
         "macro",
         "library",
@@ -21,32 +58,293 @@
         "metadata"
       ]
     },
-    "engine": {
+    "PackagePermission": {
       "type": "string",
-      "minLength": 1
+      "enum": [
+        "workspace.read",
+        "workspace.write",
+        "document.read",
+        "document.write"
+      ]
     },
-    "dependencies": {
+    "PackageDependency": {
       "type": "object",
-      "additionalProperties": {
-        "type": "string",
-        "minLength": 1
-      }
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/PackageIdentifier"
+        },
+        "range": {
+          "$ref": "#/$defs/VersionRange"
+        }
+      },
+      "required": [
+        "id",
+        "range"
+      ],
+      "additionalProperties": false
     },
-    "permissions": {
-      "type": "array",
-      "items": {
-        "type": "string",
-        "minLength": 1
-      }
+    "PackageManifest": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1
+        },
+        "id": {
+          "$ref": "#/$defs/PackageIdentifier"
+        },
+        "version": {
+          "$ref": "#/$defs/PackageVersion"
+        },
+        "kind": {
+          "$ref": "#/$defs/PackageKind"
+        },
+        "engine": {
+          "$ref": "#/$defs/VersionRange"
+        },
+        "dependencies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PackageDependency"
+          },
+          "maxItems": 64
+        },
+        "permissions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PackagePermission"
+          },
+          "maxItems": 4
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "id",
+        "version",
+        "kind",
+        "engine",
+        "dependencies",
+        "permissions"
+      ],
+      "additionalProperties": false
+    },
+    "PackageFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/PackagePath"
+        },
+        "sha256": {
+          "$ref": "#/$defs/ContentDigest"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 67108864
+        }
+      },
+      "required": [
+        "path",
+        "sha256",
+        "size"
+      ],
+      "additionalProperties": false
+    },
+    "PackageChecksums": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PackageFile"
+          },
+          "minItems": 1,
+          "maxItems": 2000
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "files"
+      ],
+      "additionalProperties": false
+    },
+    "LockedPackage": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/PackageIdentifier"
+        },
+        "version": {
+          "$ref": "#/$defs/PackageVersion"
+        },
+        "sha256": {
+          "$ref": "#/$defs/ContentDigest"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "PackageLockfile": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1
+        },
+        "packages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LockedPackage"
+          },
+          "maxItems": 256
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "packages"
+      ],
+      "additionalProperties": false
+    },
+    "ExtensionEngines": {
+      "type": "object",
+      "properties": {
+        "macrovix": {
+          "$ref": "#/$defs/VersionRange"
+        }
+      },
+      "required": [
+        "macrovix"
+      ],
+      "additionalProperties": false
+    },
+    "ExtensionContribution": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/PackageIdentifier"
+        },
+        "title": {
+          "$ref": "#/$defs/ContributionTitle"
+        },
+        "path": {
+          "$ref": "#/$defs/PackagePath"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "ExtensionContributions": {
+      "type": "object",
+      "properties": {
+        "templates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtensionContribution"
+          },
+          "maxItems": 64
+        },
+        "snippets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtensionContribution"
+          },
+          "maxItems": 64
+        },
+        "themes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtensionContribution"
+          },
+          "maxItems": 64
+        },
+        "workflows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtensionContribution"
+          },
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "templates",
+        "snippets",
+        "themes",
+        "workflows"
+      ],
+      "additionalProperties": false
+    },
+    "ExtensionManifest": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1
+        },
+        "id": {
+          "$ref": "#/$defs/PackageIdentifier"
+        },
+        "version": {
+          "$ref": "#/$defs/PackageVersion"
+        },
+        "engines": {
+          "$ref": "#/$defs/ExtensionEngines"
+        },
+        "permissions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PackagePermission"
+          },
+          "maxItems": 4
+        },
+        "contributes": {
+          "$ref": "#/$defs/ExtensionContributions"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "id",
+        "version",
+        "engines",
+        "permissions",
+        "contributes"
+      ],
+      "additionalProperties": false
     }
   },
-  "required": [
-    "id",
-    "version",
-    "kind",
-    "engine",
-    "dependencies",
-    "permissions"
-  ],
-  "additionalProperties": false
+  "x-types": [
+    "PackageIdentifier",
+    "PackageVersion",
+    "VersionRange",
+    "ContentDigest",
+    "PackagePath",
+    "ContributionTitle",
+    "PackageKind",
+    "PackagePermission",
+    "PackageDependency",
+    "PackageManifest",
+    "PackageFile",
+    "PackageChecksums",
+    "LockedPackage",
+    "PackageLockfile",
+    "ExtensionEngines",
+    "ExtensionContribution",
+    "ExtensionContributions",
+    "ExtensionManifest"
+  ]
 }

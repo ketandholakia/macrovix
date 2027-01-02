@@ -4,6 +4,7 @@
 
 | Date | Task | Result |
 |---|---|---|
+| 2027-01-02 | T7-01 package contracts | Manifest, digest list, lockfile and declarative extension schema with TS/Rust/C# bindings; rules and signed bytes in `crates/package`; [ADR-064](adr/ADR-064.md) accepted. No dependency, migration or command added. |
 | 2027-01-01 | T6-10 Phase 6 exit review & closure | Clean-checkout PASS at `2d75a6e`; [ADR-060](adr/ADR-060.md) accepted: complete for the offline scope. Gaps are MVX-0062..0067. |
 | 2026-12-31 | T6-09 permission + privacy + acceptance | Injection, privacy, trust-revocation and egress tests; 19-check real-window AI acceptance; fixed a history row left open after provider failure. [Evidence](PHASE_06_EVIDENCE.md). |
 | 2026-12-31 | T6-08 AI commands + history | Six commands (ACL 56), migration `0017`, step-by-step agent loop and the connected panel, [ADR-059](adr/ADR-059.md). Offline mock only. |
