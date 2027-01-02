@@ -167,7 +167,7 @@ impl StudioTools<'_> {
                 self.redactor,
                 self.now,
             )
-            .map_err(|_| ToolFailure("proposal refused"))?;
+            .map_err(|error| ToolFailure(error.reason()))?;
         *self.proposed = Some(id);
         Ok("Proposal recorded for operator review.".to_string())
     }

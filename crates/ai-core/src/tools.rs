@@ -184,7 +184,8 @@ pub enum StopReason {
     Finished,
     /// A call was refused by policy or rejected by the operator.
     Denied,
-    ToolFailed,
+    /// Holds the tool's fixed reason.
+    ToolFailed(&'static str),
     Cancelled,
     TurnLimit,
     AuditFull,
@@ -377,7 +378,7 @@ impl AgentRunner {
             }
             Err(failure) => {
                 record(AiToolCallStatus::Failed, failure.0);
-                Err(StopReason::ToolFailed)
+                Err(StopReason::ToolFailed(failure.0))
             }
         }
     }

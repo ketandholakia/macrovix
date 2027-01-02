@@ -223,7 +223,7 @@ fn the_loop_is_bounded_and_stops_on_failure_budget_and_cancel() {
     let mut host = FakeHost::approving();
     host.result = Err(ToolFailure("index unavailable"));
     let (outcome, audit) = run(AiMode::Agent, many(3), &mut host);
-    assert_eq!(outcome.stop, StopReason::ToolFailed);
+    assert_eq!(outcome.stop, StopReason::ToolFailed("index unavailable"));
     assert_eq!(host.executed.len(), 1);
     assert_eq!(audit.records().last().unwrap().status, "failed");
 

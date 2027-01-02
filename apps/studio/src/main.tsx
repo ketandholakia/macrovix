@@ -1809,7 +1809,7 @@ function Workbench() {
         <ul aria-label="Output log">
           {outputEntries.map((entry, index) => (
             <li key={index} className={`output-${entry.kind}`}>
-              [{entry.timestamp.slice(11, 19)}] {entry.message}
+              [{new Date(entry.timestamp).toLocaleTimeString([], { hourCycle: "h23" })}] {entry.message}
             </li>
           ))}
           {outputEntries.length === 0 && <li>No output yet.</li>}
