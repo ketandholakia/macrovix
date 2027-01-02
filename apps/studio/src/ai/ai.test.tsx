@@ -126,6 +126,19 @@ describe("AI controller", () => {
 });
 
 describe("AI panel", () => {
+  test("reports the written file only when the apply succeeds", async () => {
+    for (const [last, expected] of [[done, [diff]], [{ ...done, text: 1 } as unknown as AiStep, []]] as const) {
+      const { controller } = fake([context, diff, last]);
+      const written: string[] = [];
+      controller.onApplied = (path) => written.push(path);
+      await controller.start("edit", "hello", { projectId: "one", paths: [], includeGitDiff: false });
+      await controller.decideContext("approved");
+      await controller.decideProposal("approved");
+      await controller.apply();
+      expect(written).toEqual(expected.map((step) => (step.kind === "diff" ? step.review.proposal.targetPath : "")));
+    }
+  });
+
   test("drops everything from the previous project", async () => {
     const pending = fake([context, diff]);
     pending.controller.setProject("one");

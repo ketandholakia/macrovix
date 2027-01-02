@@ -934,6 +934,35 @@ function Workbench() {
     [projectName, activeTabKey, tabs, activeGroupId, groups, groupDirection],
   );
 
+  /** After the AI writes a file, show it. Unsaved text is never replaced. */
+  async function reloadWritten(relativePath: string) {
+    const key = relativePath.toLowerCase();
+    const open = modelRegistry.get(key);
+    const tab = tabs.find((entry) => entry.documentKey === key);
+    if (!open || !tab) return;
+    if (modelRegistry.isDirty(key)) {
+      // Not re-read: saving the old text must still be refused as a conflict.
+      addOutputEntry("warn", `${open.relativePath} changed on disk; your unsaved edits were kept.`);
+      return;
+    }
+    try {
+      const read = await adapter.readDocument(open.relativePath);
+      const content = decodeBytes(read.bytes, tab.encoding).text;
+      modelRegistry.markSaved(key, content);
+      open.model.setValue(content);
+      setTabs((prev) =>
+        prev.map((entry) =>
+          entry.documentKey === key ? { ...entry, content, dirty: false, originalBytes: read.bytes } : entry,
+        ),
+      );
+    } catch {
+      setError(`"${open.relativePath}" was changed but could not be reloaded. Close and reopen it.`);
+    }
+  }
+  useEffect(() => {
+    aiController.onApplied = (path) => void reloadWritten(path);
+  });
+
   async function openFile(relativePath: string, forceEncoding?: EncodingKind, targetGroupId?: string) {
     try {
       const read = await adapter.readDocument(relativePath);
