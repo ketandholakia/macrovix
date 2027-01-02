@@ -9,7 +9,7 @@ use std::collections::HashSet;
 const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 const MAX_CHECKSUMS_BYTES: usize = 1024 * 1024;
 const MAX_LOCKFILE_BYTES: usize = 256 * 1024;
-const MAX_CONTENT_BYTES: u64 = 256 * 1024 * 1024;
+pub(crate) const MAX_CONTENT_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Reads into the type first, which refuses a repeated key, then applies the
 /// generated bounds.
@@ -158,7 +158,7 @@ fn check_id(id: &str) -> Result<(), PackageError> {
 
 /// Relative, under `content/`, and printable ASCII so that no two spellings
 /// normalize to one Windows file.
-fn check_path(path: &str) -> Result<(), PackageError> {
+pub(crate) fn check_path(path: &str) -> Result<(), PackageError> {
     let safe = |segment: &str| {
         !segment.is_empty()
             && !segment.ends_with(['.', ' '])

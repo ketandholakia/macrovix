@@ -5,6 +5,11 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+# Gate A: docs/PHASE_07_DEPENDENCY_REPORT_GATE_A.md
+flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
+macrovix-security = { path = "../security" }
+sha2 = "=0.11.2"
+zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2"] }
 macrovix-protocol = { path = "../protocol" }
 serde.workspace = true
 serde_json.workspace = true
