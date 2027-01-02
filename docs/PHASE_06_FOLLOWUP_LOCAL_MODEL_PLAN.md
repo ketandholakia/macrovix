@@ -81,6 +81,6 @@ Done the same day on the operator's own database, with the same model. Write acc
 | Found | State |
 | --- | --- |
 | The open editor did not reload the file an apply wrote | Fixed after this run; checked by the automated real-window acceptance, not repeated with the real model |
-| A refused proposal ends the request with only "a tool failed". One of three replays failed because the model gave a line number past the end of a one-line file | Open |
-| AI panel checkbox labels sit below their boxes | Open |
-| Output panel timestamps are in UTC | Open |
+| A refused proposal ends the request with only "a tool failed". One of three replays failed because the model gave a line number past the end of a one-line file | The message now gives the reason. The model can still make the mistake, and the request still ends |
+| AI panel checkbox labels sit below their boxes | Fixed |
+| Output panel timestamps are in UTC | Fixed: local time |

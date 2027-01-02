@@ -49,9 +49,10 @@ pub enum ProposalError {
     WriteFailed,
 }
 
-impl fmt::Display for ProposalError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
+impl ProposalError {
+    /// Fixed text, safe to show and to record: it never holds file content.
+    pub fn reason(&self) -> &'static str {
+        match self {
             Self::Invalid => "The proposal is not well formed.",
             Self::InvalidPath => "Target is not an existing file inside the workspace.",
             Self::NotPatchable => "This kind of file cannot be patched by AI.",
@@ -66,7 +67,13 @@ impl fmt::Display for ProposalError {
             Self::Expired => "The proposal expired.",
             Self::Untrusted => "The workspace is not trusted.",
             Self::WriteFailed => "The file could not be written.",
-        })
+        }
+    }
+}
+
+impl fmt::Display for ProposalError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.reason())
     }
 }
 

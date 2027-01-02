@@ -44,6 +44,11 @@ try {
   await page.setViewportSize({ width: 900, height: 640 });
   await page.waitForLoadState("domcontentloaded");
 
+  // The operator's workspace may reopen a project, which switches to the Explorer.
+  // Wait for that before navigating; an empty workspace reopens nothing.
+  const reopened = () => page.getByText(/Reopened "/).waitFor({ timeout: 10_000 }).catch(() => {});
+  await reopened();
+  await page.getByRole("button", { name: "Welcome", exact: true }).click();
   await page.getByRole("heading", { name: "Welcome", exact: true }).waitFor({ timeout: 15_000 });
   await page.getByRole("status").filter({ hasText: "Offline · Native unavailable" }).waitFor();
   console.log("welcome screen and offline status verified");
@@ -87,7 +92,8 @@ try {
   await page.getByRole("combobox", { name: "Theme" }).selectOption("dark");
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   await page.reload({ waitUntil: "domcontentloaded" });
-  await page.getByRole("heading", { name: "Welcome", exact: true }).waitFor();
+  await page.getByRole("status").filter({ hasText: "Offline · Native unavailable" }).waitFor();
+  await reopened();
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("heading", { name: "Settings" }).waitFor();
   const persisted = await page.getByRole("combobox", { name: "Theme" }).inputValue();

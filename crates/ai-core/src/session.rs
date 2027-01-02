@@ -349,10 +349,14 @@ impl AiSession {
             return Ok(Step::Diff(Box::new(review)));
         }
         self.phase = Phase::Closed;
+        let failed;
         let note = match stop {
             StopReason::Finished => "",
             StopReason::Denied => "Stopped: a tool call was denied.",
-            StopReason::ToolFailed => "Stopped: a tool failed.",
+            StopReason::ToolFailed(reason) => {
+                failed = format!("Stopped: a tool failed. {reason}");
+                &failed
+            }
             StopReason::Cancelled => "Stopped: cancelled.",
             StopReason::TurnLimit => "Stopped: the step limit was reached.",
             StopReason::AuditFull => "Stopped: the audit log is full.",

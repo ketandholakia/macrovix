@@ -199,6 +199,11 @@ try {
   await page.getByRole("button", { name: "Allow once" }).click();
   await page.getByText("Stopped: a tool failed.").waitFor({ timeout: 20_000 });
   check("a patch outside the project is refused", await unchanged());
+  check("the refusal says why", await page.getByText("Target is not an existing file inside the workspace.").isVisible());
+
+  const gitBox = page.getByLabel("Include Git diff");
+  check("checkboxes sit beside their labels", await gitBox.evaluate((box) =>
+    getComputedStyle(box.parentElement).flexDirection === "row"));
 
   // Deny, then stop.
   for (const button of ["Deny", "Stop"]) {
@@ -380,6 +385,10 @@ try {
   const sent = asked.length;
   await page.getByRole("button", { name: "New Project" }).click();
   await page.getByText(/Project ".+" created\./).waitFor({ timeout: 20_000 });
+  const localTime = await page.evaluate(() => new Date().toLocaleTimeString([], { hourCycle: "h23" }).slice(0, 2));
+  const outputTimes = await page.getByRole("list", { name: "Output log" }).locator("li").allTextContents();
+  check("Output shows local time", outputTimes.length > 0 && outputTimes.at(-1).trim().slice(1, 3) === localTime,
+    `wanted hour ${localTime}, got ${JSON.stringify(outputTimes.slice(-3))}`);
   await page.getByRole("button", { name: "AI", exact: true }).click();
   await page.getByText("Project changed. The previous request was cleared.").waitFor({ timeout: 20_000 });
   check("switching projects drops the pending request unsent",
