@@ -56,6 +56,15 @@ impl PublisherKey {
         self.0.to_bytes()
     }
 
+    /// The secret as text, for the publisher's key file.
+    pub fn secret_hex(&self) -> String {
+        encode_hex(&self.seed())
+    }
+
+    pub fn from_secret_hex(text: &str) -> Option<Self> {
+        decode_hex::<32>(text).map(|seed| Self::from_seed(&seed))
+    }
+
     pub fn public_key(&self) -> String {
         encode_hex(self.0.verifying_key().as_bytes())
     }
