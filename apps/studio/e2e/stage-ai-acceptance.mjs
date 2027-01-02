@@ -272,6 +272,10 @@ try {
   const written = await readFile(source, "utf8");
   check("apply writes the reviewed change and keeps the rest",
     written.includes("' changed by acceptance") && written.includes(TOKEN));
+  await page.locator(".monaco-editor .view-lines").first().filter({ hasText: "acceptance" })
+    .waitFor({ timeout: 10_000 });
+  check("the open editor reloads the written file, with nothing unsaved",
+    (await page.getByText("●").count()) === 0);
 
   // Egress: nothing from the page left this computer, and Studio holds no socket.
   check("the page requested nothing remote", remote.length === 0, remote.join());

@@ -78,6 +78,8 @@ export class AiController {
   #state: AiState;
   #prompt = "";
   #projectId: string | undefined;
+  /** Told which project file an apply wrote, so an open editor can reload it. */
+  onApplied: ((relativePath: string) => void) | undefined;
   /** Bumped by every new action, so a late answer cannot revive old state. */
   #generation = 0;
   readonly #listeners = new Set<() => void>();
@@ -167,8 +169,9 @@ export class AiController {
   /** The second step after approval. Not cancellable: the write may happen. */
   async apply(): Promise<void> {
     if (this.#state.phase !== "diff" || !this.#state.approved) return;
-    const { proposalId } = this.#state.review.proposal;
+    const { proposalId, targetPath } = this.#state.review.proposal;
     await this.#run(APPLYING, false, (client) => client.applyProposal(proposalId));
+    if (this.getState().phase === "done") this.onApplied?.(targetPath);
   }
 
   async cancel(): Promise<void> {

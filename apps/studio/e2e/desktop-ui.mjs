@@ -44,7 +44,7 @@ try {
   await page.setViewportSize({ width: 900, height: 640 });
   await page.waitForLoadState("domcontentloaded");
 
-  await page.getByRole("heading", { name: "Welcome to MacroVix" }).waitFor({ timeout: 15_000 });
+  await page.getByRole("heading", { name: "Welcome", exact: true }).waitFor({ timeout: 15_000 });
   await page.getByRole("status").filter({ hasText: "Offline · Native unavailable" }).waitFor();
   console.log("welcome screen and offline status verified");
 
@@ -52,7 +52,7 @@ try {
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("heading", { name: "Settings" }).waitFor();
   await page.getByRole("button", { name: "Welcome", exact: true }).click();
-  await page.getByRole("heading", { name: "Welcome to MacroVix" }).waitFor();
+  await page.getByRole("heading", { name: "Welcome", exact: true }).waitFor();
   console.log("workbench navigation verified");
 
   // Production command boundary: an unregistered command must be rejected by the ACL.
@@ -87,7 +87,7 @@ try {
   await page.getByRole("combobox", { name: "Theme" }).selectOption("dark");
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   await page.reload({ waitUntil: "domcontentloaded" });
-  await page.getByRole("heading", { name: "Welcome to MacroVix" }).waitFor();
+  await page.getByRole("heading", { name: "Welcome", exact: true }).waitFor();
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("heading", { name: "Settings" }).waitFor();
   const persisted = await page.getByRole("combobox", { name: "Theme" }).inputValue();

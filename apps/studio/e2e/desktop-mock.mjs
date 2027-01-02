@@ -15,6 +15,8 @@ const port = 9800 + Math.floor(Math.random() * 300);
 const child = spawn(executable, [], {
   env: {
     ...process.env,
+    // Debug builds only: a fresh database, so the operator's projects do not affect the run.
+    MACROVIX_DATA_DIR: await mkdtemp(path.join(tmpdir(), "macrovix-mock-state-")),
     WEBVIEW2_USER_DATA_FOLDER: await mkdtemp(path.join(tmpdir(), "macrovix-mock-ui-")),
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
   },

@@ -1,6 +1,6 @@
 # Phase 6 follow-up — usable local model
 
-Status: **APPROVED 2027-01-01** by the operator. Gates 3 to 7 were approved 2027-01-01. Runs before `T7-01`.
+Status: **COMPLETE 2027-01-01** ([F-07 results](#f-07-results)). Approved 2027-01-01 by the operator. Gates 3 to 7 were approved 2027-01-01. Runs before `T7-01`.
 
 Goal: Studio's AI answers from a model running on this computer, reads the project with approval, and proposes changes the operator applies. No cloud provider and no API key.
 
@@ -37,7 +37,7 @@ Covers `MVX-0062` (local part only), `MVX-0063` (settings only), `MVX-0064`, `MV
 | `F-04` | Settings for endpoint, model and on/off; label answers with the model instead of "Simulated"; Cancel during a request — **done** ([ADR-062](adr/ADR-062.md)) | Gates 5 and 6 |
 | `F-05` | Grant and revoke workspace trust and the write grant from Studio | Gate 7 ([proposal](PHASE_06_F05_PROPOSAL.md)), done ([ADR-063](adr/ADR-063.md)) |
 | `F-06` | Reset the panel on project change — **done** | Plan |
-| `F-07` | Real-window acceptance with the fake server, clean-checkout, then a manual run against a real local model | Operator |
+| `F-07` | Real-window acceptance with the fake server, clean-checkout, then a run against a real local model — **done** ([results](#f-07-results)) | Operator |
 
 `F-06` is a fix that needs no new approval beyond this plan.
 
@@ -59,3 +59,28 @@ Covers `MVX-0062` (local part only), `MVX-0063` (settings only), `MVX-0064`, `MV
 ## 6. Verification
 
 Positive, failure, denied and unsupported cases; a fake server that is slow, malformed, oversized, redirecting, or calls forbidden tools; non-loopback endpoints refused; history holds no content; `scripts/verify.ps1` and clean-checkout. A fake server proves the protocol handling, not how a real model behaves.
+
+## F-07 results
+
+Recorded 2027-01-01 for `main` at `1e4fd87`.
+
+**Automated.** `scripts/clean-checkout-verify.ps1` passed: doctor and the full pipeline from a fresh clone, including 29 real-window AI checks with the fake server, and the tree stayed clean.
+
+**Real model.** Ollama 0.40.26 with `qwen3.5:4b`, fully on an RTX 3050 (8 GB), 16K context, cloud features off, listening on `127.0.0.1`. A one-off script drove the debug build on a throwaway project and database; it is not committed, and it answered the confirmation box with the debug-only stand-in.
+
+- **Ask:** found the planted bug (`w + h` instead of `w * h`). The second sentence of the answer was muddled.
+- **Edit:** called `proposePatch`; after approval the file held `w * h`. The model dropped the line's four-space indent.
+- **Time:** about 3 minutes for the first answer (model load, warm-up and about 3,300 generated tokens, mostly reasoning); 2 to 8 seconds for later calls.
+
+**Not covered.** One small example says little about quality on real macros. Only this model and server were used.
+
+### Run in the release window
+
+Done the same day on the operator's own database, with the same model. Write access was granted through the real Windows confirmation box, and one edit was previewed, proposed, approved and applied.
+
+| Found | State |
+| --- | --- |
+| The open editor did not reload the file an apply wrote | Fixed after this run; checked by the automated real-window acceptance, not repeated with the real model |
+| A refused proposal ends the request with only "a tool failed". One of three replays failed because the model gave a line number past the end of a one-line file | Open |
+| AI panel checkbox labels sit below their boxes | Open |
+| Output panel timestamps are in UTC | Open |
