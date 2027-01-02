@@ -14,20 +14,35 @@ pub fn signing_payload(
     manifest: &PackageManifest,
     checksums: &PackageChecksums,
 ) -> Result<Vec<u8>, PackageError> {
+    let payload = format!(
+        "{DOMAIN}{}\n{}",
+        canonical_manifest(manifest)?,
+        canonical_checksums(checksums)?
+    );
+    Ok(payload.into_bytes())
+}
+
+/// A checked manifest as canonical JSON.
+pub(crate) fn canonical_manifest(manifest: &PackageManifest) -> Result<String, PackageError> {
     check_manifest(manifest)?;
-    check_checksums(checksums)?;
     let mut manifest = manifest.clone();
     manifest.dependencies.sort_by(|a, b| a.id.cmp(&b.id));
     manifest
         .permissions
         .sort_by_cached_key(|permission| serde_json::to_string(permission).ok());
+    let mut json = String::new();
+    write(&to_value(&manifest)?, &mut json);
+    Ok(json)
+}
+
+/// A checked digest list as canonical JSON.
+pub(crate) fn canonical_checksums(checksums: &PackageChecksums) -> Result<String, PackageError> {
+    check_checksums(checksums)?;
     let mut checksums = checksums.clone();
     checksums.files.sort_by(|a, b| a.path.cmp(&b.path));
-    let mut payload = DOMAIN.to_string();
-    write(&to_value(&manifest)?, &mut payload);
-    payload.push('\n');
-    write(&to_value(&checksums)?, &mut payload);
-    Ok(payload.into_bytes())
+    let mut json = String::new();
+    write(&to_value(&checksums)?, &mut json);
+    Ok(json)
 }
 
 fn to_value<T: Serialize>(document: &T) -> Result<Value, PackageError> {

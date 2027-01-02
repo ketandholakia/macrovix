@@ -1,10 +1,14 @@
 //! Rules for package, lockfile and extension documents that the JSON Schema
-//! cannot express, and the exact bytes a package signature covers. Nothing here
-//! reads archives, verifies signatures or installs anything.
+//! cannot express, the exact bytes a package signature covers, and a strict
+//! reader and writer for `.mvxpkg` archives. Nothing here verifies signatures
+//! or installs anything.
 
+mod archive;
 mod canonical;
+mod layout;
 mod rules;
 
+pub use archive::{Package, pack_directory, read_archive, write_archive};
 pub use canonical::signing_payload;
 pub use rules::{parse_checksums, parse_extension, parse_lockfile, parse_manifest};
 
@@ -22,6 +26,9 @@ pub enum PackageError {
     Duplicate,
     SelfDependency,
     ContentTooLarge,
+    InvalidArchive,
+    ContentMismatch,
+    SourceRefused,
 }
 
 impl fmt::Display for PackageError {
@@ -36,11 +43,16 @@ impl fmt::Display for PackageError {
             Self::Duplicate => "An entry is listed twice.",
             Self::SelfDependency => "A package cannot depend on itself.",
             Self::ContentTooLarge => "The package contents are too large.",
+            Self::InvalidArchive => "The archive is damaged or uses a feature that is not allowed.",
+            Self::ContentMismatch => "The archive contents do not match its file list.",
+            Self::SourceRefused => "A source file could not be read, or is a link.",
         })
     }
 }
 
 impl std::error::Error for PackageError {}
 
+#[cfg(test)]
+mod archive_tests;
 #[cfg(test)]
 mod tests;
