@@ -129,4 +129,18 @@ if (!AiTypes.IsKnown("AiDiffProposal") || AiTypes.IsKnown("UnknownAiType") ||
     AiProtocol.Major != 1 || AiProtocol.Minor != 0)
     throw new InvalidOperationException("Unexpected ai type registry state.");
 
-Console.WriteLine("PASS C# shared protocol, bridge-method, workbench, visual, execution and ai fixtures.");
+// Package, lockfile and extension fixtures: identical accept/deny verdicts.
+using var packageFixtures = JsonDocument.Parse(File.ReadAllText(Path.Combine(baseDirectory, "package.json")));
+foreach (var group in new[] { "types", "objects", "unknown" })
+{
+    foreach (JsonElement fixture in packageFixtures.RootElement.GetProperty(group).EnumerateArray())
+    {
+        var type = fixture.GetProperty("type").GetString()
+            ?? throw new InvalidOperationException("Fixture type is not a string.");
+        var accepted = PackageTypes.Check(type, fixture.GetProperty("value").Clone());
+        if (accepted != fixture.GetProperty("accept").GetBoolean())
+            throw new InvalidOperationException($"Unexpected C# package result: {fixture}");
+    }
+}
+
+Console.WriteLine("PASS C# shared protocol, bridge-method, workbench, visual, execution, ai and package fixtures.");

@@ -2032,6 +2032,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "macrovix-package"
+version = "0.1.0"
+dependencies = [
+ "macrovix-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "macrovix-platform-core"
 version = "0.1.0"
 dependencies = [

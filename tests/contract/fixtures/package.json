@@ -1,0 +1,1031 @@
+{
+  "types": [
+    {
+      "type": "PackageKind",
+      "value": "extension",
+      "accept": true
+    },
+    {
+      "type": "PackageKind",
+      "value": "Extension",
+      "accept": false
+    },
+    {
+      "type": "PackageKind",
+      "value": "installer",
+      "accept": false
+    },
+    {
+      "type": "PackageKind",
+      "value": 1,
+      "accept": false
+    },
+    {
+      "type": "PackagePermission",
+      "value": "document.write",
+      "accept": true
+    },
+    {
+      "type": "PackagePermission",
+      "value": "process.run",
+      "accept": false
+    },
+    {
+      "type": "PackageIdentifier",
+      "value": "a",
+      "accept": true
+    },
+    {
+      "type": "PackageIdentifier",
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "accept": false
+    },
+    {
+      "type": "PackageIdentifier",
+      "value": "Vendor",
+      "accept": false
+    },
+    {
+      "type": "PackageIdentifier",
+      "value": "a/b",
+      "accept": false
+    },
+    {
+      "type": "ContentDigest",
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "accept": true
+    },
+    {
+      "type": "ContentDigest",
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "accept": false
+    },
+    {
+      "type": "ContentDigest",
+      "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "accept": false
+    }
+  ],
+  "objects": [
+    {
+      "type": "PackageManifest",
+      "value": {
+        "schemaVersion": 1,
+        "id": "vendor.kit",
+        "version": "1.2.3",
+        "kind": "macro",
+        "engine": ">=0.1.0",
+        "dependencies": [
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          }
+        ],
+        "permissions": [
+          "workspace.read"
+        ]
+      },
+      "accept": true
+    },
+    {
+      "type": "PackageManifest",
+      "value": {
+        "schemaVersion": 1,
+        "id": "vendor.kit",
+        "version": "1.2.3",
+        "kind": "installer",
+        "engine": ">=0.1.0",
+        "dependencies": [
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          }
+        ],
+        "permissions": [
+          "workspace.read"
+        ]
+      },
+      "accept": false
+    },
+    {
+      "type": "PackageManifest",
+      "value": {
+        "schemaVersion": 1,
+        "id": "vendor.kit",
+        "version": "1.2.3",
+        "kind": "macro",
+        "engine": ">=0.1.0",
+        "dependencies": [
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          }
+        ],
+        "permissions": [
+          "process.run"
+        ]
+      },
+      "accept": false
+    },
+    {
+      "type": "PackageManifest",
+      "value": {
+        "schemaVersion": 1,
+        "id": "vendor.kit",
+        "version": "1.2.3",
+        "kind": "macro",
+        "engine": ">=0.1.0",
+        "dependencies": [
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          }
+        ],
+        "permissions": [
+          "workspace.read",
+          "workspace.read",
+          "workspace.read",
+          "workspace.read",
+          "workspace.read"
+        ]
+      },
+      "accept": false
+    },
+    {
+      "type": "PackageManifest",
+      "value": {
+        "schemaVersion": 1,
+        "id": "vendor.kit",
+        "version": "1.2.3",
+        "kind": "macro",
+        "engine": ">=0.1.0",
+        "dependencies": [
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          },
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          }
+        ],
+        "permissions": [
+          "workspace.read"
+        ]
+      },
+      "accept": false
+    },
+    {
+      "type": "PackageManifest",
+      "value": {
+        "schemaVersion": 1,
+        "id": "vendor.kit",
+        "version": "1.2.3",
+        "kind": "macro",
+        "engine": ">=0.1.0",
+        "dependencies": [
+          [
+            "vendor.shapes",
+            "^1.0.0"
+          ]
+        ],
+        "permissions": [
+          "workspace.read"
+        ]
+      },
+      "accept": false
+    },
+    {
+      "type": "PackageManifest",
+      "value": {
+        "schemaVersion": 2,
+        "id": "vendor.kit",
+        "version": "1.2.3",
+        "kind": "macro",
+        "engine": ">=0.1.0",
+        "dependencies": [
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          }
+        ],
+        "permissions": [
+          "workspace.read"
+        ]
+      },
+      "accept": false
+    },
+    {
+      "type": "PackageManifest",
+      "value": {
+        "schemaVersion": 1,
+        "id": "vendor.kit",
+        "version": "1.2.3",
+        "kind": "macro",
+        "engine": ">=0.1.0",
+        "dependencies": [
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          }
+        ],
+        "permissions": [
+          "workspace.read"
+        ],
+        "scripts": {
+          "install": "x"
+        }
+      },
+      "accept": false
+    },
+    {
+      "type": "PackageManifest",
+      "value": {
+        "schemaVersion": 1,
+        "id": "vendor.kit",
+        "version": "1.2.3",
+        "kind": "macro",
+        "dependencies": [
+          {
+            "id": "vendor.shapes",
+            "range": "^1.0.0"
+          }
+        ],
+        "permissions": [
+          "workspace.read"
+        ]
+      },
+      "accept": false
+    },
+    {
+      "type": "PackageChecksums",
+      "value": {
+        "schemaVersion": 1,
+        "files": [
+          {
+            "path": "content/main.bas",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12
+          }
+        ]
+      },
+      "accept": true
+    },
+    {
+      "type": "PackageChecksums",
+      "value": {
+        "schemaVersion": 1,
+        "files": []
+      },
+      "accept": false
+    },
+    {
+      "type": "PackageFile",
+      "value": {
+        "path": "content/main.bas",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "size": 67108864
+      },
+      "accept": true
+    },
+    {
+      "type": "PackageFile",
+      "value": {
+        "path": "content/main.bas",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "size": 67108865
+      },
+      "accept": false
+    },
+    {
+      "type": "PackageFile",
+      "value": {
+        "path": "content/main.bas",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "size": -1
+      },
+      "accept": false
+    },
+    {
+      "type": "PackageLockfile",
+      "value": {
+        "schemaVersion": 1,
+        "packages": [
+          {
+            "id": "vendor.kit",
+            "version": "1.2.3",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ]
+      },
+      "accept": true
+    },
+    {
+      "type": "PackageLockfile",
+      "value": {
+        "schemaVersion": 1,
+        "packages": [
+          {
+            "id": "vendor.kit",
+            "version": "1.2.3",
+            "sha256": "x"
+          }
+        ]
+      },
+      "accept": false
+    },
+    {
+      "type": "ExtensionManifest",
+      "value": {
+        "schemaVersion": 1,
+        "id": "vendor.kit",
+        "version": "1.2.3",
+        "engines": {
+          "macrovix": "^0.1.0"
+        },
+        "permissions": [],
+        "contributes": {
+          "templates": [
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            }
+          ],
+          "snippets": [],
+          "themes": [],
+          "workflows": []
+        }
+      },
+      "accept": true
+    },
+    {
+      "type": "ExtensionManifest",
+      "value": {
+        "schemaVersion": 1,
+        "id": "vendor.kit",
+        "version": "1.2.3",
+        "engines": {
+          "macrovix": "^0.1.0"
+        },
+        "permissions": [],
+        "contributes": {
+          "templates": [
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            }
+          ],
+          "snippets": [],
+          "themes": [],
+          "workflows": []
+        },
+        "main": "index.js"
+      },
+      "accept": false
+    },
+    {
+      "type": "ExtensionManifest",
+      "value": {
+        "schemaVersion": 1,
+        "id": "vendor.kit",
+        "version": "1.2.3",
+        "engines": {
+          "macrovix": "^0.1.0"
+        },
+        "permissions": [],
+        "contributes": {
+          "templates": [
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            }
+          ],
+          "snippets": [],
+          "themes": [],
+          "workflows": [],
+          "commands": [
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            }
+          ]
+        }
+      },
+      "accept": false
+    },
+    {
+      "type": "ExtensionManifest",
+      "value": {
+        "schemaVersion": 1,
+        "id": "vendor.kit",
+        "version": "1.2.3",
+        "engines": {
+          "macrovix": "^0.1.0"
+        },
+        "permissions": [],
+        "contributes": {
+          "templates": [
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            }
+          ],
+          "snippets": [],
+          "themes": [
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            },
+            {
+              "id": "starter",
+              "title": "Starter",
+              "path": "content/starter.bas"
+            }
+          ],
+          "workflows": []
+        }
+      },
+      "accept": false
+    }
+  ],
+  "unknown": [
+    {
+      "type": "PackageSignature",
+      "value": {},
+      "accept": false
+    }
+  ]
+}

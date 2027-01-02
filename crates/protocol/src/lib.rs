@@ -2,6 +2,7 @@ mod ai_generated;
 mod bridge_generated;
 mod execution_generated;
 mod language_generated;
+mod package_generated;
 mod version_generated;
 mod visual_generated;
 mod workbench_generated;
@@ -32,6 +33,12 @@ pub mod execution {
 /// carry envelope data only.
 pub mod ai {
     pub use crate::ai_generated::*;
+}
+
+/// Namespace for Phase 7 package, lockfile and declarative extension contracts.
+/// Version syntax, paths, duplicates and totals are checked by `macrovix-package`.
+pub mod package {
+    pub use crate::package_generated::*;
 }
 
 pub fn negotiate(local: ProtocolVersion, peer: ProtocolVersion) -> Option<ProtocolVersion> {
@@ -184,6 +191,21 @@ mod tests {
         let token = format!("mvxrev-{}", "0".repeat(64));
         assert!(ai::check_ai_value("RevisionToken", &json!(token)).is_ok());
         assert!(ai::check_ai_value("RevisionToken", &json!("mvxrev-0")).is_err());
+    }
+
+    #[test]
+    fn package_fixtures_match_rust_contracts() {
+        let fixtures: Value = serde_json::from_str(include_str!(
+            "../../../tests/contract/fixtures/package.json"
+        ))
+        .unwrap();
+        for group in ["types", "objects", "unknown"] {
+            for fixture in fixtures[group].as_array().unwrap() {
+                let type_ = fixture["type"].as_str().unwrap();
+                let accepted = package::check_package_value(type_, &fixture["value"]).is_ok();
+                assert_eq!(accepted, fixture["accept"].as_bool().unwrap(), "{fixture}");
+            }
+        }
     }
 
     #[test]

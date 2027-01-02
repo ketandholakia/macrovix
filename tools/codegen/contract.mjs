@@ -1,11 +1,23 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 
+// One generator for the contracts below: `node tools/codegen/contract.mjs <name> [--check]`.
+const CONTRACTS = {
+  ai: { pascal: "Ai", strict: false },
+  // `strict` makes Rust and C# check array limits and enum fields inside objects,
+  // as TypeScript does. Turning it on for "ai" would change what they accept.
+  package: { pascal: "Package", strict: true },
+};
+const contract = process.argv[2];
+if (!Object.hasOwn(CONTRACTS, contract)) throw new Error(`Unknown contract ${contract}`);
+const { pascal: Name, strict } = CONTRACTS[contract];
+const UPPER = contract.toUpperCase();
+
 const root = new URL("../../", import.meta.url);
-const schema = JSON.parse(await readFile(new URL("contracts/ai.schema.json", root), "utf8"));
+const schema = JSON.parse(await readFile(new URL(`contracts/${contract}.schema.json`, root), "utf8"));
 const defs = schema.$defs;
 const types = schema["x-types"];
 const { major, minor } = schema["x-protocol"];
-const banner = "// Generated from contracts/ai.schema.json; run pnpm generate:ai.\n";
+const banner = `// Generated from contracts/${contract}.schema.json; run pnpm generate:${contract}.\n`;
 const INT_MAX = 4294967295;
 
 const refName = (ref) => {
@@ -21,6 +33,9 @@ const kind = (name) => {
 };
 const range = (prop) => ({ min: prop.minimum ?? 0, max: prop.maximum ?? INT_MAX });
 const strRange = (prop) => ({ min: prop.minLength ?? 0, max: prop.maxLength ?? Number.POSITIVE_INFINITY });
+const typedEnum = (def) => strict && def.enum !== undefined;
+const limited = (prop) => strict && prop.type === "array" && (prop.minItems !== undefined || prop.maxItems !== undefined);
+const items = (prop) => ({ min: prop.minItems ?? 0, max: prop.maxItems ?? INT_MAX });
 const required = (def, key) => (def.required ?? []).includes(key);
 const snake = (name) => name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
 const snakeType = (name) => snake(name).replace(/^_/, "");
@@ -40,7 +55,9 @@ const parseFn = (name) => kind(name) === "array" ? "array" : "object";
 for (const name of types) {
   const def = defs[name];
   if (!def) throw new Error(`x-types references missing definition ${name}`);
-  if (kind(name) === "string" && def.pattern) throw new Error("Regex validation is not portable; use length bounds and the portable prefix/tailCharset shape keywords only");
+  // `tailCharset` is not a JSON Schema keyword, so a strict contract also states
+  // it as a `pattern` for schema validators; the bindings use the charset.
+  if (!strict && kind(name) === "string" && def.pattern) throw new Error("Regex validation is not portable; use length bounds and the portable prefix/tailCharset shape keywords only");
 }
 
 // Portable string-shape primitive: a fixed prefix plus a fixed allowed charset
@@ -72,6 +89,7 @@ function needsBounds(name, seen = new Set()) {
         }
         return needsBounds(refName(prop.$ref), new Set(seen));
       }
+      if (limited(prop)) return true;
       if (prop.type === "array" && prop.items.$ref) return needsBounds(refName(prop.items.$ref), new Set(seen));
       return false;
     });
@@ -116,12 +134,16 @@ function tsCheck(prop, access) {
     return `isIntegerIn(${access}, ${min}, ${max})`;
   }
   if (prop.type === "boolean") return `typeof ${access} === "boolean"`;
-  if (prop.type === "array") return `Array.isArray(${access}) && ${access}.every(is${refName(prop.items.$ref)})`;
+  if (prop.type === "array") {
+    const { min, max } = items(prop);
+    const count = limited(prop) ? ` && ${access}.length >= ${min} && ${access}.length <= ${max}` : "";
+    return `Array.isArray(${access})${count} && ${access}.every(is${refName(prop.items.$ref)})`;
+  }
   throw new Error(`Unsupported property ${JSON.stringify(prop)}`);
 }
 
 function ts() {
-  const out = [banner, `export const AI_PROTOCOL = { major: ${major}, minor: ${minor} } as const;\n`];
+  const out = [banner, `export const ${UPPER}_PROTOCOL = { major: ${major}, minor: ${minor} } as const;\n`];
   for (const name of Object.keys(defs)) {
     const def = defs[name];
     const k = kind(name);
@@ -180,14 +202,14 @@ function ts() {
       throw new Error(`Unsupported top-level definition ${name}`);
     }
   }
-  out.push(`export const AI_TYPES = [`);
+  out.push(`export const ${UPPER}_TYPES = [`);
   for (const name of types) out.push(`  ${JSON.stringify(name)},`);
   out.push(`] as const;
 
-export type AiType = (typeof AI_TYPES)[number];
+export type ${Name}Type = (typeof ${UPPER}_TYPES)[number];
 
-export function isKnownAiType(type: string): type is AiType {
-  return (AI_TYPES as readonly string[]).includes(type);
+export function isKnown${Name}Type(type: string): type is ${Name}Type {
+  return (${UPPER}_TYPES as readonly string[]).includes(type);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -217,7 +239,7 @@ function isIntegerIn(value: unknown, minimum: number, maximum: number): boolean 
   return typeof value === "number" && Number.isInteger(value) && value >= minimum && value <= maximum;
 }
 
-export function checkAiValue(type: AiType, value: unknown): boolean {
+export function check${Name}Value(type: ${Name}Type, value: unknown): boolean {
   switch (type) {`);
   for (const name of types) out.push(`    case ${JSON.stringify(name)}: return is${name}(value);`);
   out.push(`    default: return false;
@@ -231,6 +253,7 @@ export function checkAiValue(type: AiType, value: unknown): boolean {
 function rustType(prop) {
   if (prop.$ref) {
     const def = defs[refName(prop.$ref)];
+    if (typedEnum(def)) return refName(prop.$ref);
     if (def.type === "string") return "String";
     if (def.type === "integer") return rustType(def);
     return refName(prop.$ref);
@@ -249,8 +272,8 @@ function rustType(prop) {
 
 function rust() {
   const out = [banner, "use serde::{Deserialize, Serialize};\n"];
-  out.push(`pub const AI_PROTOCOL_MAJOR: u16 = ${major};`);
-  out.push(`pub const AI_PROTOCOL_MINOR: u16 = ${minor};\n`);
+  out.push(`pub const ${UPPER}_PROTOCOL_MAJOR: u16 = ${major};`);
+  out.push(`pub const ${UPPER}_PROTOCOL_MINOR: u16 = ${minor};\n`);
   for (const name of Object.keys(defs)) {
     const def = defs[name];
     const k = kind(name);
@@ -284,14 +307,14 @@ function rust() {
     }
   }
 
-  out.push("pub const AI_TYPES: &[&str] = &[");
+  out.push(`pub const ${UPPER}_TYPES: &[&str] = &[`);
   for (const name of types) out.push(`    ${JSON.stringify(name)},`);
   out.push("];\n");
-  out.push(`pub fn is_known_ai_type(type_: &str) -> bool {
-    AI_TYPES.contains(&type_)
+  out.push(`pub fn is_known_${contract}_type(type_: &str) -> bool {
+    ${UPPER}_TYPES.contains(&type_)
 }
 
-pub fn check_ai_value(type_: &str, value: &serde_json::Value) -> Result<(), &'static str> {
+pub fn check_${contract}_value(type_: &str, value: &serde_json::Value) -> Result<(), &'static str> {
     match type_ {`);
   for (const name of types) {
     if (kind(name) === "string") {
@@ -299,7 +322,12 @@ pub fn check_ai_value(type_: &str, value: &serde_json::Value) -> Result<(), &'st
       const maxLiteral = max === Number.POSITIVE_INFINITY ? "usize::MAX" : max;
       const shape = shapeOf(defs[name]) ?? { prefix: "", tailCharset: "" };
       out.push(`        ${JSON.stringify(name)} => parse::<String>(value)`);
-      out.push(`            .and_then(|parsed| shaped(&parsed, ${min}, ${maxLiteral}, ${JSON.stringify(shape.prefix)}, ${JSON.stringify(shape.tailCharset)}))`);
+      const args = [min, maxLiteral, JSON.stringify(shape.prefix), JSON.stringify(shape.tailCharset)];
+      const call = `            .and_then(|parsed| shaped(&parsed, ${args.join(", ")}))`;
+      // Wrap as rustfmt would, or `cargo fmt` makes the file drift.
+      out.push(call.length > 100
+        ? `            .and_then(|parsed| {\n                shaped(\n                    &parsed,\n${args.map((arg) => `                    ${arg},\n`).join("")}                )\n            })`
+        : call);
       out.push("            .map(drop),");
       continue;
     }
@@ -321,6 +349,23 @@ pub fn check_ai_value(type_: &str, value: &serde_json::Value) -> Result<(), &'st
     out.push(`            bounds_${snakeType(name)}(&parsed)`);
     out.push("        }");
   }
+  // serde also reads a struct from an array, which the schema does not allow.
+  const objectFn = strict
+    ? `fn object<T: serde::de::DeserializeOwned + Serialize>(
+    value: &serde_json::Value,
+) -> Result<T, &'static str> {
+    let parsed: T = parse(value)?;
+    if serde_json::to_value(&parsed).ok().as_ref() != Some(value) {
+        return Err("contract violation");
+    }
+    Ok(parsed)
+}`
+    : `fn object<T: serde::de::DeserializeOwned>(value: &serde_json::Value) -> Result<T, &'static str> {
+    if !value.is_object() {
+        return Err("contract violation");
+    }
+    parse(value)
+}`;
   out.push(`        _ => Err("unknown workbench type"),
     }
 }
@@ -329,12 +374,7 @@ fn parse<T: serde::de::DeserializeOwned>(value: &serde_json::Value) -> Result<T,
     serde_json::from_value(value.clone()).map_err(|_| "contract violation")
 }
 
-fn object<T: serde::de::DeserializeOwned>(value: &serde_json::Value) -> Result<T, &'static str> {
-    if !value.is_object() {
-        return Err("contract violation");
-    }
-    parse(value)
-}
+${objectFn}
 
 fn bounded(value: &str, minimum: usize, maximum: usize) -> Result<(), &'static str> {
     // JSON Schema string lengths count code points, not UTF-16 units.
@@ -381,6 +421,16 @@ fn bounded_u32(value: u32, minimum: u32, maximum: u32) -> Result<(), &'static st
     }
     Ok(())
 }`);
+
+  if (Object.values(defs).some((def) => Object.values(def.properties ?? {}).some(limited))) {
+    out.push(`
+fn counted(length: usize, minimum: usize, maximum: usize) -> Result<(), &'static str> {
+    if length < minimum || length > maximum {
+        return Err("contract violation");
+    }
+    Ok(())
+}`);
+  }
 
   for (const name of Object.keys(defs)) {
     if (!needsBounds(name)) continue;
@@ -476,7 +526,13 @@ fn bounded_u32(value: u32, minimum: u32, maximum: u32) -> Result<(), &'static st
             out.push(`    bounds_${snakeType(refName(prop.$ref))}(&value.${field})?;`);
           }
         }
-      } else if (prop.type === "array" && prop.items.$ref && needsBounds(refName(prop.items.$ref))) {
+      } else if (prop.type === "array" && prop.items.$ref && (limited(prop) || needsBounds(refName(prop.items.$ref)))) {
+        if (limited(prop)) {
+          if (optional) throw new Error(`Bounded arrays must be required: ${name}.${key}`);
+          const { min, max } = items(prop);
+          out.push(`    counted(value.${field}.len(), ${min}, ${max})?;`);
+          if (!needsBounds(refName(prop.items.$ref))) continue;
+        }
         if (!required(defs[name], key)) {
           out.push(`    if let Some(items) = &value.${field} {`);
           out.push(`        for item in items {`);
@@ -507,6 +563,7 @@ function csIntegerType(def) {
 function csType(prop) {
   if (prop.$ref) {
     const def = defs[refName(prop.$ref)];
+    if (typedEnum(def)) return refName(prop.$ref);
     if (def.type === "string") return "string";
     if (def.type === "integer") return csIntegerType(def);
     return refName(prop.$ref);
@@ -583,6 +640,10 @@ function csBounds(name) {
       } else if (needsBounds(refName(prop.$ref))) {
         parts.push(optional ? `${field} is null || Bounds${refName(prop.$ref)}(${field})` : `Bounds${refName(prop.$ref)}(${field})`);
       }
+    } else if (limited(prop)) {
+      const { min, max } = items(prop);
+      parts.push(`${field}.Count >= ${min} && ${field}.Count <= ${max}`);
+      if (needsBounds(refName(prop.items.$ref))) parts.push(`${field}.All(Bounds${refName(prop.items.$ref)})`);
     } else if (prop.type === "array" && prop.items.$ref && needsBounds(refName(prop.items.$ref))) {
       const all = `${field}.All(Bounds${refName(prop.items.$ref)})`;
       parts.push(optional ? `${field} is null || ${all}` : all);
@@ -591,14 +652,37 @@ function csBounds(name) {
   return parts.map((part) => `(${part})`).join(" && ");
 }
 
+// The built-in string enum converter ignores case and accepts numbers.
+function csExactEnum(name, values) {
+  const read = values.map((value) => `        ${JSON.stringify(value)} => ${name}.${identifier(value)},`).join("\n");
+  const write = values.map((value) => `        ${name}.${identifier(value)} => ${JSON.stringify(value)},`).join("\n");
+  return `public sealed class ${name}Converter : JsonConverter<${name}>
+{
+    public override ${name} Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+        (reader.TokenType == JsonTokenType.String ? reader.GetString() : null) switch
+        {
+${read.replace(/^/gm, "    ")}
+            _ => throw new JsonException()
+        };
+
+    public override void Write(Utf8JsonWriter writer, ${name} value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value switch
+        {
+${write.replace(/^/gm, "    ")}
+            _ => throw new JsonException()
+        });
+}
+`;
+}
+
 function cs() {
   const out = [banner, "// <auto-generated/>", "#nullable enable", "using System.Text.Json;", "using System.Text.Json.Serialization;\n", "namespace MacroVix.Protocol;\n"];
-  out.push(`public static class AiProtocol\n{\n    public const ushort Major = ${major};\n    public const ushort Minor = ${minor};\n}\n`);
+  out.push(`public static class ${Name}Protocol\n{\n    public const ushort Major = ${major};\n    public const ushort Minor = ${minor};\n}\n`);
   for (const name of Object.keys(defs)) {
     const def = defs[name];
     const k = kind(name);
     if (k === "enum") {
-      out.push(`[JsonConverter(typeof(JsonStringEnumConverter<${name}>))]`);
+      out.push(`[JsonConverter(typeof(${strict ? `${name}Converter` : `JsonStringEnumConverter<${name}>`}))]`);
       out.push(`public enum ${name}`);
       out.push("{");
       def.enum.forEach((value, index) => {
@@ -606,6 +690,7 @@ function cs() {
         out.push(`    ${identifier(value)}${index === def.enum.length - 1 ? "" : ","}`);
       });
       out.push("}\n");
+      if (strict) out.push(csExactEnum(name, def.enum));
     } else if (k === "object") {
       out.push("[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]");
       out.push(`public sealed record ${name}`);
@@ -627,7 +712,7 @@ function cs() {
     }
   }
 
-  out.push(`public static class AiTypes
+  out.push(`public static class ${Name}Types
 {
     public static readonly string[] TypeNames = new[]
     {`);
@@ -743,9 +828,9 @@ function cs() {
 }
 
 const outputs = {
-  "packages/protocol/src/ai.generated.ts": ts(),
-  "crates/protocol/src/ai_generated.rs": rust(),
-  "native/src/MacroVix.Protocol/Ai.Generated.cs": cs(),
+  [`packages/protocol/src/${contract}.generated.ts`]: ts(),
+  [`crates/protocol/src/${contract}_generated.rs`]: rust(),
+  [`native/src/MacroVix.Protocol/${Name}.Generated.cs`]: cs(),
 };
 
 for (const [path, text] of Object.entries(outputs)) {
